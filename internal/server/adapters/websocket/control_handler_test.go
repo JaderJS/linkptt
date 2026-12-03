@@ -1,0 +1,844 @@
+package websocket
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	coderws "github.com/coder/websocket"
+
+	"github.com/JaderJS/linkptt/internal/server/application"
+	"github.com/JaderJS/linkptt/internal/server/domain"
+	"github.com/JaderJS/linkptt/internal/server/infrastructure/eventbus"
+	"github.com/JaderJS/linkptt/internal/server/infrastructure/httpserver"
+	"github.com/JaderJS/linkptt/internal/server/infrastructure/identity"
+	"github.com/JaderJS/linkptt/internal/server/infrastructure/memory"
+	"github.com/JaderJS/linkptt/pkg/protocol"
+)
+
+type controlTestClock struct {
+	now time.Time
+}
+
+func (c controlTestClock) Now() time.Time {
+	return c.now
+}
+
+type controlTestIDGenerator struct {
+	mu   sync.Mutex
+	next uint64
+}
+
+func (g *controlTestIDGenerator) NewID() (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.next++
+
+	return fmt.Sprintf("participant-test-%03d", g.next), nil
+}
+
+func newControlTestClient(
+	t *testing.T,
+) (
+	*coderws.Conn,
+	*memory.RoomRepository,
+	*eventbus.EventBus,
+	*eventbus.Subscription,
+	*httptest.Server,
+) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	repository := memory.NewRoomRepository()
+
+	room, err := domain.NewRoom("room-test-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repository.Create(ctx, room); err != nil {
+		t.Fatal(err)
+	}
+
+	clock := controlTestClock{
+		now: time.Date(
+			2026, 12, 3, 12, 0, 0, 0, time.UTC,
+		),
+	}
+
+	joinRoom, err := application.NewJoinRoom(repository, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	leaveRoom, err := application.NewLeaveRoom(repository, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bus := eventbus.NewEventBus()
+	t.Cleanup(bus.Close)
+
+	subscription, err := bus.Subscribe(8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(subscription.Close)
+
+	subscribeRoom := func(
+		roomID string,
+		bufferSize int,
+	) (RoomEventSubscription, error) {
+		return bus.SubscribeRoom(roomID, bufferSize)
+	}
+
+	floorIDs := identity.NewUUIDGenerator()
+
+	const testFloorLeaseTTL = 30 * time.Second
+
+	requestFloor, err := application.NewRequestFloor(
+		repository,
+		floorIDs,
+		clock,
+		testFloorLeaseTTL,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	renewFloor, err := application.NewRenewFloor(
+		repository,
+		clock,
+		testFloorLeaseTTL,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	releaseFloor, err := application.NewReleaseFloor(
+		repository,
+		clock,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authorizeAudio, err := application.NewAuthorizeAudio(
+		repository,
+		clock,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	audioHub := NewAudioHub()
+
+	audioHandler, err := NewAudioHandler(
+		authorizeAudio,
+		audioHub,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	controlHandler, err := NewControlHandler(
+		joinRoom,
+		leaveRoom,
+		requestFloor,
+		renewFloor,
+		releaseFloor,
+		&controlTestIDGenerator{},
+		bus,
+		subscribeRoom,
+		audioHandler,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gateway, err := NewGateway(
+		ctx,
+		controlHandler,
+		GatewayOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(
+		httpserver.NewRouterWithWebSocket(nil, gateway),
+	)
+	t.Cleanup(server.Close)
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
+
+	dialCtx, cancel := context.WithTimeout(
+		ctx,
+		5*time.Second,
+	)
+	defer cancel()
+
+	client, _, err := coderws.Dial(dialCtx, wsURL+"/ws", nil)
+	if err != nil {
+		t.Fatalf("Dial() error = %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = client.CloseNow()
+	})
+
+	return client, repository, bus, subscription, server
+}
+
+func sendTestControl[T any](
+	t *testing.T,
+	ctx context.Context,
+	client *coderws.Conn,
+	messageType protocol.ControlMessageType,
+	requestID string,
+	payload T,
+) {
+	t.Helper()
+
+	message, err := protocol.NewControlMessage(
+		messageType,
+		requestID,
+		payload,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	encoded, err := protocol.EncodeControlMessage(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := client.Write(
+		ctx,
+		coderws.MessageText,
+		encoded,
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTestControl(
+	t *testing.T,
+	ctx context.Context,
+	client *coderws.Conn,
+) protocol.ControlMessage {
+	t.Helper()
+
+	messageType, payload, err := client.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if messageType != coderws.MessageText {
+		t.Fatalf("message type = %v, want text", messageType)
+	}
+
+	message, err := protocol.DecodeControlMessage(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return message
+}
+
+func TestControlHandlerJoinsAndLeavesRoom(t *testing.T) {
+	client, repository, _, subscription, _ := newControlTestClient(t)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomJoin,
+		"request-join",
+		protocol.RoomJoinRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	joined := readTestControl(t, ctx, client)
+
+	if joined.Type != protocol.ControlTypeRoomJoined {
+		var payload protocol.ErrorPayload
+
+		if err := joined.DecodePayload(&payload); err != nil {
+			t.Fatalf(
+				"response type = %s; could not decode error: %v",
+				joined.Type,
+				err,
+			)
+		}
+
+		t.Fatalf(
+			"join failed: code=%s message=%s",
+			payload.Code,
+			payload.Message,
+		)
+	}
+
+	if joined.RequestID != "request-join" {
+		t.Fatalf("unexpected request ID: %s", joined.RequestID)
+	}
+
+	var joinedPayload protocol.RoomJoined
+
+	if err := joined.DecodePayload(&joinedPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if joinedPayload.ParticipantID != "participant-test-001" {
+		t.Fatalf("unexpected participant ID: %s", joinedPayload.ParticipantID)
+	}
+
+	if joinedPayload.RoomID != "room-test-001" {
+		t.Fatalf("unexpected room ID: %s", joinedPayload.RoomID)
+	}
+
+	assertControlEvent(
+		t,
+		subscription.Events(),
+		application.EventParticipantJoined,
+	)
+
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomLeave,
+		"request-leave",
+		protocol.RoomLeaveRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	left := readTestControl(t, ctx, client)
+
+	if left.Type != protocol.ControlTypeRoomLeft {
+		t.Fatalf("response type = %s, want room.left", left.Type)
+	}
+
+	var leftPayload protocol.RoomLeft
+
+	if err := left.DecodePayload(&leftPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if leftPayload.RoomID != "room-test-001" {
+		t.Fatalf("unexpected room ID: %s", leftPayload.RoomID)
+	}
+
+	assertControlEvent(
+		t,
+		subscription.Events(),
+		application.EventParticipantLeft,
+	)
+
+	room, err := repository.FindByID(
+		context.Background(),
+		"room-test-001",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if participants := room.Participants(); len(participants) != 0 {
+		t.Fatalf("participants = %d, want 0", len(participants))
+	}
+}
+
+func assertControlEvent(
+	t *testing.T,
+	events <-chan application.Event,
+	expectedType application.EventType,
+) {
+	t.Helper()
+
+	select {
+	case event := <-events:
+		if event.Type() != expectedType {
+			t.Fatalf(
+				"event type = %s, want %s",
+				event.Type(),
+				expectedType,
+			)
+		}
+
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for application event")
+	}
+}
+
+var _ = json.Valid
+var _ = identity.NewUUIDGenerator
+
+func dialControlTestClient(
+	t *testing.T,
+	server *httptest.Server,
+) *coderws.Conn {
+	t.Helper()
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	client, _, err := coderws.Dial(ctx, wsURL+"/ws", nil)
+	if err != nil {
+		t.Fatalf("Dial() error = %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = client.CloseNow()
+	})
+
+	return client
+}
+
+func TestControlHandlerBroadcastsRoomEventsToOtherParticipants(
+	t *testing.T,
+) {
+	clientA, repository, _, _, server := newControlTestClient(t)
+	clientB := dialControlTestClient(t, server)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	// Terminal B entra primeiro.
+	sendTestControl(
+		t,
+		ctx,
+		clientB,
+		protocol.ControlTypeRoomJoin,
+		"join-b",
+		protocol.RoomJoinRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	joinedB := readTestControl(t, ctx, clientB)
+
+	if joinedB.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("terminal B expected room.joined, got %s", joinedB.Type)
+	}
+
+	var payloadB protocol.RoomJoined
+
+	if err := joinedB.DecodePayload(&payloadB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Terminal A entra na mesma sala.
+	sendTestControl(
+		t,
+		ctx,
+		clientA,
+		protocol.ControlTypeRoomJoin,
+		"join-a",
+		protocol.RoomJoinRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	joinedA := readTestControl(t, ctx, clientA)
+
+	if joinedA.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("terminal A expected room.joined, got %s", joinedA.Type)
+	}
+
+	var payloadA protocol.RoomJoined
+
+	if err := joinedA.DecodePayload(&payloadA); err != nil {
+		t.Fatal(err)
+	}
+
+	// B deve receber a notificação de entrada de A.
+	participantJoined := readTestControl(t, ctx, clientB)
+
+	if participantJoined.Type != protocol.ControlTypeRoomParticipantJoined {
+		t.Fatalf(
+			"message type = %s, want room.participant_joined",
+			participantJoined.Type,
+		)
+	}
+
+	var participantJoinedPayload protocol.RoomParticipantJoined
+
+	if err := participantJoined.DecodePayload(&participantJoinedPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if participantJoinedPayload.ParticipantID != payloadA.ParticipantID {
+		t.Fatal("terminal B received an unexpected participant ID")
+	}
+
+	// A sai da sala.
+	sendTestControl(
+		t,
+		ctx,
+		clientA,
+		protocol.ControlTypeRoomLeave,
+		"leave-a",
+		protocol.RoomLeaveRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	leftA := readTestControl(t, ctx, clientA)
+
+	if leftA.Type != protocol.ControlTypeRoomLeft {
+		t.Fatalf("terminal A expected room.left, got %s", leftA.Type)
+	}
+
+	// B deve receber a notificação de saída de A.
+	participantLeft := readTestControl(t, ctx, clientB)
+
+	if participantLeft.Type != protocol.ControlTypeRoomParticipantLeft {
+		t.Fatalf(
+			"message type = %s, want room.participant_left",
+			participantLeft.Type,
+		)
+	}
+
+	var participantLeftPayload protocol.RoomParticipantLeft
+
+	if err := participantLeft.DecodePayload(&participantLeftPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if participantLeftPayload.ParticipantID != payloadA.ParticipantID {
+		t.Fatal("terminal B received an unexpected leaving participant ID")
+	}
+
+	room, err := repository.FindByID(
+		context.Background(),
+		"room-test-001",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	participants := room.Participants()
+
+	if len(participants) != 1 {
+		t.Fatalf("participants = %d, want 1", len(participants))
+	}
+
+	if participants[0].ID != payloadB.ParticipantID {
+		t.Fatal("terminal B should remain in the room")
+	}
+}
+
+func TestControlHandlerPTTLifecycle(t *testing.T) {
+	clientA, _, _, _, server := newControlTestClient(t)
+	clientB := dialControlTestClient(t, server)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	// Os dois participantes entram na sala.
+	sendTestControl(
+		t,
+		ctx,
+		clientA,
+		protocol.ControlTypeRoomJoin,
+		"join-a",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	joinedA := readTestControl(t, ctx, clientA)
+	if joinedA.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joinedA.Type)
+	}
+
+	sendTestControl(
+		t,
+		ctx,
+		clientB,
+		protocol.ControlTypeRoomJoin,
+		"join-b",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	joinedB := readTestControl(t, ctx, clientB)
+	if joinedB.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joinedB.Type)
+	}
+
+	// A notificação da entrada de B pode estar na fila de A.
+	event := readTestControl(t, ctx, clientA)
+	if event.Type != protocol.ControlTypeRoomParticipantJoined {
+		t.Fatalf(
+			"expected room.participant_joined, got %s",
+			event.Type,
+		)
+	}
+
+	// A solicita o direito de transmissão.
+	sendTestControl(
+		t,
+		ctx,
+		clientA,
+		protocol.ControlTypePTTRequest,
+		"ptt-request-a",
+		protocol.PTTRequest{RoomID: "room-test-001"},
+	)
+
+	grantedA := readTestControl(t, ctx, clientA)
+	if grantedA.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted, got %s", grantedA.Type)
+	}
+
+	var grantedPayload protocol.PTTGranted
+	if err := grantedA.DecodePayload(&grantedPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if grantedPayload.LeaseID == "" {
+		t.Fatal("expected a lease ID")
+	}
+
+	// B recebe a concessão de A.
+	grantedB := readTestControl(t, ctx, clientB)
+	if grantedB.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf(
+			"terminal B expected ptt.granted, got %s",
+			grantedB.Type,
+		)
+	}
+
+	// B tenta transmitir enquanto A possui o direito.
+	sendTestControl(
+		t,
+		ctx,
+		clientB,
+		protocol.ControlTypePTTRequest,
+		"ptt-request-b",
+		protocol.PTTRequest{RoomID: "room-test-001"},
+	)
+
+	deniedB := readTestControl(t, ctx, clientB)
+	if deniedB.Type != protocol.ControlTypePTTDenied {
+		t.Fatalf("expected ptt.denied, got %s", deniedB.Type)
+	}
+
+	var deniedPayload protocol.PTTDenied
+	if err := deniedB.DecodePayload(&deniedPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if deniedPayload.Code != application.FloorDenialCodeBusy {
+		t.Fatalf("unexpected denial code: %s", deniedPayload.Code)
+	}
+
+	// A renova a sua concessão.
+	sendTestControl(
+		t,
+		ctx,
+		clientA,
+		protocol.ControlTypePTTRenew,
+		"ptt-renew-a",
+		protocol.PTTRenewRequest{
+			RoomID:  "room-test-001",
+			LeaseID: grantedPayload.LeaseID,
+		},
+	)
+
+	renewedA := readTestControl(t, ctx, clientA)
+	if renewedA.Type != protocol.ControlTypePTTRenewed {
+		t.Fatalf("expected ptt.renewed, got %s", renewedA.Type)
+	}
+
+	// B recebe a notificação da renovação.
+	renewedB := readTestControl(t, ctx, clientB)
+	if renewedB.Type != protocol.ControlTypePTTRenewed {
+		t.Fatalf("expected ptt.renewed, got %s", renewedB.Type)
+	}
+
+	// A libera a concessão.
+	sendTestControl(
+		t,
+		ctx,
+		clientA,
+		protocol.ControlTypePTTRelease,
+		"ptt-release-a",
+		protocol.PTTReleaseRequest{
+			RoomID:  "room-test-001",
+			LeaseID: grantedPayload.LeaseID,
+		},
+	)
+
+	releasedA := readTestControl(t, ctx, clientA)
+	if releasedA.Type != protocol.ControlTypePTTReleased {
+		t.Fatalf("expected ptt.released, got %s", releasedA.Type)
+	}
+
+	var releasedPayload protocol.PTTReleased
+	if err := releasedA.DecodePayload(&releasedPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if releasedPayload.LeaseID != grantedPayload.LeaseID {
+		t.Fatal("released lease ID does not match granted lease")
+	}
+
+	// B recebe a liberação.
+	releasedB := readTestControl(t, ctx, clientB)
+	if releasedB.Type != protocol.ControlTypePTTReleased {
+		t.Fatalf("expected ptt.released, got %s", releasedB.Type)
+	}
+
+	var releasedBroadcast protocol.PTTReleased
+	if err := releasedB.DecodePayload(&releasedBroadcast); err != nil {
+		t.Fatal(err)
+	}
+
+	if releasedBroadcast.LeaseID != grantedPayload.LeaseID {
+		t.Fatal("broadcast lease ID does not match granted lease")
+	}
+}
+
+func TestControlHandlerRelaysAudioBetweenWebSocketClients(
+	t *testing.T,
+) {
+	clientA, _, _, _, server := newControlTestClient(t)
+	clientB := dialControlTestClient(t, server)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		10*time.Second,
+	)
+	defer cancel()
+
+	// Terminal A entra na sala.
+	sendTestControl(
+		t,
+		ctx,
+		clientA,
+		protocol.ControlTypeRoomJoin,
+		"join-a",
+		protocol.RoomJoinRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	joinedA := readTestControl(t, ctx, clientA)
+	if joinedA.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joinedA.Type)
+	}
+
+	// Terminal B entra na mesma sala.
+	sendTestControl(
+		t,
+		ctx,
+		clientB,
+		protocol.ControlTypeRoomJoin,
+		"join-b",
+		protocol.RoomJoinRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	joinedB := readTestControl(t, ctx, clientB)
+	if joinedB.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joinedB.Type)
+	}
+
+	// A recebe o evento de entrada de B.
+	participantJoined := readTestControl(t, ctx, clientA)
+	if participantJoined.Type != protocol.ControlTypeRoomParticipantJoined {
+		t.Fatalf(
+			"expected room.participant_joined, got %s",
+			participantJoined.Type,
+		)
+	}
+
+	// Terminal A solicita o direito de transmitir.
+	sendTestControl(
+		t,
+		ctx,
+		clientA,
+		protocol.ControlTypePTTRequest,
+		"ptt-request-a",
+		protocol.PTTRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	grantedA := readTestControl(t, ctx, clientA)
+	if grantedA.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted, got %s", grantedA.Type)
+	}
+
+	// Terminal B recebe a notificação de concessão.
+	grantedB := readTestControl(t, ctx, clientB)
+	if grantedB.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("terminal B expected ptt.granted, got %s", grantedB.Type)
+	}
+
+	// Cria um frame de áudio de teste.
+	// Neste momento estamos testando o transporte, não o codec Opus.
+	packet, err := protocol.EncodeAudioFrame(
+		protocol.AudioFrame{
+			Sequence:  1,
+			Timestamp: 960,
+			Payload:   []byte{0x01, 0x02, 0x03, 0x04},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A envia o frame como mensagem binária.
+	if err := clientA.Write(
+		ctx,
+		coderws.MessageBinary,
+		packet,
+	); err != nil {
+		t.Fatalf("sending audio frame: %v", err)
+	}
+
+	// B deve receber exatamente o mesmo frame.
+	messageType, receivedPacket, err := clientB.Read(ctx)
+	if err != nil {
+		t.Fatalf("receiving audio frame: %v", err)
+	}
+
+	if messageType != coderws.MessageBinary {
+		t.Fatalf(
+			"message type = %v, want binary",
+			messageType,
+		)
+	}
+
+	if !bytes.Equal(receivedPacket, packet) {
+		t.Fatalf("received audio packet differs from original")
+	}
+}

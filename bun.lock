@@ -1,0 +1,16 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "linkptt",
+    },
+    "apps/dashboard": {
+      "name": "@linkptt/dashboard",
+      "version": "0.0.0",
+    },
+  },
+  "packages": {
+    "@linkptt/dashboard": ["@linkptt/dashboard@workspace:apps/dashboard"],
+  }
+}

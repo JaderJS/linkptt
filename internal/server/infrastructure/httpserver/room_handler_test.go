@@ -1,0 +1,289 @@
+package httpserver
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/JaderJS/linkptt/internal/server/application"
+	"github.com/JaderJS/linkptt/internal/server/domain"
+	"github.com/JaderJS/linkptt/internal/server/infrastructure/eventbus"
+	"github.com/JaderJS/linkptt/internal/server/infrastructure/memory"
+)
+
+type testRoomClock struct {
+	now time.Time
+}
+
+func (c testRoomClock) Now() time.Time {
+	return c.now
+}
+
+type testRoomIDGenerator struct {
+	id string
+}
+
+func (g testRoomIDGenerator) NewID() (string, error) {
+	return g.id, nil
+}
+
+func newRoomAPITestHandler(
+	t *testing.T,
+) (
+	http.Handler,
+	*memory.RoomRepository,
+	testRoomClock,
+	*eventbus.EventBus,
+) {
+	t.Helper()
+
+	repository := memory.NewRoomRepository()
+
+	clock := testRoomClock{
+		now: time.Date(
+			2026,
+			time.December,
+			2,
+			18,
+			0,
+			0,
+			0,
+			time.UTC,
+		),
+	}
+
+	ids := testRoomIDGenerator{
+		id: "room-test-001",
+	}
+
+	bus := eventbus.NewEventBus()
+	t.Cleanup(bus.Close)
+
+	createRoom, err := application.NewCreateRoom(repository, ids, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	closeRoom, err := application.NewCloseRoom(repository, repository, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roomHandler, err := NewRoomHandler(
+		createRoom,
+		closeRoom,
+		repository,
+		clock,
+		bus,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return NewRouter(roomHandler), repository, clock, bus
+}
+
+func TestRoomAPICreateGetDelete(t *testing.T) {
+	handler, _, _, bus := newRoomAPITestHandler(t)
+
+	subscription, err := bus.Subscribe(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer subscription.Close()
+
+	// Create room.
+
+	createRequest := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/rooms",
+		nil,
+	)
+
+	createResponse := httptest.NewRecorder()
+
+	handler.ServeHTTP(createResponse, createRequest)
+
+	if createResponse.Code != http.StatusCreated {
+		t.Fatalf(
+			"create status = %d, want %d",
+			createResponse.Code,
+			http.StatusCreated,
+		)
+	}
+
+	var created createRoomResponse
+
+	if err := json.NewDecoder(createResponse.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+
+	if created.ID != "room-test-001" {
+		t.Fatalf("unexpected room ID: %s", created.ID)
+	}
+
+	if created.Status != "open" {
+		t.Fatalf("unexpected room status: %s", created.Status)
+	}
+
+	if got := createResponse.Header().Get("Location"); got !=
+		"/api/v1/rooms/room-test-001" {
+		t.Fatalf("unexpected Location header: %s", got)
+	}
+
+	// Get room.
+
+	getRequest := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/rooms/"+created.ID,
+		nil,
+	)
+
+	getResponse := httptest.NewRecorder()
+
+	handler.ServeHTTP(getResponse, getRequest)
+
+	if getResponse.Code != http.StatusOK {
+		t.Fatalf(
+			"get status = %d, want %d",
+			getResponse.Code,
+			http.StatusOK,
+		)
+	}
+
+	var room roomResponse
+
+	if err := json.NewDecoder(getResponse.Body).Decode(&room); err != nil {
+		t.Fatal(err)
+	}
+
+	if room.ID != created.ID {
+		t.Fatalf("unexpected room ID: %s", room.ID)
+	}
+
+	if room.Status != "open" {
+		t.Fatalf("unexpected room status: %s", room.Status)
+	}
+
+	if len(room.Participants) != 0 {
+		t.Fatalf("expected no participants, got %d", len(room.Participants))
+	}
+
+	// Close room.
+
+	deleteRequest := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/rooms/"+created.ID,
+		nil,
+	)
+
+	deleteResponse := httptest.NewRecorder()
+
+	handler.ServeHTTP(deleteResponse, deleteRequest)
+
+	if deleteResponse.Code != http.StatusNoContent {
+		t.Fatalf(
+			"delete status = %d, want %d",
+			deleteResponse.Code,
+			http.StatusNoContent,
+		)
+	}
+
+	// Verify that the room no longer exists.
+
+	getAfterDelete := httptest.NewRecorder()
+
+	handler.ServeHTTP(
+		getAfterDelete,
+		httptest.NewRequest(
+			http.MethodGet,
+			"/api/v1/rooms/"+created.ID,
+			nil,
+		),
+	)
+
+	if getAfterDelete.Code != http.StatusNotFound {
+		t.Fatalf(
+			"get after delete status = %d, want %d",
+			getAfterDelete.Code,
+			http.StatusNotFound,
+		)
+	}
+}
+
+func TestRoomAPIDeleteRejectsNonEmptyRoom(t *testing.T) {
+	handler, repository, clock, _ := newRoomAPITestHandler(t)
+
+	// Create room.
+
+	createResponse := httptest.NewRecorder()
+
+	handler.ServeHTTP(
+		createResponse,
+		httptest.NewRequest(
+			http.MethodPost,
+			"/api/v1/rooms",
+			nil,
+		),
+	)
+
+	if createResponse.Code != http.StatusCreated {
+		t.Fatalf("unexpected create status: %d", createResponse.Code)
+	}
+
+	// Add a participant directly to the domain aggregate.
+
+	room, err := repository.FindByID(
+		context.Background(),
+		"room-test-001",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	participant, err := domain.NewParticipant(
+		"terminal-001",
+		clock.Now(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := room.AddParticipant(participant); err != nil {
+		t.Fatal(err)
+	}
+
+	// Try to close the occupied room.
+
+	deleteResponse := httptest.NewRecorder()
+
+	handler.ServeHTTP(
+		deleteResponse,
+		httptest.NewRequest(
+			http.MethodDelete,
+			"/api/v1/rooms/room-test-001",
+			nil,
+		),
+	)
+
+	if deleteResponse.Code != http.StatusConflict {
+		t.Fatalf(
+			"delete status = %d, want %d",
+			deleteResponse.Code,
+			http.StatusConflict,
+		)
+	}
+
+	var response errorResponse
+
+	if err := json.NewDecoder(deleteResponse.Body).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+
+	if response.Error != "room_not_empty" {
+		t.Fatalf("unexpected error code: %s", response.Error)
+	}
+}
