@@ -28,7 +28,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("initialize dependencies: %w", err)
 	}
-
+	defer deps.pool.Close()
 	defer deps.eventBus.Close()
 
 	log.Printf(

@@ -32,3 +32,5 @@ recordings/
 
 # Others
 .vscode
+.data
+context.txt

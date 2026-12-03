@@ -1,20 +1,26 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/JaderJS/linkptt/internal/server/application"
 	clockinfra "github.com/JaderJS/linkptt/internal/server/infrastructure/clock"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/eventbus"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/identity"
-	"github.com/JaderJS/linkptt/internal/server/infrastructure/memory"
+	postgresinfra "github.com/JaderJS/linkptt/internal/server/infrastructure/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
+	// "github.com/JaderJS/linkptt/internal/server/infrastructure/memory"
 )
 
 const defaultFloorLeaseTTL = 30 * time.Second
 
 type serverDependencies struct {
-	rooms *memory.RoomRepository
+	rooms *postgresinfra.RoomRepository
+	pool  *pgxpool.Pool
 	ids   *identity.UUIDGenerator
 	clock clockinfra.SystemClock
 
@@ -33,7 +39,42 @@ type serverDependencies struct {
 }
 
 func newServerDependencies() (serverDependencies, error) {
-	rooms := memory.NewRoomRepository()
+	// rooms := memory.NewRoomRepository()
+
+	databaseURL := strings.TrimSpace(os.Getenv("LINKPTT_DATABASE_URL"))
+
+	if databaseURL == "" {
+		return serverDependencies{}, fmt.Errorf(
+			"LINKPTT_DATABASE_URL não foi configurada",
+		)
+	}
+
+	pool, err := postgresinfra.OpenPool(
+		context.Background(),
+		postgresinfra.PoolConfig{
+			URL:         databaseURL,
+			MaxConns:    10,
+			MinConns:    1,
+			PingTimeout: 5 * time.Second,
+		},
+	)
+	if err != nil {
+		return serverDependencies{}, fmt.Errorf(
+			"connect to postgres: %w",
+			err,
+		)
+	}
+
+	rooms, err := postgresinfra.NewRoomRepository(pool)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"create postgres room repository: %w",
+			err,
+		)
+	}
+
 	ids := identity.NewUUIDGenerator()
 	systemClock := clockinfra.NewSystemClock()
 
@@ -134,6 +175,7 @@ func newServerDependencies() (serverDependencies, error) {
 
 	return serverDependencies{
 		rooms:    rooms,
+		pool:     pool,
 		ids:      ids,
 		clock:    systemClock,
 		eventBus: events,
