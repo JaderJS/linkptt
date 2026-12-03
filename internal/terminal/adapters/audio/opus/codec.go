@@ -69,8 +69,14 @@ func (e *Encoder) Encode(samples []int16) ([]byte, error) {
 		return nil, fmt.Errorf("encode Opus frame: %w", err)
 	}
 
-	if n <= 0 {
-		return nil, errors.New("Opus encoder produced an empty packet")
+	// O DTX pode suprimir completamente um frame.
+	// Nesse caso, não existe pacote a transmitir.
+	if n == 0 {
+		return nil, nil
+	}
+
+	if n < 0 || n > len(e.packetBuffer) {
+		return nil, errors.New("invalid Opus encoded packet length")
 	}
 
 	// O pacote precisa ter memória própria, pois packetBuffer será
@@ -86,6 +92,19 @@ type Decoder struct {
 	channels       int
 	pcmBuffer      []int16
 	maxPacketBytes int
+}
+
+// NewVoiceEncoder cria um encoder Opus otimizado para transmissão de voz,
+// habilitando Discontinuous Transmission.
+func NewVoiceEncoder() (*Encoder, error) {
+	encoder, err := NewDefaultEncoder()
+	if err != nil {
+		return nil, err
+	}
+
+	encoder.codec.SetDTX(true)
+
+	return encoder, nil
 }
 
 func NewDecoder(sampleRate, channels int) (*Decoder, error) {

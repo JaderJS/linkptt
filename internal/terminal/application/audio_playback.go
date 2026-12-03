@@ -34,9 +34,11 @@ func NewAudioPlayback(
 	}, nil
 }
 
-// PlayPacket decodifica um pacote Opus e envia o PCM para a saída de áudio.
-// As chamadas são serializadas porque o decoder mantém estado entre frames.
 func (p *AudioPlayback) PlayPacket(packet []byte) error {
+	if len(packet) == 0 {
+		return errors.New("audio packet cannot be empty")
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -44,17 +46,30 @@ func (p *AudioPlayback) PlayPacket(packet []byte) error {
 		return errors.New("audio playback is closed")
 	}
 
-	if len(packet) == 0 {
-		return errors.New("audio packet cannot be empty")
-	}
-
 	samples, err := p.decoder.Decode(packet)
 	if err != nil {
 		return fmt.Errorf("decode audio packet: %w", err)
 	}
 
+	return p.output.WritePCM(samples)
+}
+
+// PlayPCM envia amostras PCM diretamente à saída.
+// Utilizado também para preencher períodos sem áudio recebido.
+func (p *AudioPlayback) PlayPCM(samples []int16) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.closed {
+		return errors.New("audio playback is closed")
+	}
+
+	if len(samples) == 0 {
+		return nil
+	}
+
 	if err := p.output.WritePCM(samples); err != nil {
-		return fmt.Errorf("play decoded audio: %w", err)
+		return fmt.Errorf("write PCM audio: %w", err)
 	}
 
 	return nil

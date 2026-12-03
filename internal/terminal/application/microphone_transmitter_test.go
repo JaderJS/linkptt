@@ -106,7 +106,8 @@ func TestMicrophoneTransmitterStopsAndFlushes(t *testing.T) {
 		sender,
 		lease,
 		960,
-		0,
+		0, // initialSequence
+		0, // initialTimestamp
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -115,17 +116,20 @@ func TestMicrophoneTransmitterStopsAndFlushes(t *testing.T) {
 	stop := make(chan struct{})
 	close(stop)
 
-	sequence, err := transmitter.Run(context.Background(), stop)
+	position, err := transmitter.Run(context.Background(), stop)
+	if position.Sequence != 2 {
+		t.Fatalf("sequence: got %d, want 2", position.Sequence)
+	}
+
+	if position.Timestamp != 1920 {
+		t.Fatalf("timestamp: got %d, want 1920", position.Timestamp)
+	}
 	if err != nil {
 		t.Fatalf("Run returned error: %v", err)
 	}
 
 	if !input.started || !input.closed {
 		t.Fatal("microphone was not started and closed correctly")
-	}
-
-	if sequence != 2 {
-		t.Fatalf("sequence: got %d, want 2", sequence)
 	}
 
 	if len(sender.packets) != 2 {
@@ -172,7 +176,8 @@ func TestMicrophoneTransmitterRejectsInactiveLease(t *testing.T) {
 		&fakeMicrophoneSender{},
 		lease,
 		960,
-		0,
+		0, // initialSequence
+		0, // initialTimestamp
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -185,5 +190,188 @@ func TestMicrophoneTransmitterRejectsInactiveLease(t *testing.T) {
 
 	if input.started {
 		t.Fatal("microphone should not start without an active lease")
+	}
+}
+
+type fakeDTXEncoder struct {
+	packets [][]byte
+	index   int
+}
+
+func (f *fakeDTXEncoder) Encode(samples []int16) ([]byte, error) {
+	if f.index >= len(f.packets) {
+		return nil, nil
+	}
+
+	packet := f.packets[f.index]
+	f.index++
+
+	return append([]byte(nil), packet...), nil
+}
+
+func TestMicrophoneTransmitterAdvancesTimestampDuringDTX(t *testing.T) {
+	input := newFakeMicrophoneInput(
+		[]int16{100, 200},
+		[]int16{0, 0},
+		[]int16{300, 400},
+	)
+
+	lease := newFakeMicrophoneLease()
+	sender := &fakeMicrophoneSender{}
+
+	encoder := &fakeDTXEncoder{
+		packets: [][]byte{
+			{0x11},
+			nil, // Frame suprimido pelo DTX.
+			{0x22},
+		},
+	}
+
+	transmitter, err := NewMicrophoneTransmitter(
+		input,
+		encoder,
+		sender,
+		lease,
+		960,
+		0,
+		0,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	close(stop)
+
+	position, err := transmitter.Run(context.Background(), stop)
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+
+	if position.Sequence != 2 {
+		t.Fatalf("sequence: got %d, want 2", position.Sequence)
+	}
+
+	if position.Timestamp != 2880 {
+		t.Fatalf("timestamp: got %d, want 2880", position.Timestamp)
+	}
+
+	if position.SuppressedFrames != 1 {
+		t.Fatalf(
+			"suppressed frames: got %d, want 1",
+			position.SuppressedFrames,
+		)
+	}
+
+	if len(sender.packets) != 2 {
+		t.Fatalf("sent packets: got %d, want 2", len(sender.packets))
+	}
+
+	first, err := protocol.DecodeAudioFrame(sender.packets[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := protocol.DecodeAudioFrame(sender.packets[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if first.Sequence != 1 || second.Sequence != 2 {
+		t.Fatalf(
+			"unexpected sequences: %d, %d",
+			first.Sequence,
+			second.Sequence,
+		)
+	}
+
+	if first.Timestamp != 0 {
+		t.Fatalf("first timestamp: got %d, want 0", first.Timestamp)
+	}
+
+	if second.Timestamp != 1920 {
+		t.Fatalf("second timestamp: got %d, want 1920", second.Timestamp)
+	}
+
+	if first.Flags&protocol.AudioFlagTalkspurtStart == 0 ||
+		first.Flags&protocol.AudioFlagTalkspurtEnd == 0 {
+		t.Fatal("first talkspurt should have start and end flags")
+	}
+
+	if second.Flags&protocol.AudioFlagTalkspurtStart == 0 ||
+		second.Flags&protocol.AudioFlagTalkspurtEnd == 0 {
+		t.Fatal("second talkspurt should have start and end flags")
+	}
+}
+
+func TestMicrophoneTransmitterSendsShortDTXPackets(t *testing.T) {
+	input := newFakeMicrophoneInput(
+		[]int16{100},
+		[]int16{0},
+		[]int16{200},
+	)
+
+	lease := newFakeMicrophoneLease()
+	sender := &fakeMicrophoneSender{}
+
+	encoder := &fakeDTXEncoder{
+		packets: [][]byte{
+			{0x11},
+			{0x00}, // Pacote CNG de um byte: não deve ser suprimido.
+			{0x22},
+		},
+	}
+
+	transmitter, err := NewMicrophoneTransmitter(
+		input,
+		encoder,
+		sender,
+		lease,
+		960,
+		0,
+		0,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	close(stop)
+
+	position, err := transmitter.Run(context.Background(), stop)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if position.Sequence != 3 {
+		t.Fatalf("sequence: got %d, want 3", position.Sequence)
+	}
+
+	if position.Timestamp != 2880 {
+		t.Fatalf("timestamp: got %d, want 2880", position.Timestamp)
+	}
+
+	if position.SuppressedFrames != 0 {
+		t.Fatalf(
+			"suppressed frames: got %d, want 0",
+			position.SuppressedFrames,
+		)
+	}
+
+	if len(sender.packets) != 3 {
+		t.Fatalf("sent packets: got %d, want 3", len(sender.packets))
+	}
+
+	second, err := protocol.DecodeAudioFrame(sender.packets[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(second.Payload) != 1 {
+		t.Fatalf("short packet payload: got %d bytes, want 1", len(second.Payload))
+	}
+
+	if second.Timestamp != 960 {
+		t.Fatalf("second timestamp: got %d, want 960", second.Timestamp)
 	}
 }

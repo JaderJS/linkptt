@@ -1,6 +1,9 @@
 package ports
 
 // AudioEncoder transforma PCM em pacotes de áudio comprimidos.
+//
+// Um pacote vazio com erro nil representa um frame intencionalmente
+// suprimido pelo encoder, por exemplo, durante DTX.
 type AudioEncoder interface {
 	Encode(samples []int16) ([]byte, error)
 }

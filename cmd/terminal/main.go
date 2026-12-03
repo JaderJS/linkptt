@@ -45,8 +45,11 @@ type microphoneRun struct {
 	done     chan struct{}
 	cancel   context.CancelFunc
 
-	sequence uint32
-	err      error
+	sequence         uint32
+	timestamp        uint32
+	suppressedFrames uint64
+
+	err error
 }
 
 type terminalState struct {
@@ -54,7 +57,12 @@ type terminalState struct {
 	leaseID     string
 	leaseKeeper *application.FloorLeaseKeeper
 	microphone  *microphoneRun
-	sequence    uint32
+
+	sequence         uint32
+	audioTimestamp   uint32
+	suppressedFrames uint64
+
+	jitterBuffer *application.AudioJitterBuffer
 }
 
 type terminalInput struct {
@@ -120,33 +128,45 @@ func run() error {
 		return fmt.Errorf("create audio playback: %w", err)
 	}
 
+	jitterBuffer := application.NewDefaultAudioJitterBuffer()
+
 	fmt.Printf("@LinkPTT/terminal: connected to %s\n", *endpoint)
 	fmt.Println("@LinkPTT/terminal: audio output initialized")
 
 	observerDone := make(chan struct{})
-
+	playbackDone := make(chan struct{})
 	go func() {
 		defer close(observerDone)
-		observeSession(session, playback)
+		observeSession(session, jitterBuffer)
+	}()
+
+	go func() {
+		defer close(playbackDone)
+		runAudioPlayback(session, playback, jitterBuffer)
 	}()
 
 	defer func() {
 		_ = session.Close()
+
 		<-observerDone
+		<-playbackDone
 
 		if err := playback.Close(); err != nil {
 			fmt.Fprintf(os.Stderr, "audio shutdown: %v\n", err)
 		}
 	}()
 
-	return runConsole(ctx, session)
+	return runConsole(ctx, session, jitterBuffer)
 }
 
 func runConsole(
 	ctx context.Context,
 	session *application.Session,
+	jitterBuffer *application.AudioJitterBuffer,
 ) error {
-	state := &terminalState{}
+	state := &terminalState{
+		jitterBuffer: jitterBuffer,
+	}
 
 	defer cleanupSession(session, state)
 
@@ -596,6 +616,26 @@ func executeCommand(
 		fmt.Printf("Room: %s\n", displayValue(state.roomID))
 		fmt.Printf("PTT lease: %s\n", displayValue(state.leaseID))
 
+		if state.jitterBuffer != nil {
+			stats := state.jitterBuffer.Stats()
+
+			fmt.Println("Audio statistics:")
+			fmt.Printf("  Received:    %d\n", stats.FramesReceived)
+			fmt.Printf("  Played:      %d\n", stats.FramesPlayed)
+			fmt.Printf("  Lost:        %d\n", stats.FramesLost)
+			fmt.Printf("  Dropped:     %d\n", stats.FramesDropped)
+			fmt.Printf("  Duplicates:  %d\n", stats.DuplicateFrames)
+			fmt.Printf("  Out of order:%d\n", stats.OutOfOrderFrames)
+			fmt.Printf("  Underruns:   %d\n", stats.BufferUnderruns)
+			fmt.Printf("  Buffered:    %d\n", stats.BufferedFrames)
+			fmt.Printf("  DTX inferred:       %d\n", stats.DTXFrames)
+			fmt.Printf("  Silence played:     %d\n", stats.SilenceFramesPlayed)
+		}
+
+		fmt.Printf("Audio sequence: %d\n", state.sequence)
+		fmt.Printf("Audio timestamp: %d\n", state.audioTimestamp)
+		fmt.Printf("DTX suppressed frames: %d\n", state.suppressedFrames)
+
 		if state.microphone != nil {
 			select {
 			case <-state.microphone.done:
@@ -784,7 +824,7 @@ func cleanupSession(
 
 func observeSession(
 	session *application.Session,
-	playback *application.AudioPlayback,
+	jitterBuffer *application.AudioJitterBuffer,
 ) {
 	events := session.Events()
 	audioFrames := session.AudioFrames()
@@ -805,30 +845,16 @@ func observeSession(
 
 		case frame, ok := <-audioFrames:
 			if !ok {
+				jitterBuffer.Flush()
 				audioFrames = nil
 				continue
 			}
 
-			if err := playback.PlayPacket(frame.Payload); err != nil {
+			if err := jitterBuffer.Push(frame); err != nil {
 				fmt.Printf(
-					"\n[audio] playback error sequence=%d: %v\n",
+					"\n[audio] jitter buffer error sequence=%d: %v\n",
 					frame.Sequence,
 					err,
-				)
-				continue
-			}
-
-			if frame.Flags&protocol.AudioFlagTalkspurtStart != 0 {
-				fmt.Printf(
-					"\n[audio] talkspurt started sequence=%d\n",
-					frame.Sequence,
-				)
-			}
-
-			if frame.Flags&protocol.AudioFlagTalkspurtEnd != 0 {
-				fmt.Printf(
-					"\n[audio] talkspurt finished sequence=%d\n",
-					frame.Sequence,
 				)
 			}
 
@@ -1085,7 +1111,7 @@ func sendEncodedAudioFrame(
 	frame, err := protocol.EncodeAudioFrame(protocol.AudioFrame{
 		Flags:     flags,
 		Sequence:  nextSequence,
-		Timestamp: nextSequence * uint32(frameSamples),
+		Timestamp: state.audioTimestamp,
 		Payload:   payload,
 	})
 	if err != nil {
@@ -1101,6 +1127,7 @@ func sendEncodedAudioFrame(
 	}
 
 	state.sequence = nextSequence
+	state.audioTimestamp += uint32(frameSamples)
 
 	return nil
 }
@@ -1165,7 +1192,7 @@ func startMicrophone(
 		return errors.New("automatic PTT lease management is not active")
 	}
 
-	encoder, err := opusaudio.NewDefaultEncoder()
+	encoder, err := opusaudio.NewVoiceEncoder()
 	if err != nil {
 		return fmt.Errorf("create Opus encoder: %w", err)
 	}
@@ -1188,6 +1215,7 @@ func startMicrophone(
 		state.leaseKeeper,
 		frameSamples,
 		state.sequence,
+		state.audioTimestamp,
 	)
 	if err != nil {
 		_ = input.Close()
@@ -1205,9 +1233,11 @@ func startMicrophone(
 	state.microphone = run
 
 	go func() {
-		sequence, runErr := transmitter.Run(runCtx, run.stop)
+		position, runErr := transmitter.Run(runCtx, run.stop)
 
-		run.sequence = sequence
+		run.sequence = position.Sequence
+		run.timestamp = position.Timestamp
+		run.suppressedFrames = position.SuppressedFrames
 		run.err = runErr
 
 		cancel()
@@ -1234,6 +1264,9 @@ func collectMicrophoneResult(state *terminalState) error {
 	}
 
 	state.sequence = run.sequence
+	state.audioTimestamp = run.timestamp
+	state.suppressedFrames += run.suppressedFrames
+
 	state.microphone = nil
 
 	run.cancel()
@@ -1301,6 +1334,83 @@ func stopMicrophone(
 	}
 
 	return err
+}
+
+func runAudioPlayback(
+	session *application.Session,
+	playback *application.AudioPlayback,
+	jitterBuffer *application.AudioJitterBuffer,
+) {
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+
+	// 48.000 samples/s, mono, 20 ms = 960 samples.
+	silence := make([]int16,
+		opusaudio.DefaultSampleRate/50*opusaudio.DefaultChannels,
+	)
+
+	for {
+		select {
+		case <-session.Done():
+			return
+
+		case <-ticker.C:
+			frame, ok := jitterBuffer.Pop()
+
+			if !ok {
+				// Mantém a saída de áudio alimentada mesmo
+				// quando não há pacotes disponíveis.
+				if err := playback.PlayPCM(silence); err != nil {
+					fmt.Fprintf(
+						os.Stderr,
+						"\n[audio] silence playback error: %v\n",
+						err,
+					)
+					return
+				}
+
+				continue
+			}
+
+			// Um frame local com payload vazio representa silêncio DTX.
+			// Não deve passar pelo decoder Opus.
+			if len(frame.Payload) == 0 {
+				if err := playback.PlayPCM(silence); err != nil {
+					fmt.Fprintf(
+						os.Stderr,
+						"\n[audio] silence playback error: %v\n",
+						err,
+					)
+					return
+				}
+
+				continue
+			}
+
+			if err := playback.PlayPacket(frame.Payload); err != nil {
+				fmt.Printf(
+					"\n[audio] playback error sequence=%d: %v\n",
+					frame.Sequence,
+					err,
+				)
+				continue
+			}
+
+			if frame.Flags&protocol.AudioFlagTalkspurtStart != 0 {
+				fmt.Printf(
+					"\n[audio] talkspurt started sequence=%d\n",
+					frame.Sequence,
+				)
+			}
+
+			if frame.Flags&protocol.AudioFlagTalkspurtEnd != 0 {
+				fmt.Printf(
+					"\n[audio] talkspurt finished sequence=%d\n",
+					frame.Sequence,
+				)
+			}
+		}
+	}
 }
 
 func printHelp() {
