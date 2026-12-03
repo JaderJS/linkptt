@@ -85,6 +85,12 @@ type ControlHandler struct {
 type sessionState struct {
 	connection *Connection
 
+	rooms map[string]*roomSessionState
+
+	transmittingRoomID string
+}
+
+type roomSessionState struct {
 	roomID        string
 	participantID string
 	leaseID       string
@@ -153,6 +159,7 @@ func (h *ControlHandler) Serve(
 
 	state := sessionState{
 		connection: connection,
+		rooms:      make(map[string]*roomSessionState),
 	}
 	defer h.cleanup(&state)
 
@@ -172,19 +179,22 @@ func (h *ControlHandler) Serve(
 		}
 
 		if message.Type == coderws.MessageBinary {
-			// Não encaminha áudio de sessões fora de uma sala
-			// ou que não possuem concessão PTT.
-			if state.roomID == "" ||
-				state.participantID == "" ||
-				state.leaseID == "" {
+			// O protocolo v1 não carrega RoomID.
+			// Por isso, o servidor utiliza a sala que possui
+			// a concessão PTT ativa nesta conexão.
+			roomState := state.rooms[state.transmittingRoomID]
+
+			if roomState == nil ||
+				roomState.participantID == "" ||
+				roomState.leaseID == "" {
 				continue
 			}
 
 			_, err := h.audioHandler.HandleAudio(
 				sessionCtx,
-				state.roomID,
-				state.participantID,
-				state.leaseID,
+				roomState.roomID,
+				roomState.participantID,
+				roomState.leaseID,
 				connection,
 				message.Payload,
 			)
@@ -192,18 +202,20 @@ func (h *ControlHandler) Serve(
 			if err != nil {
 				switch {
 				case errors.Is(err, ErrAudioNotAuthorized):
-					// O lease deixou de autorizar a transmissão.
-					// Descarta este frame e deixa de usar o lease.
-					state.leaseID = ""
+					roomState.leaseID = ""
+
+					if state.transmittingRoomID == roomState.roomID {
+						state.transmittingRoomID = ""
+					}
+
 					continue
 
 				case errors.Is(err, ErrInvalidAudioPacket):
-					// Frame inválido: encerra a conexão por violação
-					// do protocolo de áudio.
 					_ = connection.Close(
 						coderws.StatusPolicyViolation,
 						"invalid audio packet",
 					)
+
 					return err
 
 				default:
@@ -303,6 +315,46 @@ func (h *ControlHandler) Serve(
 	}
 }
 
+func (h *ControlHandler) rollbackRoomJoin(
+	state *sessionState,
+	roomState *roomSessionState,
+) {
+	if state == nil || roomState == nil {
+		return
+	}
+
+	h.audioHandler.Unregister(
+		roomState.roomID,
+		roomState.participantID,
+		state.connection,
+	)
+
+	h.stopRoomEvents(roomState)
+
+	delete(state.rooms, roomState.roomID)
+
+	if state.transmittingRoomID == roomState.roomID {
+		state.transmittingRoomID = ""
+	}
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		sessionCleanupTimeout,
+	)
+	defer cancel()
+
+	result, err := h.leaveRoom.Execute(
+		ctx,
+		application.LeaveRoomCommand{
+			RoomID:        roomState.roomID,
+			ParticipantID: roomState.participantID,
+		},
+	)
+	if err == nil {
+		_ = h.publishEvents(ctx, result.Events)
+	}
+}
+
 func (h *ControlHandler) handleJoin(
 	ctx context.Context,
 	connection *Connection,
@@ -310,16 +362,6 @@ func (h *ControlHandler) handleJoin(
 	state *sessionState,
 	cancelSession context.CancelFunc,
 ) error {
-	if state.roomID != "" {
-		return h.writeError(
-			ctx,
-			connection,
-			message.RequestID,
-			"already_joined",
-			"Connection already belongs to a room",
-		)
-	}
-
 	var request protocol.RoomJoinRequest
 
 	if err := message.DecodePayload(&request); err != nil {
@@ -341,6 +383,16 @@ func (h *ControlHandler) handleJoin(
 			message.RequestID,
 			"invalid_room_id",
 			"Room ID is required",
+		)
+	}
+
+	if _, exists := state.rooms[roomID]; exists {
+		return h.writeError(
+			ctx,
+			connection,
+			message.RequestID,
+			"already_joined",
+			"Connection already belongs to this room",
 		)
 	}
 
@@ -392,16 +444,20 @@ func (h *ControlHandler) handleJoin(
 		)
 	}
 
-	state.roomID = roomID
-	state.participantID = result.Participant.ID
-	state.subscription = subscription
+	roomState := &roomSessionState{
+		roomID:        roomID,
+		participantID: result.Participant.ID,
+		subscription:  subscription,
+	}
+
+	state.rooms[roomID] = roomState
 
 	if err := h.audioHandler.Register(
-		state.roomID,
-		state.participantID,
+		roomState.roomID,
+		roomState.participantID,
 		state.connection,
 	); err != nil {
-		h.cleanup(state)
+		h.rollbackRoomJoin(state, roomState)
 
 		return h.writeError(
 			ctx,
@@ -413,7 +469,7 @@ func (h *ControlHandler) handleJoin(
 	}
 
 	if err := h.publishEvents(ctx, result.Events); err != nil {
-		h.cleanup(state)
+		h.rollbackRoomJoin(state, roomState)
 
 		return h.writeError(
 			ctx,
@@ -441,7 +497,7 @@ func (h *ControlHandler) handleJoin(
 		ctx,
 		cancelSession,
 		connection,
-		state,
+		roomState,
 	)
 
 	return nil
@@ -467,7 +523,9 @@ func (h *ControlHandler) handleLeave(
 
 	roomID := strings.TrimSpace(request.RoomID)
 
-	if state.roomID == "" || roomID != state.roomID {
+	roomState := state.rooms[roomID]
+
+	if roomState == nil {
 		return h.writeError(
 			ctx,
 			connection,
@@ -480,8 +538,8 @@ func (h *ControlHandler) handleLeave(
 	result, err := h.leaveRoom.Execute(
 		ctx,
 		application.LeaveRoomCommand{
-			RoomID:        state.roomID,
-			ParticipantID: state.participantID,
+			RoomID:        roomState.roomID,
+			ParticipantID: roomState.participantID,
 		},
 	)
 	if err != nil {
@@ -497,18 +555,18 @@ func (h *ControlHandler) handleLeave(
 	}
 
 	h.audioHandler.Unregister(
-		state.roomID,
-		state.participantID,
+		roomState.roomID,
+		roomState.participantID,
 		state.connection,
 	)
 
-	h.stopRoomEvents(state)
+	h.stopRoomEvents(roomState)
 
-	// The participant has already left the room.
-	// Clear the state before publishing or responding.
-	state.roomID = ""
-	state.participantID = ""
-	state.leaseID = ""
+	delete(state.rooms, roomID)
+
+	if state.transmittingRoomID == roomID {
+		state.transmittingRoomID = ""
+	}
 
 	if err := h.publishEvents(ctx, result.Events); err != nil {
 		return h.writeError(
@@ -549,21 +607,34 @@ func (h *ControlHandler) handlePTTRequest(
 		)
 	}
 
-	if err := h.validateRoomSession(
+	roomState, err := h.validateRoomSession(
 		ctx,
 		connection,
 		message.RequestID,
 		request.RoomID,
 		state,
-	); err != nil {
+	)
+	if err != nil {
 		return err
+	}
+
+	// Uma conexão só pode transmitir em uma sala por vez.
+	if state.transmittingRoomID != "" &&
+		state.transmittingRoomID != roomState.roomID {
+		return h.writeError(
+			ctx,
+			connection,
+			message.RequestID,
+			"ptt_room_conflict",
+			"Connection already has an active PTT lease in another room",
+		)
 	}
 
 	result, err := h.requestFloor.Execute(
 		ctx,
 		application.RequestFloorCommand{
-			RoomID:        state.roomID,
-			ParticipantID: state.participantID,
+			RoomID:        roomState.roomID,
+			ParticipantID: roomState.participantID,
 		},
 	)
 	if err != nil {
@@ -585,7 +656,7 @@ func (h *ControlHandler) handlePTTRequest(
 			protocol.ControlTypePTTDenied,
 			message.RequestID,
 			protocol.PTTDenied{
-				RoomID:  state.roomID,
+				RoomID:  roomState.roomID,
 				Code:    result.DenialCode,
 				Message: floorDenialMessage(result.DenialCode),
 			},
@@ -602,6 +673,10 @@ func (h *ControlHandler) handlePTTRequest(
 		)
 	}
 
+	// Mantém o lease associado à sala correta.
+	roomState.leaseID = result.Lease.ID
+	state.transmittingRoomID = roomState.roomID
+
 	if err := h.publishEvents(ctx, result.Events); err != nil {
 		return h.writeError(
 			ctx,
@@ -612,18 +687,14 @@ func (h *ControlHandler) handlePTTRequest(
 		)
 	}
 
-	state.leaseID = result.Lease.ID
-
-	// Resposta direta ao solicitante.
-	// Os demais participantes recebem o evento pelo EventBus.
 	return h.writeControl(
 		ctx,
 		connection,
 		protocol.ControlTypePTTGranted,
 		message.RequestID,
 		protocol.PTTGranted{
-			RoomID:        state.roomID,
-			ParticipantID: state.participantID,
+			RoomID:        roomState.roomID,
+			ParticipantID: roomState.participantID,
 			LeaseID:       result.Lease.ID,
 			ExpiresAt:     result.Lease.ExpiresAt,
 		},
@@ -648,21 +719,22 @@ func (h *ControlHandler) handlePTTRelease(
 		)
 	}
 
-	if err := h.validateRoomSession(
+	roomState, err := h.validateRoomSession(
 		ctx,
 		connection,
 		message.RequestID,
 		request.RoomID,
 		state,
-	); err != nil {
+	)
+	if err != nil {
 		return err
 	}
 
 	result, err := h.releaseFloor.Execute(
 		ctx,
 		application.ReleaseFloorCommand{
-			RoomID:        state.roomID,
-			ParticipantID: state.participantID,
+			RoomID:        roomState.roomID,
+			ParticipantID: roomState.participantID,
 			LeaseID:       strings.TrimSpace(request.LeaseID),
 		},
 	)
@@ -678,16 +750,6 @@ func (h *ControlHandler) handlePTTRelease(
 		)
 	}
 
-	if err := h.publishEvents(ctx, result.Events); err != nil {
-		return h.writeError(
-			ctx,
-			connection,
-			message.RequestID,
-			"event_publish_failed",
-			"Could not publish floor event",
-		)
-	}
-
 	if result.Expired {
 		lease, exists := expiredFloorLease(result.Events)
 		if !exists {
@@ -700,8 +762,22 @@ func (h *ControlHandler) handlePTTRelease(
 			)
 		}
 
-		if state.leaseID == lease.ID {
-			state.leaseID = ""
+		if roomState.leaseID == lease.ID {
+			roomState.leaseID = ""
+		}
+
+		if state.transmittingRoomID == roomState.roomID {
+			state.transmittingRoomID = ""
+		}
+
+		if err := h.publishEvents(ctx, result.Events); err != nil {
+			return h.writeError(
+				ctx,
+				connection,
+				message.RequestID,
+				"event_publish_failed",
+				"Could not publish floor event",
+			)
 		}
 
 		return h.writeControl(
@@ -710,7 +786,7 @@ func (h *ControlHandler) handlePTTRelease(
 			protocol.ControlTypePTTExpired,
 			message.RequestID,
 			protocol.PTTExpired{
-				RoomID:        state.roomID,
+				RoomID:        roomState.roomID,
 				ParticipantID: lease.ParticipantID,
 				LeaseID:       lease.ID,
 			},
@@ -727,7 +803,21 @@ func (h *ControlHandler) handlePTTRelease(
 		)
 	}
 
-	state.leaseID = ""
+	roomState.leaseID = ""
+
+	if state.transmittingRoomID == roomState.roomID {
+		state.transmittingRoomID = ""
+	}
+
+	if err := h.publishEvents(ctx, result.Events); err != nil {
+		return h.writeError(
+			ctx,
+			connection,
+			message.RequestID,
+			"event_publish_failed",
+			"Could not publish floor event",
+		)
+	}
 
 	return h.writeControl(
 		ctx,
@@ -735,8 +825,8 @@ func (h *ControlHandler) handlePTTRelease(
 		protocol.ControlTypePTTReleased,
 		message.RequestID,
 		protocol.PTTReleased{
-			RoomID:        state.roomID,
-			ParticipantID: state.participantID,
+			RoomID:        roomState.roomID,
+			ParticipantID: roomState.participantID,
 			LeaseID:       result.Lease.ID,
 		},
 	)
@@ -772,21 +862,22 @@ func (h *ControlHandler) handlePTTRenew(
 		)
 	}
 
-	if err := h.validateRoomSession(
+	roomState, err := h.validateRoomSession(
 		ctx,
 		connection,
 		message.RequestID,
 		request.RoomID,
 		state,
-	); err != nil {
+	)
+	if err != nil {
 		return err
 	}
 
 	result, err := h.renewFloor.Execute(
 		ctx,
 		application.RenewFloorCommand{
-			RoomID:        state.roomID,
-			ParticipantID: state.participantID,
+			RoomID:        roomState.roomID,
+			ParticipantID: roomState.participantID,
 			LeaseID:       strings.TrimSpace(request.LeaseID),
 		},
 	)
@@ -802,16 +893,6 @@ func (h *ControlHandler) handlePTTRenew(
 		)
 	}
 
-	if err := h.publishEvents(ctx, result.Events); err != nil {
-		return h.writeError(
-			ctx,
-			connection,
-			message.RequestID,
-			"event_publish_failed",
-			"Could not publish floor event",
-		)
-	}
-
 	if result.Expired {
 		lease, exists := expiredFloorLease(result.Events)
 		if !exists {
@@ -824,8 +905,22 @@ func (h *ControlHandler) handlePTTRenew(
 			)
 		}
 
-		if state.leaseID == lease.ID {
-			state.leaseID = ""
+		if roomState.leaseID == lease.ID {
+			roomState.leaseID = ""
+		}
+
+		if state.transmittingRoomID == roomState.roomID {
+			state.transmittingRoomID = ""
+		}
+
+		if err := h.publishEvents(ctx, result.Events); err != nil {
+			return h.writeError(
+				ctx,
+				connection,
+				message.RequestID,
+				"event_publish_failed",
+				"Could not publish floor event",
+			)
 		}
 
 		return h.writeControl(
@@ -834,7 +929,7 @@ func (h *ControlHandler) handlePTTRenew(
 			protocol.ControlTypePTTExpired,
 			message.RequestID,
 			protocol.PTTExpired{
-				RoomID:        state.roomID,
+				RoomID:        roomState.roomID,
 				ParticipantID: lease.ParticipantID,
 				LeaseID:       lease.ID,
 			},
@@ -851,7 +946,18 @@ func (h *ControlHandler) handlePTTRenew(
 		)
 	}
 
-	state.leaseID = result.Lease.ID
+	roomState.leaseID = result.Lease.ID
+	state.transmittingRoomID = roomState.roomID
+
+	if err := h.publishEvents(ctx, result.Events); err != nil {
+		return h.writeError(
+			ctx,
+			connection,
+			message.RequestID,
+			"event_publish_failed",
+			"Could not publish floor event",
+		)
+	}
 
 	return h.writeControl(
 		ctx,
@@ -859,8 +965,8 @@ func (h *ControlHandler) handlePTTRenew(
 		protocol.ControlTypePTTRenewed,
 		message.RequestID,
 		protocol.PTTRenewed{
-			RoomID:        state.roomID,
-			ParticipantID: state.participantID,
+			RoomID:        roomState.roomID,
+			ParticipantID: roomState.participantID,
 			LeaseID:       result.Lease.ID,
 			ExpiresAt:     result.Lease.ExpiresAt,
 		},
@@ -883,13 +989,11 @@ func (h *ControlHandler) validateRoomSession(
 	requestID string,
 	requestedRoomID string,
 	state *sessionState,
-) error {
+) (*roomSessionState, error) {
 	requestedRoomID = strings.TrimSpace(requestedRoomID)
 
-	if state == nil ||
-		state.roomID == "" ||
-		requestedRoomID != state.roomID {
-		return h.writeError(
+	if state == nil {
+		return nil, h.writeError(
 			ctx,
 			connection,
 			requestID,
@@ -898,7 +1002,19 @@ func (h *ControlHandler) validateRoomSession(
 		)
 	}
 
-	return nil
+	roomState := state.rooms[requestedRoomID]
+
+	if roomState == nil {
+		return nil, h.writeError(
+			ctx,
+			connection,
+			requestID,
+			"not_joined",
+			"Connection is not joined to the requested room",
+		)
+	}
+
+	return roomState, nil
 }
 
 func (h *ControlHandler) cleanup(state *sessionState) {
@@ -906,48 +1022,38 @@ func (h *ControlHandler) cleanup(state *sessionState) {
 		return
 	}
 
-	if state.roomID != "" {
+	for roomID, roomState := range state.rooms {
 		h.audioHandler.Unregister(
-			state.roomID,
-			state.participantID,
+			roomState.roomID,
+			roomState.participantID,
 			state.connection,
 		)
+
+		h.stopRoomEvents(roomState)
+
+		ctx, cancel := context.WithTimeout(
+			context.Background(),
+			sessionCleanupTimeout,
+		)
+
+		result, err := h.leaveRoom.Execute(
+			ctx,
+			application.LeaveRoomCommand{
+				RoomID:        roomState.roomID,
+				ParticipantID: roomState.participantID,
+			},
+		)
+
+		if err == nil && len(result.Events) > 0 {
+			_ = h.publisher.Publish(ctx, result.Events...)
+		}
+
+		cancel()
+
+		delete(state.rooms, roomID)
 	}
 
-	h.stopRoomEvents(state)
-
-	if state.roomID == "" {
-		return
-	}
-
-	roomID := state.roomID
-	participantID := state.participantID
-
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		sessionCleanupTimeout,
-	)
-	defer cancel()
-
-	result, err := h.leaveRoom.Execute(
-		ctx,
-		application.LeaveRoomCommand{
-			RoomID:        roomID,
-			ParticipantID: participantID,
-		},
-	)
-
-	state.roomID = ""
-	state.participantID = ""
-	state.leaseID = ""
-
-	if err != nil {
-		return
-	}
-
-	if len(result.Events) > 0 {
-		_ = h.publisher.Publish(ctx, result.Events...)
-	}
+	state.transmittingRoomID = ""
 }
 
 func (h *ControlHandler) publishEvents(
@@ -1054,17 +1160,17 @@ func (h *ControlHandler) startRoomEventForwarder(
 	ctx context.Context,
 	cancelSession context.CancelFunc,
 	connection *Connection,
-	state *sessionState,
+	roomState *roomSessionState,
 ) {
 	eventCtx, stopEvents := context.WithCancel(ctx)
 
-	state.stopEvents = stopEvents
-	state.eventsDone = make(chan struct{})
+	roomState.stopEvents = stopEvents
+	roomState.eventsDone = make(chan struct{})
 
-	subscription := state.subscription
-	roomID := state.roomID
-	participantID := state.participantID
-	done := state.eventsDone
+	subscription := roomState.subscription
+	roomID := roomState.roomID
+	participantID := roomState.participantID
+	done := roomState.eventsDone
 
 	go func() {
 		defer close(done)
@@ -1076,8 +1182,6 @@ func (h *ControlHandler) startRoomEventForwarder(
 
 			case event, ok := <-subscription.Events():
 				if !ok {
-					// A inscrição foi encerrada ou removida
-					// por excesso de eventos não consumidos.
 					cancelSession()
 					return
 				}
@@ -1086,9 +1190,6 @@ func (h *ControlHandler) startRoomEventForwarder(
 					continue
 				}
 
-				// A conexão já recebe suas próprias confirmações
-				// diretamente, portanto não precisa receber seus
-				// próprios eventos de alteração de estado.
 				if eventParticipantID(event) == participantID {
 					continue
 				}
@@ -1106,26 +1207,28 @@ func (h *ControlHandler) startRoomEventForwarder(
 	}()
 }
 
-func (h *ControlHandler) stopRoomEvents(state *sessionState) {
-	if state == nil {
+func (h *ControlHandler) stopRoomEvents(
+	roomState *roomSessionState,
+) {
+	if roomState == nil {
 		return
 	}
 
-	if state.stopEvents != nil {
-		state.stopEvents()
+	if roomState.stopEvents != nil {
+		roomState.stopEvents()
 	}
 
-	if state.subscription != nil {
-		state.subscription.Close()
+	if roomState.subscription != nil {
+		roomState.subscription.Close()
 	}
 
-	if state.eventsDone != nil {
-		<-state.eventsDone
+	if roomState.eventsDone != nil {
+		<-roomState.eventsDone
 	}
 
-	state.stopEvents = nil
-	state.eventsDone = nil
-	state.subscription = nil
+	roomState.stopEvents = nil
+	roomState.eventsDone = nil
+	roomState.subscription = nil
 }
 
 func eventParticipantID(event application.Event) string {
