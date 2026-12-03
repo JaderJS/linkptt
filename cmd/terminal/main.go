@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	malgoaudio "github.com/JaderJS/linkptt/internal/terminal/adapters/audio/malgo"
 	opusaudio "github.com/JaderJS/linkptt/internal/terminal/adapters/audio/opus"
 	otoaudio "github.com/JaderJS/linkptt/internal/terminal/adapters/audio/oto"
 	wsadapter "github.com/JaderJS/linkptt/internal/terminal/adapters/transport/websocket"
@@ -27,8 +28,10 @@ const (
 	defaultTestFrameCount = 10
 	maxTestFrameCount     = 100
 
-	waveDuration  = 3 * time.Second
-	waveAmplitude = 0.25
+	waveDuration                     = 3 * time.Second
+	waveAmplitude                    = 0.25
+	defaultMicrophoneDurationSeconds = 5
+	maxMicrophoneDurationSeconds     = 20
 )
 
 type terminalState struct {
@@ -421,6 +424,54 @@ func executeCommand(
 
 		return false, nil
 
+	case "send-mic":
+		if len(fields) > 2 {
+			return false, errors.New("usage: send-mic [duration-seconds]")
+		}
+
+		if state.roomID == "" {
+			return false, errors.New("join a room first")
+		}
+
+		if state.leaseID == "" {
+			return false, errors.New("request PTT before sending audio")
+		}
+
+		durationSeconds := defaultMicrophoneDurationSeconds
+
+		if len(fields) == 2 {
+			value, err := strconv.Atoi(fields[1])
+			if err != nil ||
+				value < 1 ||
+				value > maxMicrophoneDurationSeconds {
+				return false, fmt.Errorf(
+					"duration must be between 1 and %d seconds",
+					maxMicrophoneDurationSeconds,
+				)
+			}
+
+			durationSeconds = value
+		}
+
+		duration := time.Duration(durationSeconds) * time.Second
+
+		commandCtx, cancel := context.WithTimeout(
+			ctx,
+			duration+commandTimeout,
+		)
+		defer cancel()
+
+		if err := sendMicrophone(
+			commandCtx,
+			session,
+			state,
+			duration,
+		); err != nil {
+			return false, err
+		}
+
+		return false, nil
+
 	case "status":
 		fmt.Printf("Room: %s\n", displayValue(state.roomID))
 		fmt.Printf("PTT lease: %s\n", displayValue(state.leaseID))
@@ -681,6 +732,154 @@ func sendWaveSignal(
 	return nil
 }
 
+func sendMicrophone(
+	ctx context.Context,
+	session *application.Session,
+	state *terminalState,
+	duration time.Duration,
+) error {
+	encoder, err := opusaudio.NewDefaultEncoder()
+	if err != nil {
+		return fmt.Errorf("create Opus encoder: %w", err)
+	}
+
+	frameSamples := encoder.FrameSamples()
+
+	input, err := malgoaudio.NewInput(
+		opusaudio.DefaultSampleRate,
+		opusaudio.DefaultChannels,
+		frameSamples,
+	)
+	if err != nil {
+		return fmt.Errorf("initialize microphone: %w", err)
+	}
+	defer input.Close()
+
+	if err := input.Start(); err != nil {
+		return fmt.Errorf("start microphone: %w", err)
+	}
+
+	fmt.Printf(
+		"Microphone active for %s. Speak now...\n",
+		duration,
+	)
+
+	frames := input.Frames()
+
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+
+	var (
+		pendingPayload []byte
+		sentFrames     int
+	)
+
+	// Mantém um pacote pendente para que o último frame
+	// possa receber o marcador TalkspurtEnd.
+	sendPending := func(end bool) error {
+		if len(pendingPayload) == 0 {
+			return nil
+		}
+
+		flags := protocol.AudioFlags(0)
+
+		if sentFrames == 0 {
+			flags |= protocol.AudioFlagTalkspurtStart
+		}
+
+		if end {
+			flags |= protocol.AudioFlagTalkspurtEnd
+		}
+
+		if err := sendEncodedAudioFrame(
+			ctx,
+			session,
+			state,
+			pendingPayload,
+			flags,
+			frameSamples,
+		); err != nil {
+			return err
+		}
+
+		sentFrames++
+		pendingPayload = nil
+
+		if sentFrames%25 == 0 {
+			fmt.Printf("Sent %d microphone frames\n", sentFrames)
+		}
+
+		return nil
+	}
+
+	acceptPCMFrame := func(pcm []int16) error {
+		payload, err := encoder.Encode(pcm)
+		if err != nil {
+			return fmt.Errorf("encode microphone audio: %w", err)
+		}
+
+		// Envia o pacote anterior sem o marcador de fim.
+		if len(pendingPayload) > 0 {
+			if err := sendPending(false); err != nil {
+				return err
+			}
+		}
+
+		pendingPayload = payload
+
+		return nil
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+
+		case <-timer.C:
+			// Interrompe a captura e aguarda o consumidor terminar.
+			if err := input.Close(); err != nil {
+				return fmt.Errorf("stop microphone: %w", err)
+			}
+
+			// Processa os frames que já estavam na fila.
+			for pcm := range frames {
+				if err := acceptPCMFrame(pcm); err != nil {
+					return err
+				}
+			}
+
+			if len(pendingPayload) == 0 {
+				return errors.New("no audio frames captured from microphone")
+			}
+
+			// Marca o último pacote da transmissão.
+			if err := sendPending(true); err != nil {
+				return err
+			}
+
+			fmt.Printf(
+				"Microphone transmission finished: %d frames sent\n",
+				sentFrames,
+			)
+
+			return nil
+
+		case pcm, ok := <-frames:
+			if !ok {
+				if err := sendPending(true); err != nil {
+					return err
+				}
+
+				return nil
+			}
+
+			if err := acceptPCMFrame(pcm); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 func sendEncodedAudioFrame(
 	ctx context.Context,
 	session *application.Session,
@@ -729,6 +928,7 @@ func printHelp() {
 	fmt.Println("  ptt                  Request transmission floor")
 	fmt.Println("  send-test [count]    Send synthetic Opus silence frames")
 	fmt.Println("  send-wave-signal <freqHz>  Send a 3-second sine wave")
+	fmt.Println("  send-mic [seconds]   Capture and transmit microphone audio")
 	fmt.Println("  release              Release transmission floor")
 	fmt.Println("  leave                Leave current room")
 	fmt.Println("  status               Show session state")
