@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,10 +35,26 @@ const (
 	maxMicrophoneDurationSeconds     = 20
 )
 
-type terminalState struct {
-	roomID   string
-	leaseID  string
+var errMicrophoneStopIncomplete = errors.New(
+	"microphone did not stop before the deadline",
+)
+
+type microphoneRun struct {
+	stop     chan struct{}
+	stopOnce sync.Once
+	done     chan struct{}
+	cancel   context.CancelFunc
+
 	sequence uint32
+	err      error
+}
+
+type terminalState struct {
+	roomID      string
+	leaseID     string
+	leaseKeeper *application.FloorLeaseKeeper
+	microphone  *microphoneRun
+	sequence    uint32
 }
 
 type terminalInput struct {
@@ -254,7 +271,6 @@ func executeCommand(
 		fmt.Printf("Participant ID: %s\n", joined.ParticipantID)
 
 		return false, nil
-
 	case "ptt":
 		if len(fields) != 1 {
 			return false, errors.New("usage: ptt")
@@ -265,7 +281,13 @@ func executeCommand(
 		}
 
 		if state.leaseID != "" {
-			return false, errors.New("PTT is already granted")
+			if hasActiveLease(state) {
+				return false, errors.New("PTT is already granted")
+			}
+
+			return false, errors.New(
+				"previous PTT lease is no longer active; run release before requesting again",
+			)
 		}
 
 		commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
@@ -288,9 +310,52 @@ func executeCommand(
 			return false, errors.New("invalid PTT response")
 		}
 
+		// Guardamos o lease imediatamente para não perdermos
+		// a referência caso a inicialização do keeper falhe.
 		state.leaseID = result.Granted.LeaseID
 
+		keeper, err := application.NewFloorLeaseKeeper(
+			ctx,
+			session,
+			*result.Granted,
+		)
+		if err != nil {
+			// Tentamos liberar mesmo se o contexto principal
+			// estiver sendo encerrado.
+			releaseCtx, releaseCancel := context.WithTimeout(
+				context.Background(),
+				commandTimeout,
+			)
+
+			_, releaseErr := session.ReleaseFloor(
+				releaseCtx,
+				result.Granted.RoomID,
+				result.Granted.LeaseID,
+			)
+
+			releaseCancel()
+
+			if releaseErr == nil {
+				state.leaseID = ""
+			}
+
+			if releaseErr != nil {
+				return false, fmt.Errorf(
+					"initialize lease renewal: %w; failed to release lease: %v",
+					err,
+					releaseErr,
+				)
+			}
+
+			return false, fmt.Errorf("initialize lease renewal: %w", err)
+		}
+
+		state.leaseKeeper = keeper
+
+		go observeFloorLease(keeper)
+
 		fmt.Printf("PTT granted. Lease: %s\n", state.leaseID)
+		fmt.Println("Automatic PTT renewal enabled")
 
 		return false, nil
 
@@ -303,8 +368,12 @@ func executeCommand(
 			return false, errors.New("join a room first")
 		}
 
-		if state.leaseID == "" {
-			return false, errors.New("request PTT before sending audio")
+		if err := requireActiveLease(state); err != nil {
+			return false, err
+		}
+
+		if err := ensureMicrophoneStopped(state); err != nil {
+			return false, err
 		}
 
 		frameCount := defaultTestFrameCount
@@ -398,8 +467,12 @@ func executeCommand(
 			return false, errors.New("join a room first")
 		}
 
-		if state.leaseID == "" {
-			return false, errors.New("request PTT before sending audio")
+		if err := requireActiveLease(state); err != nil {
+			return false, err
+		}
+
+		if err := ensureMicrophoneStopped(state); err != nil {
+			return false, err
 		}
 
 		frequencyHz, err := strconv.ParseFloat(fields[1], 64)
@@ -433,8 +506,12 @@ func executeCommand(
 			return false, errors.New("join a room first")
 		}
 
-		if state.leaseID == "" {
-			return false, errors.New("request PTT before sending audio")
+		if err := requireActiveLease(state); err != nil {
+			return false, err
+		}
+
+		if err := ensureMicrophoneStopped(state); err != nil {
+			return false, err
 		}
 
 		durationSeconds := defaultMicrophoneDurationSeconds
@@ -472,9 +549,83 @@ func executeCommand(
 
 		return false, nil
 
+	case "mic-start":
+		if len(fields) != 1 {
+			return false, errors.New("usage: mic-start")
+		}
+
+		if state.roomID == "" {
+			return false, errors.New("join a room first")
+		}
+
+		if err := requireActiveLease(state); err != nil {
+			return false, err
+		}
+
+		if err := ensureMicrophoneStopped(state); err != nil {
+			return false, err
+		}
+
+		if err := startMicrophone(ctx, session, state); err != nil {
+			return false, err
+		}
+
+		return false, nil
+
+	case "mic-stop":
+		if len(fields) != 1 {
+			return false, errors.New("usage: mic-stop")
+		}
+
+		if state.microphone == nil {
+			return false, errors.New("microphone is not active")
+		}
+
+		if err := stopMicrophone(ctx, state); err != nil {
+			return false, err
+		}
+
+		fmt.Printf(
+			"Microphone stopped. Last sequence: %d\n",
+			state.sequence,
+		)
+
+		return false, nil
+
 	case "status":
 		fmt.Printf("Room: %s\n", displayValue(state.roomID))
 		fmt.Printf("PTT lease: %s\n", displayValue(state.leaseID))
+
+		if state.microphone != nil {
+			select {
+			case <-state.microphone.done:
+				err := collectMicrophoneResult(state)
+
+				if err != nil {
+					fmt.Printf("Microphone: stopped (%v)\n", err)
+				} else {
+					fmt.Println("Microphone: stopped")
+				}
+
+			default:
+				fmt.Println("Microphone: transmitting")
+			}
+		}
+
+		if state.leaseKeeper != nil {
+			select {
+			case <-state.leaseKeeper.Done():
+				fmt.Printf(
+					"PTT renewal: stopped (%v)\n",
+					state.leaseKeeper.Err(),
+				)
+			default:
+				fmt.Printf(
+					"PTT expires at: %s\n",
+					state.leaseKeeper.ExpiresAt().Format(time.RFC3339),
+				)
+			}
+		}
 
 		return false, nil
 
@@ -529,6 +680,10 @@ func sendSyntheticFrames(
 			flags |= protocol.AudioFlagTalkspurtEnd
 		}
 
+		if err := requireActiveLease(state); err != nil {
+			return err
+		}
+
 		if err := sendEncodedAudioFrame(
 			ctx,
 			session,
@@ -552,27 +707,58 @@ func releaseFloor(
 	commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 
-	result, err := session.ReleaseFloor(
-		commandCtx,
-		state.roomID,
-		state.leaseID,
-	)
-	if err != nil {
-		return err
+	microphoneErr := stopMicrophone(commandCtx, state)
+
+	// Se o microfone não conseguiu parar dentro do prazo,
+	// não liberamos o lease enquanto ele ainda pode transmitir.
+	if errors.Is(microphoneErr, errMicrophoneStopIncomplete) {
+		return microphoneErr
 	}
 
-	state.leaseID = ""
+	// Se a autorização foi perdida, o transmissor já foi interrompido.
+	if errors.Is(microphoneErr, application.ErrAudioLeaseInactive) {
+		fmt.Println("[mic] transmission stopped: PTT lease inactive")
+		microphoneErr = nil
+	}
+
+	var (
+		result application.FloorReleaseResult
+		err    error
+	)
+
+	if state.leaseKeeper != nil {
+		result, err = state.leaseKeeper.Release(commandCtx)
+	} else {
+		result, err = session.ReleaseFloor(
+			commandCtx,
+			state.roomID,
+			state.leaseID,
+		)
+	}
+
+	if err != nil {
+		return errors.Join(microphoneErr, err)
+	}
 
 	if result.Expired != nil {
+		state.leaseID = ""
+		state.leaseKeeper = nil
+
 		fmt.Println("PTT lease had already expired.")
-		return nil
+		return microphoneErr
 	}
 
 	if result.Released == nil {
-		return errors.New("invalid PTT release response")
+		return errors.Join(
+			microphoneErr,
+			errors.New("invalid PTT release response"),
+		)
 	}
 
-	return nil
+	state.leaseID = ""
+	state.leaseKeeper = nil
+
+	return microphoneErr
 }
 
 func cleanupSession(
@@ -584,6 +770,8 @@ func cleanupSession(
 		commandTimeout,
 	)
 	defer cancel()
+
+	_ = stopMicrophone(ctx, state)
 
 	if state.leaseID != "" && state.roomID != "" {
 		_ = releaseFloor(ctx, session, state)
@@ -888,6 +1076,10 @@ func sendEncodedAudioFrame(
 	flags protocol.AudioFlags,
 	frameSamples int,
 ) error {
+	if err := requireActiveLease(state); err != nil {
+		return err
+	}
+
 	nextSequence := state.sequence + 1
 
 	frame, err := protocol.EncodeAudioFrame(protocol.AudioFrame{
@@ -921,6 +1113,196 @@ func displayValue(value string) string {
 	return value
 }
 
+func hasActiveLease(state *terminalState) bool {
+	if state == nil || state.leaseID == "" {
+		return false
+	}
+
+	if state.leaseKeeper == nil {
+		return false
+	}
+
+	select {
+	case <-state.leaseKeeper.Done():
+		return false
+	default:
+		return true
+	}
+}
+
+func requireActiveLease(state *terminalState) error {
+	if state == nil || state.leaseID == "" {
+		return errors.New("request PTT before sending audio")
+	}
+
+	if hasActiveLease(state) {
+		return nil
+	}
+
+	if state.leaseKeeper != nil {
+		if err := state.leaseKeeper.Err(); err != nil {
+			return fmt.Errorf("PTT lease is no longer active: %w", err)
+		}
+	}
+
+	return errors.New("PTT lease renewal has stopped; release and request PTT again")
+}
+
+func observeFloorLease(keeper *application.FloorLeaseKeeper) {
+	<-keeper.Done()
+
+	if err := keeper.Err(); err != nil {
+		fmt.Printf("\n[ptt] automatic renewal stopped: %v\n", err)
+	}
+}
+
+func startMicrophone(
+	ctx context.Context,
+	session *application.Session,
+	state *terminalState,
+) error {
+	if state.leaseKeeper == nil {
+		return errors.New("automatic PTT lease management is not active")
+	}
+
+	encoder, err := opusaudio.NewDefaultEncoder()
+	if err != nil {
+		return fmt.Errorf("create Opus encoder: %w", err)
+	}
+
+	frameSamples := encoder.FrameSamples()
+
+	input, err := malgoaudio.NewInput(
+		opusaudio.DefaultSampleRate,
+		opusaudio.DefaultChannels,
+		frameSamples,
+	)
+	if err != nil {
+		return fmt.Errorf("initialize microphone: %w", err)
+	}
+
+	transmitter, err := application.NewMicrophoneTransmitter(
+		input,
+		encoder,
+		session,
+		state.leaseKeeper,
+		frameSamples,
+		state.sequence,
+	)
+	if err != nil {
+		_ = input.Close()
+		return fmt.Errorf("create microphone transmitter: %w", err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+
+	run := &microphoneRun{
+		stop:   make(chan struct{}),
+		done:   make(chan struct{}),
+		cancel: cancel,
+	}
+
+	state.microphone = run
+
+	go func() {
+		sequence, runErr := transmitter.Run(runCtx, run.stop)
+
+		run.sequence = sequence
+		run.err = runErr
+
+		cancel()
+		close(run.done)
+	}()
+
+	fmt.Println("Microphone transmission started.")
+	fmt.Println("Use 'mic-stop' to finish.")
+
+	return nil
+}
+
+func collectMicrophoneResult(state *terminalState) error {
+	if state.microphone == nil {
+		return nil
+	}
+
+	run := state.microphone
+
+	select {
+	case <-run.done:
+	default:
+		return errors.New("microphone is still running")
+	}
+
+	state.sequence = run.sequence
+	state.microphone = nil
+
+	run.cancel()
+
+	return run.err
+}
+
+func ensureMicrophoneStopped(state *terminalState) error {
+	if state.microphone == nil {
+		return nil
+	}
+
+	select {
+	case <-state.microphone.done:
+		if err := collectMicrophoneResult(state); err != nil {
+			return fmt.Errorf("previous microphone transmission: %w", err)
+		}
+
+		return nil
+
+	default:
+		return errors.New(
+			"microphone is already transmitting; run mic-stop first",
+		)
+	}
+}
+
+func stopMicrophone(
+	ctx context.Context,
+	state *terminalState,
+) error {
+	if state.microphone == nil {
+		return nil
+	}
+
+	if ctx == nil {
+		return application.ErrInvalidContext
+	}
+
+	run := state.microphone
+
+	select {
+	case <-run.done:
+	default:
+		run.stopOnce.Do(func() {
+			close(run.stop)
+		})
+	}
+
+	select {
+	case <-run.done:
+	case <-ctx.Done():
+		return errors.Join(
+			errMicrophoneStopIncomplete,
+			ctx.Err(),
+		)
+	}
+
+	err := collectMicrophoneResult(state)
+
+	// O cancelamento do contexto principal durante o encerramento
+	// do terminal é considerado uma parada normal.
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+
+	return err
+}
+
 func printHelp() {
 	fmt.Println()
 	fmt.Println("Available commands:")
@@ -929,6 +1311,8 @@ func printHelp() {
 	fmt.Println("  send-test [count]    Send synthetic Opus silence frames")
 	fmt.Println("  send-wave-signal <freqHz>  Send a 3-second sine wave")
 	fmt.Println("  send-mic [seconds]   Capture and transmit microphone audio")
+	fmt.Println("  mic-start            Start continuous microphone transmission")
+	fmt.Println("  mic-stop             Stop microphone transmission")
 	fmt.Println("  release              Release transmission floor")
 	fmt.Println("  leave                Leave current room")
 	fmt.Println("  status               Show session state")
