@@ -75,6 +75,7 @@ func run() error {
 	audioHandler, err := wsadapter.NewAudioHandler(
 		deps.authorizeAudio,
 		audioHub,
+		deps.recordings,
 	)
 	if err != nil {
 		return fmt.Errorf(
@@ -93,6 +94,7 @@ func run() error {
 		deps.eventBus,
 		subscribeRoom,
 		audioHandler,
+		deps.recordings,
 	)
 
 	if err != nil {

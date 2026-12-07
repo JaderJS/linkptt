@@ -1,0 +1,1 @@
+DROP TABLE transmission_recordings;

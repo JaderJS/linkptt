@@ -19,22 +19,47 @@ type AudioAuthorizationExecutor interface {
 	) (application.AuthorizeAudioResult, error)
 }
 
+type AudioRecordingWriter interface {
+	WriteFrame(
+		ctx context.Context,
+		roomID string,
+		participantID string,
+		leaseID string,
+		frame protocol.AudioFrame,
+	) error
+}
+
 type AudioHandler struct {
-	authorize AudioAuthorizationExecutor
-	hub       *AudioHub
+	authorize  AudioAuthorizationExecutor
+	hub        *AudioHub
+	recordings AudioRecordingWriter
 }
 
 func NewAudioHandler(
 	authorize AudioAuthorizationExecutor,
 	hub *AudioHub,
+	recordingWriters ...AudioRecordingWriter,
 ) (*AudioHandler, error) {
 	if authorize == nil || hub == nil {
 		return nil, application.ErrMissingDependency
 	}
 
+	if len(recordingWriters) > 1 {
+		return nil, fmt.Errorf(
+			"websocket: only one recording writer is supported",
+		)
+	}
+
+	var recordings AudioRecordingWriter
+
+	if len(recordingWriters) == 1 {
+		recordings = recordingWriters[0]
+	}
+
 	return &AudioHandler{
-		authorize: authorize,
-		hub:       hub,
+		authorize:  authorize,
+		hub:        hub,
+		recordings: recordings,
 	}, nil
 }
 
@@ -132,6 +157,18 @@ func (h *AudioHandler) HandleAudio(
 		return AudioBroadcastResult{}, ErrAudioNotAuthorized
 	}
 
+	var recordingErr error
+
+	if h.recordings != nil {
+		recordingErr = h.recordings.WriteFrame(
+			ctx,
+			roomID,
+			participantID,
+			leaseID,
+			frame,
+		)
+	}
+
 	result, err := h.hub.Broadcast(
 		ctx,
 		roomID,
@@ -142,6 +179,7 @@ func (h *AudioHandler) HandleAudio(
 	if err != nil {
 		return result, err
 	}
+	result.RecordingError = recordingErr
 
 	// Disconnect recipients whose outbound queues are full.
 	// AudioHub has already removed these connections from its registry.

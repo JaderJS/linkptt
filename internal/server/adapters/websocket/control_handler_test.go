@@ -47,6 +47,7 @@ func (g *controlTestIDGenerator) NewID() (string, error) {
 
 func newControlTestClient(
 	t *testing.T,
+	recordingServices ...RecordingLifecycle,
 ) (
 	*coderws.Conn,
 	*memory.RoomRepository,
@@ -160,6 +161,7 @@ func newControlTestClient(
 		bus,
 		subscribeRoom,
 		audioHandler,
+		recordingServices...,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -1184,5 +1186,320 @@ func TestControlHandlerRoutesV2AudioByRoomID(t *testing.T) {
 
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("receiver A unexpectedly received data: %v", err)
+	}
+}
+
+type recordingFinishCall struct {
+	RoomID        string
+	ParticipantID string
+	LeaseID       string
+	Reason        domain.RecordingEndReason
+}
+
+type recordingLifecycleSpy struct {
+	mu       sync.Mutex
+	starts   []application.StartRecordingCommand
+	finishes []recordingFinishCall
+	finished chan struct{}
+}
+
+func newRecordingLifecycleSpy() *recordingLifecycleSpy {
+	return &recordingLifecycleSpy{
+		finished: make(chan struct{}, 8),
+	}
+}
+
+func (s *recordingLifecycleSpy) Start(
+	ctx context.Context,
+	command application.StartRecordingCommand,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.starts = append(s.starts, command)
+	return nil
+}
+
+func (s *recordingLifecycleSpy) Finish(
+	ctx context.Context,
+	roomID string,
+	participantID string,
+	leaseID string,
+	reason domain.RecordingEndReason,
+) error {
+	s.mu.Lock()
+	s.finishes = append(s.finishes, recordingFinishCall{
+		RoomID:        roomID,
+		ParticipantID: participantID,
+		LeaseID:       leaseID,
+		Reason:        reason,
+	})
+	s.mu.Unlock()
+
+	select {
+	case s.finished <- struct{}{}:
+	default:
+	}
+
+	return nil
+}
+
+func (s *recordingLifecycleSpy) snapshot() (
+	[]application.StartRecordingCommand,
+	[]recordingFinishCall,
+) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	starts := append([]application.StartRecordingCommand(nil), s.starts...)
+	finishes := append([]recordingFinishCall(nil), s.finishes...)
+
+	return starts, finishes
+}
+
+func TestControlHandlerRecordingLifecycle(t *testing.T) {
+	recorder := newRecordingLifecycleSpy()
+
+	client, _, _, _, _ := newControlTestClient(t, recorder)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomJoin,
+		"join",
+		protocol.RoomJoinRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	joined := readTestControl(t, ctx, client)
+	if joined.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joined.Type)
+	}
+
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypePTTRequest,
+		"ptt-request",
+		protocol.PTTRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	granted := readTestControl(t, ctx, client)
+	if granted.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted, got %s", granted.Type)
+	}
+
+	var lease protocol.PTTGranted
+	if err := granted.DecodePayload(&lease); err != nil {
+		t.Fatal(err)
+	}
+
+	starts, finishes := recorder.snapshot()
+
+	if len(starts) != 1 {
+		t.Fatalf("recording starts = %d, want 1", len(starts))
+	}
+
+	if starts[0].RoomID != "room-test-001" ||
+		starts[0].ParticipantID == "" ||
+		starts[0].LeaseID != lease.LeaseID {
+		t.Fatalf("unexpected recording start command: %+v", starts[0])
+	}
+
+	if starts[0].StartedAt.IsZero() {
+		t.Fatal("recording start time must not be zero")
+	}
+
+	if len(finishes) != 0 {
+		t.Fatalf("recording finishes = %d, want 0", len(finishes))
+	}
+
+	// A renewal must not start another recording.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypePTTRenew,
+		"ptt-renew",
+		protocol.PTTRenewRequest{
+			RoomID:  "room-test-001",
+			LeaseID: lease.LeaseID,
+		},
+	)
+
+	renewed := readTestControl(t, ctx, client)
+	if renewed.Type != protocol.ControlTypePTTRenewed {
+		t.Fatalf("expected ptt.renewed, got %s", renewed.Type)
+	}
+
+	starts, _ = recorder.snapshot()
+	if len(starts) != 1 {
+		t.Fatalf("recording starts after renewal = %d, want 1", len(starts))
+	}
+
+	// Release must finish the same recording.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypePTTRelease,
+		"ptt-release",
+		protocol.PTTReleaseRequest{
+			RoomID:  "room-test-001",
+			LeaseID: lease.LeaseID,
+		},
+	)
+
+	released := readTestControl(t, ctx, client)
+	if released.Type != protocol.ControlTypePTTReleased {
+		t.Fatalf("expected ptt.released, got %s", released.Type)
+	}
+
+	_, finishes = recorder.snapshot()
+
+	if len(finishes) != 1 {
+		t.Fatalf("recording finishes = %d, want 1", len(finishes))
+	}
+
+	finish := finishes[0]
+
+	if finish.RoomID != "room-test-001" ||
+		finish.LeaseID != lease.LeaseID {
+		t.Fatalf("unexpected recording finish: %+v", finish)
+	}
+
+	if finish.Reason != domain.RecordingEndReleased {
+		t.Fatalf(
+			"finish reason = %s, want %s",
+			finish.Reason,
+			domain.RecordingEndReleased,
+		)
+	}
+}
+func TestControlHandlerFinishesRecordingWhenLeavingRoom(t *testing.T) {
+	recorder := newRecordingLifecycleSpy()
+
+	client, _, _, _, _ := newControlTestClient(t, recorder)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	sendTestControl(t, ctx, client,
+		protocol.ControlTypeRoomJoin,
+		"join",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	joined := readTestControl(t, ctx, client)
+	if joined.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joined.Type)
+	}
+
+	sendTestControl(t, ctx, client,
+		protocol.ControlTypePTTRequest,
+		"ptt-request",
+		protocol.PTTRequest{RoomID: "room-test-001"},
+	)
+
+	granted := readTestControl(t, ctx, client)
+	if granted.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted, got %s", granted.Type)
+	}
+
+	sendTestControl(t, ctx, client,
+		protocol.ControlTypeRoomLeave,
+		"leave",
+		protocol.RoomLeaveRequest{RoomID: "room-test-001"},
+	)
+
+	left := readTestControl(t, ctx, client)
+	if left.Type != protocol.ControlTypeRoomLeft {
+		t.Fatalf("expected room.left, got %s", left.Type)
+	}
+
+	_, finishes := recorder.snapshot()
+
+	if len(finishes) != 1 {
+		t.Fatalf("recording finishes = %d, want 1", len(finishes))
+	}
+
+	if finishes[0].Reason != domain.RecordingEndParticipantLeft {
+		t.Fatalf(
+			"finish reason = %s, want %s",
+			finishes[0].Reason,
+			domain.RecordingEndParticipantLeft,
+		)
+	}
+}
+
+func TestControlHandlerFinishesRecordingOnDisconnect(t *testing.T) {
+	recorder := newRecordingLifecycleSpy()
+
+	client, _, _, _, _ := newControlTestClient(t, recorder)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	sendTestControl(t, ctx, client,
+		protocol.ControlTypeRoomJoin,
+		"join",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	joined := readTestControl(t, ctx, client)
+	if joined.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joined.Type)
+	}
+
+	sendTestControl(t, ctx, client,
+		protocol.ControlTypePTTRequest,
+		"ptt-request",
+		protocol.PTTRequest{RoomID: "room-test-001"},
+	)
+
+	granted := readTestControl(t, ctx, client)
+	if granted.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted, got %s", granted.Type)
+	}
+
+	if err := client.CloseNow(); err != nil {
+		t.Fatalf("closing client: %v", err)
+	}
+
+	select {
+	case <-recorder.finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("recording was not finalized after disconnect")
+	}
+
+	_, finishes := recorder.snapshot()
+
+	if len(finishes) != 1 {
+		t.Fatalf("recording finishes = %d, want 1", len(finishes))
+	}
+
+	if finishes[0].Reason != domain.RecordingEndDisconnected {
+		t.Fatalf(
+			"finish reason = %s, want %s",
+			finishes[0].Reason,
+			domain.RecordingEndDisconnected,
+		)
 	}
 }

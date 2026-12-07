@@ -20,8 +20,9 @@ type AudioDeliveryFailure struct {
 }
 
 type AudioBroadcastResult struct {
-	Delivered int
-	Failures  []AudioDeliveryFailure
+	Delivered      int
+	Failures       []AudioDeliveryFailure
+	RecordingError error
 }
 
 func NewAudioHub() *AudioHub {

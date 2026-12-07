@@ -294,3 +294,137 @@ func TestAudioHandlerRejectsRoomMismatch(t *testing.T) {
 		t.Fatal("audio must not be forwarded to another room")
 	}
 }
+
+type recordingWriterSpy struct {
+	calls         int
+	roomID        string
+	participantID string
+	leaseID       string
+	frame         protocol.AudioFrame
+	err           error
+}
+
+func (s *recordingWriterSpy) WriteFrame(
+	ctx context.Context,
+	roomID string,
+	participantID string,
+	leaseID string,
+	frame protocol.AudioFrame,
+) error {
+	s.calls++
+	s.roomID = roomID
+	s.participantID = participantID
+	s.leaseID = leaseID
+	s.frame = frame
+
+	return s.err
+}
+
+func TestAudioHandlerRecordsAuthorizedAudio(t *testing.T) {
+	handler, _, sender, _, _ := newAudioHandlerFixture(t)
+
+	recorder := &recordingWriterSpy{}
+	handler.recordings = recorder
+
+	packet := createTestAudioPacket(t)
+
+	_, err := handler.HandleAudio(
+		context.Background(),
+		"room-a",
+		"participant-a",
+		"lease-a",
+		sender,
+		packet,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if recorder.calls != 1 {
+		t.Fatalf("recording calls = %d, want 1", recorder.calls)
+	}
+
+	if recorder.roomID != "room-a" ||
+		recorder.participantID != "participant-a" ||
+		recorder.leaseID != "lease-a" {
+		t.Fatal("recording received incorrect session identity")
+	}
+
+	if len(recorder.frame.Payload) == 0 {
+		t.Fatal("recording received an empty audio payload")
+	}
+}
+
+func TestAudioHandlerDoesNotRecordUnauthorizedAudio(t *testing.T) {
+	handler, _, sender, _, _ := newAudioHandlerFixture(t)
+
+	recorder := &recordingWriterSpy{}
+	handler.recordings = recorder
+
+	packet := createTestAudioPacket(t)
+
+	_, err := handler.HandleAudio(
+		context.Background(),
+		"room-a",
+		"participant-a",
+		"another-lease",
+		sender,
+		packet,
+	)
+
+	if !errors.Is(err, ErrAudioNotAuthorized) {
+		t.Fatalf("expected ErrAudioNotAuthorized, got %v", err)
+	}
+
+	if recorder.calls != 0 {
+		t.Fatalf("recording calls = %d, want 0", recorder.calls)
+	}
+}
+
+func TestAudioHandlerRecordingFailureDoesNotInterruptBroadcast(
+	t *testing.T,
+) {
+	handler, _, sender, receiver, _ := newAudioHandlerFixture(t)
+
+	recordingErr := errors.New("simulated disk failure")
+
+	handler.recordings = &recordingWriterSpy{
+		err: recordingErr,
+	}
+
+	packet := createTestAudioPacket(t)
+
+	result, err := handler.HandleAudio(
+		context.Background(),
+		"room-a",
+		"participant-a",
+		"lease-a",
+		sender,
+		packet,
+	)
+
+	if err != nil {
+		t.Fatalf("HandleAudio() error = %v", err)
+	}
+
+	if !errors.Is(result.RecordingError, recordingErr) {
+		t.Fatalf(
+			"recording error = %v, want %v",
+			result.RecordingError,
+			recordingErr,
+		)
+	}
+
+	if result.Delivered != 1 {
+		t.Fatalf("delivered = %d, want 1", result.Delivered)
+	}
+
+	select {
+	case message := <-receiver.outbound:
+		if !bytes.Equal(message.Payload, packet) {
+			t.Fatal("forwarded packet differs from original")
+		}
+	default:
+		t.Fatal("receiver did not receive audio packet")
+	}
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -10,8 +11,10 @@ import (
 	"github.com/JaderJS/linkptt/internal/server/application"
 	clockinfra "github.com/JaderJS/linkptt/internal/server/infrastructure/clock"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/eventbus"
+	filesysteminfra "github.com/JaderJS/linkptt/internal/server/infrastructure/filesystem"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/identity"
 	postgresinfra "github.com/JaderJS/linkptt/internal/server/infrastructure/postgres"
+	recordinginfra "github.com/JaderJS/linkptt/internal/server/infrastructure/recording"
 	"github.com/jackc/pgx/v5/pgxpool"
 	// "github.com/JaderJS/linkptt/internal/server/infrastructure/memory"
 )
@@ -36,6 +39,7 @@ type serverDependencies struct {
 	renewFloor *application.RenewFloor
 
 	authorizeAudio *application.AuthorizeAudio
+	recordings     *application.RecordingService
 }
 
 func newServerDependencies() (serverDependencies, error) {
@@ -78,6 +82,35 @@ func newServerDependencies() (serverDependencies, error) {
 	ids := identity.NewUUIDGenerator()
 	systemClock := clockinfra.NewSystemClock()
 
+	// PostgreSQL: metadados das gravações.
+	recordingRepository, err := postgresinfra.NewTransmissionRecordingRepository(pool)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"create transmission recording repository: %w",
+			err,
+		)
+	}
+
+	// Filesystem: arquivos de áudio.
+	recordingsDir := strings.TrimSpace(os.Getenv("LINKPTT_RECORDINGS_DIR"))
+	if recordingsDir == "" {
+		recordingsDir = "./.data/recordings"
+	}
+
+	recordingStorage, err := filesysteminfra.NewApplicationRecordingStorage(
+		recordingsDir,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize recording storage: %w",
+			err,
+		)
+	}
+
 	joinRoom, err := application.NewJoinRoom(
 		rooms,
 		systemClock,
@@ -109,6 +142,27 @@ func newServerDependencies() (serverDependencies, error) {
 	if err != nil {
 		return serverDependencies{}, fmt.Errorf(
 			"initialize request floor: %w",
+			err,
+		)
+	}
+
+	streamFactory := func(
+		destination io.Writer,
+	) (application.RecordingAudioStream, error) {
+		return recordinginfra.NewOpusRecordingStream(destination)
+	}
+
+	recordings, err := application.NewRecordingService(
+		recordingRepository,
+		recordingStorage,
+		systemClock,
+		ids,
+		streamFactory,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize recording service: %w",
 			err,
 		)
 	}
@@ -190,5 +244,6 @@ func newServerDependencies() (serverDependencies, error) {
 
 		createRoom: createRoom,
 		closeRoom:  closeRoom,
+		recordings: recordings,
 	}, nil
 }
