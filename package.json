@@ -1,6 +1,6 @@
 {
   "name": "linkptt",
-  "private": "true",
+  "private": true,
   "workspaces": [
     "apps/*"
   ]

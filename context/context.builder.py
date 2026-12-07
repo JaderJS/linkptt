@@ -36,7 +36,7 @@ EXCLUDED_DIRS = {
     "tmp", "temp", "data", "debug",
     "artifacts", ".idea", ".vscode",
     "__pycache__", ".venv", "venv",
-    "target", ".pytest_cache", "context"
+    "target", ".pytest_cache", "context",".data"
 }
 
 EXCLUDED_PATTERNS = (
