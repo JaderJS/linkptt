@@ -10,4 +10,5 @@ var (
 	ErrInvalidAudioPayloadLength  = errors.New("Invalid audio payload length")
 	ErrMissingControlPayload      = errors.New("missing control payload")
 	ErrControlMessageTooLarge     = errors.New("Control message too large")
+	ErrInvalidAudioRoomID         = errors.New("Invalid audio RoomID")
 )

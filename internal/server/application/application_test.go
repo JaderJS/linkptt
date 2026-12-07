@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
 	"time"
 
@@ -23,6 +24,30 @@ func (r *memoryRoomRepository) FindByID(
 	}
 
 	return r.rooms[roomID], nil
+}
+
+func (r *memoryRoomRepository) FindAll(
+	ctx context.Context,
+) ([]*domain.Room, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	roomIDs := make([]string, 0, len(r.rooms))
+
+	for roomID := range r.rooms {
+		roomIDs = append(roomIDs, roomID)
+	}
+
+	sort.Strings(roomIDs)
+
+	rooms := make([]*domain.Room, 0, len(roomIDs))
+
+	for _, roomID := range roomIDs {
+		rooms = append(rooms, r.rooms[roomID])
+	}
+
+	return rooms, nil
 }
 
 // fixedClock is a controllable clock for tests.

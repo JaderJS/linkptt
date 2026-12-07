@@ -103,15 +103,17 @@ func (h *AudioHandler) HandleAudio(
 		return AudioBroadcastResult{}, ErrAudioHubInvalidConnection
 	}
 
-	// Validate the complete binary frame before authorization.
-	// DecodeAudioFrame references the original packet buffer,
-	// so the server does not need to decode or re-encode Opus.
-	if _, err := protocol.DecodeAudioFrame(packet); err != nil {
+	frame, err := protocol.DecodeAudioFrame(packet)
+	if err != nil {
 		return AudioBroadcastResult{}, fmt.Errorf(
 			"%w: %w",
 			ErrInvalidAudioPacket,
 			err,
 		)
+	}
+
+	if frame.RoomID != "" && frame.RoomID != roomID {
+		return AudioBroadcastResult{}, ErrAudioRoomMismatch
 	}
 
 	authorization, err := h.authorize.Execute(

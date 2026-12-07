@@ -105,6 +105,7 @@ func TestMicrophoneTransmitterStopsAndFlushes(t *testing.T) {
 		fakeMicrophoneEncoder{},
 		sender,
 		lease,
+		"room-test-001",
 		960,
 		0, // initialSequence
 		0, // initialTimestamp
@@ -146,6 +147,14 @@ func TestMicrophoneTransmitterStopsAndFlushes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if first.RoomID != "room-test-001" {
+		t.Fatalf("first RoomID = %q, want room-test-001", first.RoomID)
+	}
+
+	if second.RoomID != "room-test-001" {
+		t.Fatalf("second RoomID = %q, want room-test-001", second.RoomID)
+	}
+
 	if first.Flags&protocol.AudioFlagTalkspurtStart == 0 {
 		t.Fatal("first packet is missing TalkspurtStart")
 	}
@@ -175,6 +184,7 @@ func TestMicrophoneTransmitterRejectsInactiveLease(t *testing.T) {
 		fakeMicrophoneEncoder{},
 		&fakeMicrophoneSender{},
 		lease,
+		"room-test-001",
 		960,
 		0, // initialSequence
 		0, // initialTimestamp
@@ -232,6 +242,7 @@ func TestMicrophoneTransmitterAdvancesTimestampDuringDTX(t *testing.T) {
 		encoder,
 		sender,
 		lease,
+		"room-test-001",
 		960,
 		0,
 		0,
@@ -327,6 +338,7 @@ func TestMicrophoneTransmitterSendsShortDTXPackets(t *testing.T) {
 		encoder,
 		sender,
 		lease,
+		"room-test-001",
 		960,
 		0,
 		0,

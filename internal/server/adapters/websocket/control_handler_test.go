@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -840,5 +841,348 @@ func TestControlHandlerRelaysAudioBetweenWebSocketClients(
 
 	if !bytes.Equal(receivedPacket, packet) {
 		t.Fatalf("received audio packet differs from original")
+	}
+}
+
+func TestControlHandlerSupportsMultipleRoomsOnSameConnection(t *testing.T) {
+	client, repository, _, _, _ := newControlTestClient(t)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		10*time.Second,
+	)
+	defer cancel()
+
+	// Cria uma segunda sala.
+	roomB, err := domain.NewRoom("room-test-002")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repository.Create(ctx, roomB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Entra na primeira sala.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomJoin,
+		"join-a",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	joinedA := readTestControl(t, ctx, client)
+
+	if joinedA.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined for room A, got %s", joinedA.Type)
+	}
+
+	var participantA protocol.RoomJoined
+
+	if err := joinedA.DecodePayload(&participantA); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sem sair da primeira sala, entra na segunda.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomJoin,
+		"join-b",
+		protocol.RoomJoinRequest{RoomID: "room-test-002"},
+	)
+
+	joinedB := readTestControl(t, ctx, client)
+
+	if joinedB.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined for room B, got %s", joinedB.Type)
+	}
+
+	var participantB protocol.RoomJoined
+
+	if err := joinedB.DecodePayload(&participantB); err != nil {
+		t.Fatal(err)
+	}
+
+	if participantA.ParticipantID == participantB.ParticipantID {
+		t.Fatal("each room must have an independent participant ID")
+	}
+
+	// Solicita PTT na segunda sala.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypePTTRequest,
+		"ptt-b",
+		protocol.PTTRequest{RoomID: "room-test-002"},
+	)
+
+	granted := readTestControl(t, ctx, client)
+
+	if granted.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted, got %s", granted.Type)
+	}
+
+	var lease protocol.PTTGranted
+
+	if err := granted.DecodePayload(&lease); err != nil {
+		t.Fatal(err)
+	}
+
+	if lease.RoomID != "room-test-002" {
+		t.Fatalf("lease room = %s, want room-test-002", lease.RoomID)
+	}
+
+	// Tenta solicitar PTT na primeira sala enquanto
+	// já transmite na segunda.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypePTTRequest,
+		"ptt-a",
+		protocol.PTTRequest{RoomID: "room-test-001"},
+	)
+
+	conflict := readTestControl(t, ctx, client)
+
+	if conflict.Type != protocol.ControlTypeError {
+		t.Fatalf("expected error for simultaneous PTT, got %s", conflict.Type)
+	}
+
+	var conflictPayload protocol.ErrorPayload
+
+	if err := conflict.DecodePayload(&conflictPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if conflictPayload.Code != "ptt_room_conflict" {
+		t.Fatalf("unexpected error code: %s", conflictPayload.Code)
+	}
+
+	// Libera o PTT da segunda sala.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypePTTRelease,
+		"release-b",
+		protocol.PTTReleaseRequest{
+			RoomID:  "room-test-002",
+			LeaseID: lease.LeaseID,
+		},
+	)
+
+	released := readTestControl(t, ctx, client)
+
+	if released.Type != protocol.ControlTypePTTReleased {
+		t.Fatalf("expected ptt.released, got %s", released.Type)
+	}
+
+	// Sai somente da primeira sala.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomLeave,
+		"leave-a",
+		protocol.RoomLeaveRequest{RoomID: "room-test-001"},
+	)
+
+	left := readTestControl(t, ctx, client)
+
+	if left.Type != protocol.ControlTypeRoomLeft {
+		t.Fatalf("expected room.left, got %s", left.Type)
+	}
+
+	// Confirma que a primeira sala ficou vazia.
+	persistedA, err := repository.FindByID(ctx, "room-test-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if participants := persistedA.Participants(); len(participants) != 0 {
+		t.Fatalf("room A participants = %d, want 0", len(participants))
+	}
+
+	// Confirma que continua na segunda sala.
+	persistedB, err := repository.FindByID(ctx, "room-test-002")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	participantsB := persistedB.Participants()
+
+	if len(participantsB) != 1 {
+		t.Fatalf("room B participants = %d, want 1", len(participantsB))
+	}
+
+	if participantsB[0].ID != participantB.ParticipantID {
+		t.Fatal("participant in room B does not match the original participant")
+	}
+
+	// Confirma que ainda consegue solicitar PTT na segunda sala.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypePTTRequest,
+		"ptt-b-again",
+		protocol.PTTRequest{RoomID: "room-test-002"},
+	)
+
+	grantedAgain := readTestControl(t, ctx, client)
+
+	if grantedAgain.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted after leaving room A, got %s", grantedAgain.Type)
+	}
+}
+
+func TestControlHandlerRoutesV2AudioByRoomID(t *testing.T) {
+	sender, repository, _, _, server := newControlTestClient(t)
+
+	receiverA := dialControlTestClient(t, server)
+	receiverB := dialControlTestClient(t, server)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		10*time.Second,
+	)
+	defer cancel()
+
+	// Cria a segunda sala.
+	roomB, err := domain.NewRoom("room-test-002")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repository.Create(ctx, roomB); err != nil {
+		t.Fatal(err)
+	}
+
+	// O terminal transmissor entra nas duas salas.
+	sendTestControl(t, ctx, sender,
+		protocol.ControlTypeRoomJoin, "sender-join-a",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	if got := readTestControl(t, ctx, sender); got.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined A, got %s", got.Type)
+	}
+
+	sendTestControl(t, ctx, sender,
+		protocol.ControlTypeRoomJoin, "sender-join-b",
+		protocol.RoomJoinRequest{RoomID: "room-test-002"},
+	)
+
+	if got := readTestControl(t, ctx, sender); got.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined B, got %s", got.Type)
+	}
+
+	// Um receptor entra na Sala A.
+	sendTestControl(t, ctx, receiverA,
+		protocol.ControlTypeRoomJoin, "receiver-a-join",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	if got := readTestControl(t, ctx, receiverA); got.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected receiver A room.joined, got %s", got.Type)
+	}
+
+	// O transmissor recebe o evento da entrada do receptor A.
+	eventA := readTestControl(t, ctx, sender)
+	if eventA.Type != protocol.ControlTypeRoomParticipantJoined {
+		t.Fatalf("expected participant_joined A, got %s", eventA.Type)
+	}
+
+	// Outro receptor entra na Sala B.
+	sendTestControl(t, ctx, receiverB,
+		protocol.ControlTypeRoomJoin, "receiver-b-join",
+		protocol.RoomJoinRequest{RoomID: "room-test-002"},
+	)
+
+	if got := readTestControl(t, ctx, receiverB); got.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected receiver B room.joined, got %s", got.Type)
+	}
+
+	// O transmissor recebe o evento da entrada do receptor B.
+	eventB := readTestControl(t, ctx, sender)
+	if eventB.Type != protocol.ControlTypeRoomParticipantJoined {
+		t.Fatalf("expected participant_joined B, got %s", eventB.Type)
+	}
+
+	// O transmissor solicita PTT somente na Sala B.
+	sendTestControl(t, ctx, sender,
+		protocol.ControlTypePTTRequest, "ptt-room-b",
+		protocol.PTTRequest{RoomID: "room-test-002"},
+	)
+
+	granted := readTestControl(t, ctx, sender)
+	if granted.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted, got %s", granted.Type)
+	}
+
+	// O receptor B recebe o evento de concessão.
+	receiverGrant := readTestControl(t, ctx, receiverB)
+	if receiverGrant.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected receiver B ptt.granted, got %s", receiverGrant.Type)
+	}
+
+	// Primeiro enviamos um pacote com RoomID incorreto.
+	wrongPacket, err := protocol.EncodeAudioFrame(protocol.AudioFrame{
+		RoomID:    "room-test-001",
+		Sequence:  1,
+		Timestamp: 960,
+		Payload:   []byte{0xaa, 0xbb},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sender.Write(ctx, coderws.MessageBinary, wrongPacket); err != nil {
+		t.Fatal(err)
+	}
+
+	// Agora enviamos o pacote corretamente identificado como Sala B.
+	correctPacket, err := protocol.EncodeAudioFrame(protocol.AudioFrame{
+		RoomID:    "room-test-002",
+		Sequence:  1,
+		Timestamp: 960,
+		Payload:   []byte{0x01, 0x02, 0x03, 0x04},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sender.Write(ctx, coderws.MessageBinary, correctPacket); err != nil {
+		t.Fatal(err)
+	}
+
+	// B deve receber exclusivamente o pacote correto.
+	messageType, receivedPacket, err := receiverB.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if messageType != coderws.MessageBinary {
+		t.Fatalf("message type = %v, want binary", messageType)
+	}
+
+	if !bytes.Equal(receivedPacket, correctPacket) {
+		t.Fatal("receiver B received an unexpected audio packet")
+	}
+
+	// A não deve receber áudio da Sala B nem o pacote adulterado.
+	quietCtx, quietCancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer quietCancel()
+
+	_, _, err = receiverA.Read(quietCtx)
+
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("receiver A unexpectedly received data: %v", err)
 	}
 }

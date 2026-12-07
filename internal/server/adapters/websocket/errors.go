@@ -49,4 +49,7 @@ var (
 	ErrAudioHandlerUnavailable = errors.New(
 		"websocket: audio handler unavailable",
 	)
+	ErrAudioRoomMismatch = errors.New(
+		"websocket: audio packet room does not match routing room",
+	)
 )
