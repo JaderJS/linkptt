@@ -1,10 +1,14 @@
 
 .PHONY: help fmt test test-race vet check build build-server build-terminal bun-install clean
 
-GO_FILES := $(shell find . -type f -name '*.go' \
-	-not -path './.git/*' \
-	-not -path './node_modules/*' \
-	-not -path './vendor/*')
+GO_FILES := $(shell find . \
+	-type d \( \
+		-path './.git' -o \
+		-path './.data' -o \
+		-path './node_modules' -o \
+		-path './vendor' \
+	\) -prune -o \
+	-type f -name '*.go' -print)
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "%-18s %s\n", $$1, $$2}'

@@ -23,6 +23,10 @@ type RoomReader interface {
 		ctx context.Context,
 		roomID string,
 	) (*domain.Room, error)
+
+	FindAll(
+		ctx context.Context,
+	) ([]*domain.Room, error)
 }
 
 // RoomCreator provides room creation capabilities.

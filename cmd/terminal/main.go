@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 	otoaudio "github.com/JaderJS/linkptt/internal/terminal/adapters/audio/oto"
 	wsadapter "github.com/JaderJS/linkptt/internal/terminal/adapters/transport/websocket"
 	"github.com/JaderJS/linkptt/internal/terminal/application"
+	"github.com/JaderJS/linkptt/internal/terminal/ports"
 	"github.com/JaderJS/linkptt/pkg/protocol"
 )
 
@@ -40,6 +42,8 @@ var errMicrophoneStopIncomplete = errors.New(
 )
 
 type microphoneRun struct {
+	roomID string
+
 	stop     chan struct{}
 	stopOnce sync.Once
 	done     chan struct{}
@@ -53,16 +57,12 @@ type microphoneRun struct {
 }
 
 type terminalState struct {
-	roomID      string
-	leaseID     string
-	leaseKeeper *application.FloorLeaseKeeper
-	microphone  *microphoneRun
+	roomRegistry *terminalRoomRegistry
 
-	sequence         uint32
-	audioTimestamp   uint32
-	suppressedFrames uint64
+	microphone *microphoneRun
 
-	jitterBuffer *application.AudioJitterBuffer
+	roomAudioBuffers  *application.RoomAudioJitterBuffers
+	roomAudioPlayback *application.RoomAudioPlayback
 }
 
 type terminalInput struct {
@@ -103,12 +103,8 @@ func run() error {
 		_ = transport.Close()
 		return fmt.Errorf("create terminal session: %w", err)
 	}
-	decoder, err := opusaudio.NewDefaultDecoder()
-	if err != nil {
-		_ = session.Close()
-		return fmt.Errorf("create Opus decoder: %w", err)
-	}
 
+	// Inicializa a saída física de áudio antes do mixer.
 	audioOutput, err := otoaudio.NewOutput(
 		opusaudio.DefaultSampleRate,
 		opusaudio.DefaultChannels,
@@ -118,31 +114,44 @@ func run() error {
 		return fmt.Errorf("initialize audio output: %w", err)
 	}
 
-	playback, err := application.NewAudioPlayback(
-		decoder,
+	// Cada sala terá sua própria instância de decoder Opus.
+	decoderFactory := func() (ports.AudioDecoder, error) {
+		return opusaudio.NewDefaultDecoder()
+	}
+
+	roomPlayback, err := application.NewRoomAudioPlayback(
+		decoderFactory,
 		audioOutput,
 	)
 	if err != nil {
 		_ = audioOutput.Close()
 		_ = session.Close()
-		return fmt.Errorf("create audio playback: %w", err)
+		return fmt.Errorf("create room audio playback: %w", err)
 	}
 
-	jitterBuffer := application.NewDefaultAudioJitterBuffer()
+	// Cada sala terá seu próprio jitter buffer.
+	roomAudioBuffers := application.NewDefaultRoomAudioJitterBuffers()
 
 	fmt.Printf("@LinkPTT/terminal: connected to %s\n", *endpoint)
 	fmt.Println("@LinkPTT/terminal: audio output initialized")
 
 	observerDone := make(chan struct{})
 	playbackDone := make(chan struct{})
+
+	// Recebe os frames e encaminha cada um para seu buffer de sala.
 	go func() {
 		defer close(observerDone)
-		observeSession(session, jitterBuffer)
+		observeSession(session, roomAudioBuffers)
 	}()
 
+	// Mistura os áudios das salas e alimenta a saída física.
 	go func() {
 		defer close(playbackDone)
-		runAudioPlayback(session, playback, jitterBuffer)
+		runAudioPlayback(
+			session,
+			roomPlayback,
+			roomAudioBuffers,
+		)
 	}()
 
 	defer func() {
@@ -151,21 +160,29 @@ func run() error {
 		<-observerDone
 		<-playbackDone
 
-		if err := playback.Close(); err != nil {
+		if err := roomPlayback.Close(); err != nil {
 			fmt.Fprintf(os.Stderr, "audio shutdown: %v\n", err)
 		}
 	}()
 
-	return runConsole(ctx, session, jitterBuffer)
+	return runConsole(
+		ctx,
+		session,
+		roomAudioBuffers,
+		roomPlayback,
+	)
 }
 
 func runConsole(
 	ctx context.Context,
 	session *application.Session,
-	jitterBuffer *application.AudioJitterBuffer,
+	roomAudioBuffers *application.RoomAudioJitterBuffers,
+	roomAudioPlayback *application.RoomAudioPlayback,
 ) error {
 	state := &terminalState{
-		jitterBuffer: jitterBuffer,
+		roomRegistry:      newTerminalRoomRegistry(),
+		roomAudioBuffers:  roomAudioBuffers,
+		roomAudioPlayback: roomAudioPlayback,
 	}
 
 	defer cleanupSession(session, state)
@@ -273,35 +290,157 @@ func executeCommand(
 			return false, errors.New("usage: join <room-id>")
 		}
 
-		if state.roomID != "" {
-			return false, errors.New("already joined to a room")
+		if state.roomRegistry == nil {
+			return false, errors.New("room registry is unavailable")
+		}
+
+		if err := ensureMicrophoneStopped(state); err != nil {
+			return false, err
+		}
+
+		if _, transmitting := state.roomRegistry.Transmitting(); transmitting {
+			return false, errors.New(
+				"release the active PTT lease before changing rooms",
+			)
+		}
+
+		roomID := strings.TrimSpace(fields[1])
+		if roomID == "" {
+			return false, errors.New("room ID cannot be empty")
 		}
 
 		commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 		defer cancel()
 
-		joined, err := session.JoinRoom(commandCtx, fields[1])
+		joined, err := session.JoinRoom(commandCtx, roomID)
 		if err != nil {
 			return false, err
 		}
 
-		state.roomID = joined.RoomID
+		_, err = state.roomRegistry.Add(joined)
+		if err != nil {
+			// Evita deixar uma participação ativa no servidor
+			// caso o registro local não consiga armazená-la.
+			rollbackCtx, rollbackCancel := context.WithTimeout(
+				context.Background(),
+				commandTimeout,
+			)
+
+			_, rollbackErr := session.LeaveRoom(
+				rollbackCtx,
+				joined.RoomID,
+			)
+
+			rollbackCancel()
+
+			if rollbackErr != nil {
+				return false, errors.Join(
+					fmt.Errorf("register joined room: %w", err),
+					fmt.Errorf("rollback room join: %w", rollbackErr),
+				)
+			}
+
+			return false, fmt.Errorf("register joined room: %w", err)
+		}
 
 		fmt.Printf("Joined room: %s\n", joined.RoomID)
 		fmt.Printf("Participant ID: %s\n", joined.ParticipantID)
+		fmt.Printf("Selected room: %s\n", joined.RoomID)
 
 		return false, nil
+
+	case "rooms":
+		if len(fields) != 1 {
+			return false, errors.New("usage: rooms")
+		}
+
+		if state.roomRegistry == nil {
+			return false, errors.New("room registry is unavailable")
+		}
+
+		rooms := state.roomRegistry.List()
+
+		if len(rooms) == 0 {
+			fmt.Println("No joined rooms.")
+			return false, nil
+		}
+
+		transmittingRoom, hasTransmittingRoom :=
+			state.roomRegistry.Transmitting()
+
+		fmt.Println("Joined rooms:")
+
+		for _, room := range rooms {
+			marker := " "
+
+			if room.roomID == state.roomRegistry.activeRoomID {
+				marker = "*"
+			}
+
+			fmt.Printf(
+				" %s %s (participant: %s)",
+				marker,
+				room.roomID,
+				room.participantID,
+			)
+
+			if hasTransmittingRoom &&
+				transmittingRoom.roomID == room.roomID {
+				fmt.Print(" [PTT]")
+			}
+
+			fmt.Println()
+		}
+
+		fmt.Println("* = selected room")
+
+		return false, nil
+
+	case "use":
+		if len(fields) != 2 {
+			return false, errors.New("usage: use <room-id>")
+		}
+
+		if state.roomRegistry == nil {
+			return false, errors.New("room registry is unavailable")
+		}
+
+		if err := ensureMicrophoneStopped(state); err != nil {
+			return false, err
+		}
+
+		if _, transmitting := state.roomRegistry.Transmitting(); transmitting {
+			return false, errors.New(
+				"release the active PTT lease before switching rooms",
+			)
+		}
+
+		roomID := strings.TrimSpace(fields[1])
+
+		if _, exists := state.roomRegistry.Get(roomID); !exists {
+			return false, errTerminalRoomNotJoined
+		}
+
+		if err := state.roomRegistry.Select(roomID); err != nil {
+			return false, err
+		}
+
+		fmt.Printf("Selected room: %s\n", roomID)
+
+		return false, nil
+
 	case "ptt":
 		if len(fields) != 1 {
 			return false, errors.New("usage: ptt")
 		}
 
-		if state.roomID == "" {
+		room, err := activeTerminalRoom(state)
+		if err != nil {
 			return false, errors.New("join a room first")
 		}
 
-		if state.leaseID != "" {
-			if hasActiveLease(state) {
+		if room.leaseID != "" {
+			if hasActiveLease(room) {
 				return false, errors.New("PTT is already granted")
 			}
 
@@ -310,13 +449,24 @@ func executeCommand(
 			)
 		}
 
+		roomID := room.roomID
+
+		if err := state.roomRegistry.SetTransmitting(roomID); err != nil {
+			return false, err
+		}
+
+		clearTransmitting := true
+
+		defer func() {
+			if clearTransmitting {
+				state.roomRegistry.ClearTransmitting(roomID)
+			}
+		}()
+
 		commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 		defer cancel()
 
-		result, err := session.RequestFloor(
-			commandCtx,
-			state.roomID,
-		)
+		result, err := session.RequestFloor(commandCtx, roomID)
 		if err != nil {
 			return false, err
 		}
@@ -330,9 +480,7 @@ func executeCommand(
 			return false, errors.New("invalid PTT response")
 		}
 
-		// Guardamos o lease imediatamente para não perdermos
-		// a referência caso a inicialização do keeper falhe.
-		state.leaseID = result.Granted.LeaseID
+		room.leaseID = result.Granted.LeaseID
 
 		keeper, err := application.NewFloorLeaseKeeper(
 			ctx,
@@ -340,8 +488,6 @@ func executeCommand(
 			*result.Granted,
 		)
 		if err != nil {
-			// Tentamos liberar mesmo se o contexto principal
-			// estiver sendo encerrado.
 			releaseCtx, releaseCancel := context.WithTimeout(
 				context.Background(),
 				commandTimeout,
@@ -349,32 +495,39 @@ func executeCommand(
 
 			_, releaseErr := session.ReleaseFloor(
 				releaseCtx,
-				result.Granted.RoomID,
-				result.Granted.LeaseID,
+				roomID,
+				room.leaseID,
 			)
 
 			releaseCancel()
 
 			if releaseErr == nil {
-				state.leaseID = ""
-			}
+				room.leaseID = ""
 
-			if releaseErr != nil {
 				return false, fmt.Errorf(
-					"initialize lease renewal: %w; failed to release lease: %v",
+					"initialize lease renewal: %w",
 					err,
-					releaseErr,
 				)
 			}
 
-			return false, fmt.Errorf("initialize lease renewal: %w", err)
+			// O lease ainda pode estar ativo no servidor.
+			// Mantemos o registro de transmissão para permitir release.
+			clearTransmitting = false
+
+			return false, fmt.Errorf(
+				"initialize lease renewal: %w; failed to release lease: %v",
+				err,
+				releaseErr,
+			)
 		}
 
-		state.leaseKeeper = keeper
+		room.leaseKeeper = keeper
+
+		clearTransmitting = false
 
 		go observeFloorLease(keeper)
 
-		fmt.Printf("PTT granted. Lease: %s\n", state.leaseID)
+		fmt.Printf("PTT granted. Lease: %s\n", room.leaseID)
 		fmt.Println("Automatic PTT renewal enabled")
 
 		return false, nil
@@ -384,11 +537,12 @@ func executeCommand(
 			return false, errors.New("usage: send-test [frame-count]")
 		}
 
-		if state.roomID == "" {
+		room, roomErr := activeTerminalRoom(state)
+		if roomErr != nil {
 			return false, errors.New("join a room first")
 		}
 
-		if err := requireActiveLease(state); err != nil {
+		if err := requireActiveLease(room); err != nil {
 			return false, err
 		}
 
@@ -433,11 +587,16 @@ func executeCommand(
 			return false, errors.New("usage: release")
 		}
 
-		if state.leaseID == "" {
+		room, err := activeTerminalRoom(state)
+		if err != nil {
+			return false, errors.New("no room selected")
+		}
+
+		if room.leaseID == "" {
 			return false, errors.New("there is no active PTT lease")
 		}
 
-		if err := releaseFloor(ctx, session, state); err != nil {
+		if err := releaseFloor(ctx, session, state, room); err != nil {
 			return false, err
 		}
 
@@ -450,44 +609,66 @@ func executeCommand(
 			return false, errors.New("usage: leave")
 		}
 
-		if state.roomID == "" {
+		room, roomErr := activeTerminalRoom(state)
+		if roomErr != nil {
 			return false, errors.New("not joined to a room")
 		}
 
-		if state.leaseID != "" {
-			if err := releaseFloor(ctx, session, state); err != nil {
+		if room.leaseID != "" {
+			if err := releaseFloor(ctx, session, state, room); err != nil {
 				return false, err
 			}
 		}
+		leavingRoomID := room.roomID
 
+		// Primeiro solicita a saída ao servidor.
 		commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
-		defer cancel()
 
 		left, err := session.LeaveRoom(
 			commandCtx,
-			state.roomID,
+			leavingRoomID,
 		)
+
+		cancel()
+
 		if err != nil {
 			return false, err
 		}
 
 		fmt.Printf("Left room: %s\n", left.RoomID)
 
-		state.roomID = ""
-		state.leaseID = ""
+		// Remove os recursos locais associados à sala.
+		state.roomAudioBuffers.Remove(leavingRoomID)
+		state.roomAudioPlayback.RemoveRoom(leavingRoomID)
+
+		state.roomRegistry.ClearTransmitting(leavingRoomID)
+
+		if err := state.roomRegistry.Remove(leavingRoomID); err != nil {
+			return false, fmt.Errorf(
+				"remove local room state: %w",
+				err,
+			)
+		}
+
+		nextRoom, err := state.roomRegistry.Active()
+		if err != nil {
+			fmt.Println("No rooms selected.")
+		} else {
+			fmt.Printf("Selected room: %s\n", nextRoom.roomID)
+		}
 
 		return false, nil
-
 	case "send-wave-signal":
 		if len(fields) != 2 {
 			return false, errors.New("usage: send-wave-signal <freqHz>")
 		}
 
-		if state.roomID == "" {
+		room, roomErr := activeTerminalRoom(state)
+		if roomErr != nil {
 			return false, errors.New("join a room first")
 		}
 
-		if err := requireActiveLease(state); err != nil {
+		if err := requireActiveLease(room); err != nil {
 			return false, err
 		}
 
@@ -522,11 +703,12 @@ func executeCommand(
 			return false, errors.New("usage: send-mic [duration-seconds]")
 		}
 
-		if state.roomID == "" {
+		room, roomErr := activeTerminalRoom(state)
+		if roomErr != nil {
 			return false, errors.New("join a room first")
 		}
 
-		if err := requireActiveLease(state); err != nil {
+		if err := requireActiveLease(room); err != nil {
 			return false, err
 		}
 
@@ -574,11 +756,12 @@ func executeCommand(
 			return false, errors.New("usage: mic-start")
 		}
 
-		if state.roomID == "" {
+		room, roomErr := activeTerminalRoom(state)
+		if roomErr != nil {
 			return false, errors.New("join a room first")
 		}
 
-		if err := requireActiveLease(state); err != nil {
+		if err := requireActiveLease(room); err != nil {
 			return false, err
 		}
 
@@ -591,13 +774,10 @@ func executeCommand(
 		}
 
 		return false, nil
-
 	case "mic-stop":
-		if len(fields) != 1 {
-			return false, errors.New("usage: mic-stop")
-		}
+		microphone := state.microphone
 
-		if state.microphone == nil {
+		if microphone == nil {
 			return false, errors.New("microphone is not active")
 		}
 
@@ -607,34 +787,58 @@ func executeCommand(
 
 		fmt.Printf(
 			"Microphone stopped. Last sequence: %d\n",
-			state.sequence,
+			microphone.sequence,
 		)
 
 		return false, nil
 
 	case "status":
-		fmt.Printf("Room: %s\n", displayValue(state.roomID))
-		fmt.Printf("PTT lease: %s\n", displayValue(state.leaseID))
 
-		if state.jitterBuffer != nil {
-			stats := state.jitterBuffer.Stats()
+		room, roomErr := activeTerminalRoom(state)
 
-			fmt.Println("Audio statistics:")
-			fmt.Printf("  Received:    %d\n", stats.FramesReceived)
-			fmt.Printf("  Played:      %d\n", stats.FramesPlayed)
-			fmt.Printf("  Lost:        %d\n", stats.FramesLost)
-			fmt.Printf("  Dropped:     %d\n", stats.FramesDropped)
-			fmt.Printf("  Duplicates:  %d\n", stats.DuplicateFrames)
-			fmt.Printf("  Out of order:%d\n", stats.OutOfOrderFrames)
-			fmt.Printf("  Underruns:   %d\n", stats.BufferUnderruns)
-			fmt.Printf("  Buffered:    %d\n", stats.BufferedFrames)
-			fmt.Printf("  DTX inferred:       %d\n", stats.DTXFrames)
-			fmt.Printf("  Silence played:     %d\n", stats.SilenceFramesPlayed)
+		if roomErr != nil {
+			room = nil
 		}
 
-		fmt.Printf("Audio sequence: %d\n", state.sequence)
-		fmt.Printf("Audio timestamp: %d\n", state.audioTimestamp)
-		fmt.Printf("DTX suppressed frames: %d\n", state.suppressedFrames)
+		roomID := ""
+		leaseID := ""
+
+		if room != nil {
+			roomID = room.roomID
+			leaseID = room.leaseID
+		}
+
+		fmt.Printf("Room: %s\n", displayValue(roomID))
+		fmt.Printf("PTT lease: %s\n", displayValue(leaseID))
+
+		if state.roomAudioBuffers != nil {
+			roomStats := state.roomAudioBuffers.Stats()
+
+			if len(roomStats) > 0 {
+				fmt.Println("Audio statistics by room:")
+
+				for roomID, stats := range roomStats {
+					fmt.Printf("  Room: %s\n", roomID)
+					fmt.Printf("    Received:       %d\n", stats.FramesReceived)
+					fmt.Printf("    Played:         %d\n", stats.FramesPlayed)
+					fmt.Printf("    Lost:           %d\n", stats.FramesLost)
+					fmt.Printf("    Dropped:        %d\n", stats.FramesDropped)
+					fmt.Printf("    DTX inferred:   %d\n", stats.DTXFrames)
+					fmt.Printf("    Buffered:       %d\n", stats.BufferedFrames)
+					fmt.Printf("    Underruns:      %d\n", stats.BufferUnderruns)
+				}
+			}
+		}
+
+		if room != nil {
+			fmt.Printf("Audio sequence: %d\n", room.sequence)
+			fmt.Printf("Audio timestamp: %d\n", room.audioTimestamp)
+			fmt.Printf("DTX suppressed frames: %d\n", room.suppressedFrames)
+		} else {
+			fmt.Println("Audio sequence: 0")
+			fmt.Println("Audio timestamp: 0")
+			fmt.Println("DTX suppressed frames: 0")
+		}
 
 		if state.microphone != nil {
 			select {
@@ -652,17 +856,17 @@ func executeCommand(
 			}
 		}
 
-		if state.leaseKeeper != nil {
+		if room != nil && room.leaseKeeper != nil {
 			select {
-			case <-state.leaseKeeper.Done():
+			case <-room.leaseKeeper.Done():
 				fmt.Printf(
 					"PTT renewal: stopped (%v)\n",
-					state.leaseKeeper.Err(),
+					room.leaseKeeper.Err(),
 				)
 			default:
 				fmt.Printf(
 					"PTT expires at: %s\n",
-					state.leaseKeeper.ExpiresAt().Format(time.RFC3339),
+					room.leaseKeeper.ExpiresAt().Format(time.RFC3339),
 				)
 			}
 		}
@@ -696,6 +900,11 @@ func sendSyntheticFrames(
 
 	fmt.Printf("Sending %d synthetic Opus silence frames...\n", count)
 
+	room, err := activeTerminalRoom(state)
+	if err != nil {
+		return errors.New("join a room first")
+	}
+
 	for i := 0; i < count; i++ {
 		if i > 0 {
 			select {
@@ -720,7 +929,7 @@ func sendSyntheticFrames(
 			flags |= protocol.AudioFlagTalkspurtEnd
 		}
 
-		if err := requireActiveLease(state); err != nil {
+		if err := requireActiveLease(room); err != nil {
 			return err
 		}
 
@@ -743,19 +952,33 @@ func releaseFloor(
 	ctx context.Context,
 	session *application.Session,
 	state *terminalState,
+	room *terminalRoomState,
 ) error {
+	if room == nil || room.leaseID == "" {
+		return errors.New("there is no active PTT lease")
+	}
+
 	commandCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 
-	microphoneErr := stopMicrophone(commandCtx, state)
+	var microphoneErr error
 
-	// Se o microfone não conseguiu parar dentro do prazo,
-	// não liberamos o lease enquanto ele ainda pode transmitir.
-	if errors.Is(microphoneErr, errMicrophoneStopIncomplete) {
-		return microphoneErr
+	if state != nil &&
+		state.microphone != nil &&
+		state.microphone.roomID == room.roomID {
+
+		microphoneErr = stopMicrophone(commandCtx, state)
+
+		if errors.Is(microphoneErr, errMicrophoneStopIncomplete) {
+			return microphoneErr
+		}
+
+		if errors.Is(microphoneErr, application.ErrAudioLeaseInactive) {
+			log.Printf("microphone stopped because PTT lease is inactive")
+			microphoneErr = nil
+		}
 	}
 
-	// Se a autorização foi perdida, o transmissor já foi interrompido.
 	if errors.Is(microphoneErr, application.ErrAudioLeaseInactive) {
 		fmt.Println("[mic] transmission stopped: PTT lease inactive")
 		microphoneErr = nil
@@ -766,13 +989,13 @@ func releaseFloor(
 		err    error
 	)
 
-	if state.leaseKeeper != nil {
-		result, err = state.leaseKeeper.Release(commandCtx)
+	if room.leaseKeeper != nil {
+		result, err = room.leaseKeeper.Release(commandCtx)
 	} else {
 		result, err = session.ReleaseFloor(
 			commandCtx,
-			state.roomID,
-			state.leaseID,
+			room.roomID,
+			room.leaseID,
 		)
 	}
 
@@ -781,8 +1004,10 @@ func releaseFloor(
 	}
 
 	if result.Expired != nil {
-		state.leaseID = ""
-		state.leaseKeeper = nil
+		room.leaseID = ""
+		room.leaseKeeper = nil
+
+		state.roomRegistry.ClearTransmitting(room.roomID)
 
 		fmt.Println("PTT lease had already expired.")
 		return microphoneErr
@@ -795,8 +1020,10 @@ func releaseFloor(
 		)
 	}
 
-	state.leaseID = ""
-	state.leaseKeeper = nil
+	room.leaseID = ""
+	room.leaseKeeper = nil
+
+	state.roomRegistry.ClearTransmitting(room.roomID)
 
 	return microphoneErr
 }
@@ -805,26 +1032,134 @@ func cleanupSession(
 	session *application.Session,
 	state *terminalState,
 ) {
-	ctx, cancel := context.WithTimeout(
-		context.Background(),
-		commandTimeout,
-	)
-	defer cancel()
-
-	_ = stopMicrophone(ctx, state)
-
-	if state.leaseID != "" && state.roomID != "" {
-		_ = releaseFloor(ctx, session, state)
+	if state == nil {
+		return
 	}
 
-	if state.roomID != "" {
-		_, _ = session.LeaveRoom(ctx, state.roomID)
+	// Primeiro tentamos encerrar o microfone normalmente,
+	// permitindo que o transmissor envie TalkspurtEnd.
+	if state.microphone != nil {
+		stopCtx, stopCancel := context.WithTimeout(
+			context.Background(),
+			commandTimeout,
+		)
+
+		stopErr := stopMicrophone(stopCtx, state)
+		stopCancel()
+
+		// Se a parada normal excedeu o timeout, usamos
+		// o cancelamento do contexto como mecanismo de emergência.
+		if errors.Is(stopErr, errMicrophoneStopIncomplete) {
+			run := state.microphone
+
+			if run != nil && run.cancel != nil {
+				run.cancel()
+			}
+
+			forceCtx, forceCancel := context.WithTimeout(
+				context.Background(),
+				commandTimeout,
+			)
+
+			forceErr := stopMicrophone(forceCtx, state)
+			forceCancel()
+
+			if errors.Is(forceErr, errMicrophoneStopIncomplete) {
+				log.Printf(
+					"could not stop microphone during session cleanup: %v",
+					forceErr,
+				)
+
+				// Não removemos as salas enquanto o transmissor
+				// ainda pode estar ativo. O fechamento da sessão
+				// será realizado pelo encerramento de run().
+				return
+			}
+
+			if forceErr != nil {
+				log.Printf(
+					"microphone stopped with error during session cleanup: %v",
+					forceErr,
+				)
+			}
+		} else if stopErr != nil {
+			log.Printf(
+				"stop microphone during session cleanup: %v",
+				stopErr,
+			)
+		}
+	}
+
+	if state.roomRegistry == nil {
+		return
+	}
+
+	rooms := state.roomRegistry.List()
+
+	for _, room := range rooms {
+		// Cada liberação recebe um contexto independente.
+		if room.leaseID != "" {
+			releaseCtx, releaseCancel := context.WithTimeout(
+				context.Background(),
+				commandTimeout,
+			)
+
+			err := releaseFloor(
+				releaseCtx,
+				session,
+				state,
+				room,
+			)
+
+			releaseCancel()
+
+			if err != nil {
+				log.Printf(
+					"release PTT lease for room %s: %v",
+					room.roomID,
+					err,
+				)
+			}
+		}
+
+		// A saída da sala também recebe seu próprio timeout.
+		leaveCtx, leaveCancel := context.WithTimeout(
+			context.Background(),
+			commandTimeout,
+		)
+
+		_, err := session.LeaveRoom(
+			leaveCtx,
+			room.roomID,
+		)
+
+		leaveCancel()
+
+		if err != nil {
+			log.Printf(
+				"leave room %s: %v",
+				room.roomID,
+				err,
+			)
+		}
+
+		if state.roomAudioBuffers != nil {
+			state.roomAudioBuffers.Remove(room.roomID)
+		}
+
+		if state.roomAudioPlayback != nil {
+			state.roomAudioPlayback.RemoveRoom(room.roomID)
+		}
+
+		state.roomRegistry.ClearTransmitting(room.roomID)
+
+		_ = state.roomRegistry.Remove(room.roomID)
 	}
 }
 
 func observeSession(
 	session *application.Session,
-	jitterBuffer *application.AudioJitterBuffer,
+	roomAudioBuffers *application.RoomAudioJitterBuffers,
 ) {
 	events := session.Events()
 	audioFrames := session.AudioFrames()
@@ -845,14 +1180,15 @@ func observeSession(
 
 		case frame, ok := <-audioFrames:
 			if !ok {
-				jitterBuffer.Flush()
+				roomAudioBuffers.FlushAll()
 				audioFrames = nil
 				continue
 			}
 
-			if err := jitterBuffer.Push(frame); err != nil {
+			if err := roomAudioBuffers.Push(frame); err != nil {
 				fmt.Printf(
-					"\n[audio] jitter buffer error sequence=%d: %v\n",
+					"\n[audio] room=%s sequence=%d: %v\n",
+					frame.RoomID,
 					frame.Sequence,
 					err,
 				)
@@ -1102,16 +1438,22 @@ func sendEncodedAudioFrame(
 	flags protocol.AudioFlags,
 	frameSamples int,
 ) error {
-	if err := requireActiveLease(state); err != nil {
+	room, err := activeTerminalRoom(state)
+	if err != nil {
+		return errors.New("join a room before sending audio")
+	}
+
+	if err := requireActiveLease(room); err != nil {
 		return err
 	}
 
-	nextSequence := state.sequence + 1
+	nextSequence := room.sequence + 1
 
 	frame, err := protocol.EncodeAudioFrame(protocol.AudioFrame{
 		Flags:     flags,
+		RoomID:    room.roomID,
 		Sequence:  nextSequence,
-		Timestamp: state.audioTimestamp,
+		Timestamp: room.audioTimestamp,
 		Payload:   payload,
 	})
 	if err != nil {
@@ -1126,10 +1468,20 @@ func sendEncodedAudioFrame(
 		)
 	}
 
-	state.sequence = nextSequence
-	state.audioTimestamp += uint32(frameSamples)
+	room.sequence = nextSequence
+	room.audioTimestamp += uint32(frameSamples)
 
 	return nil
+}
+
+func activeTerminalRoom(
+	state *terminalState,
+) (*terminalRoomState, error) {
+	if state == nil || state.roomRegistry == nil {
+		return nil, errTerminalRoomNotJoined
+	}
+
+	return state.roomRegistry.Active()
 }
 
 func displayValue(value string) string {
@@ -1140,39 +1492,37 @@ func displayValue(value string) string {
 	return value
 }
 
-func hasActiveLease(state *terminalState) bool {
-	if state == nil || state.leaseID == "" {
-		return false
-	}
-
-	if state.leaseKeeper == nil {
+func hasActiveLease(room *terminalRoomState) bool {
+	if room == nil || room.leaseID == "" || room.leaseKeeper == nil {
 		return false
 	}
 
 	select {
-	case <-state.leaseKeeper.Done():
+	case <-room.leaseKeeper.Done():
 		return false
 	default:
 		return true
 	}
 }
 
-func requireActiveLease(state *terminalState) error {
-	if state == nil || state.leaseID == "" {
+func requireActiveLease(room *terminalRoomState) error {
+	if room == nil || room.leaseID == "" {
 		return errors.New("request PTT before sending audio")
 	}
 
-	if hasActiveLease(state) {
+	if hasActiveLease(room) {
 		return nil
 	}
 
-	if state.leaseKeeper != nil {
-		if err := state.leaseKeeper.Err(); err != nil {
+	if room.leaseKeeper != nil {
+		if err := room.leaseKeeper.Err(); err != nil {
 			return fmt.Errorf("PTT lease is no longer active: %w", err)
 		}
 	}
 
-	return errors.New("PTT lease renewal has stopped; release and request PTT again")
+	return errors.New(
+		"PTT lease renewal has stopped; release and request PTT again",
+	)
 }
 
 func observeFloorLease(keeper *application.FloorLeaseKeeper) {
@@ -1188,7 +1538,12 @@ func startMicrophone(
 	session *application.Session,
 	state *terminalState,
 ) error {
-	if state.leaseKeeper == nil {
+	room, roomErr := activeTerminalRoom(state)
+	if roomErr != nil {
+		return errors.New("join a room first")
+	}
+
+	if room.leaseKeeper == nil {
 		return errors.New("automatic PTT lease management is not active")
 	}
 
@@ -1212,10 +1567,11 @@ func startMicrophone(
 		input,
 		encoder,
 		session,
-		state.leaseKeeper,
+		room.leaseKeeper,
+		room.roomID,
 		frameSamples,
-		state.sequence,
-		state.audioTimestamp,
+		room.sequence,
+		room.audioTimestamp,
 	)
 	if err != nil {
 		_ = input.Close()
@@ -1225,6 +1581,7 @@ func startMicrophone(
 	runCtx, cancel := context.WithCancel(ctx)
 
 	run := &microphoneRun{
+		roomID: room.roomID,
 		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
 		cancel: cancel,
@@ -1263,9 +1620,12 @@ func collectMicrophoneResult(state *terminalState) error {
 		return errors.New("microphone is still running")
 	}
 
-	state.sequence = run.sequence
-	state.audioTimestamp = run.timestamp
-	state.suppressedFrames += run.suppressedFrames
+	room, exists := state.roomRegistry.Get(run.roomID)
+	if exists {
+		room.sequence = run.sequence
+		room.audioTimestamp = run.timestamp
+		room.suppressedFrames += run.suppressedFrames
+	}
 
 	state.microphone = nil
 
@@ -1338,16 +1698,15 @@ func stopMicrophone(
 
 func runAudioPlayback(
 	session *application.Session,
-	playback *application.AudioPlayback,
-	jitterBuffer *application.AudioJitterBuffer,
+	playback *application.RoomAudioPlayback,
+	roomAudioBuffers *application.RoomAudioJitterBuffers,
 ) {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 
-	// 48.000 samples/s, mono, 20 ms = 960 samples.
-	silence := make([]int16,
-		opusaudio.DefaultSampleRate/50*opusaudio.DefaultChannels,
-	)
+	// 48 kHz, mono, 20 ms = 960 samples.
+	silenceSamples := opusaudio.DefaultSampleRate / 50 *
+		opusaudio.DefaultChannels
 
 	for {
 		select {
@@ -1355,58 +1714,16 @@ func runAudioPlayback(
 			return
 
 		case <-ticker.C:
-			frame, ok := jitterBuffer.Pop()
+			frames := roomAudioBuffers.PopAll()
 
-			if !ok {
-				// Mantém a saída de áudio alimentada mesmo
-				// quando não há pacotes disponíveis.
-				if err := playback.PlayPCM(silence); err != nil {
-					fmt.Fprintf(
-						os.Stderr,
-						"\n[audio] silence playback error: %v\n",
-						err,
-					)
-					return
-				}
-
-				continue
-			}
-
-			// Um frame local com payload vazio representa silêncio DTX.
-			// Não deve passar pelo decoder Opus.
-			if len(frame.Payload) == 0 {
-				if err := playback.PlayPCM(silence); err != nil {
-					fmt.Fprintf(
-						os.Stderr,
-						"\n[audio] silence playback error: %v\n",
-						err,
-					)
-					return
-				}
-
-				continue
-			}
-
-			if err := playback.PlayPacket(frame.Payload); err != nil {
-				fmt.Printf(
-					"\n[audio] playback error sequence=%d: %v\n",
-					frame.Sequence,
+			if err := playback.PlayTick(
+				frames,
+				silenceSamples,
+			); err != nil {
+				fmt.Fprintf(
+					os.Stderr,
+					"\n[audio] playback error: %v\n",
 					err,
-				)
-				continue
-			}
-
-			if frame.Flags&protocol.AudioFlagTalkspurtStart != 0 {
-				fmt.Printf(
-					"\n[audio] talkspurt started sequence=%d\n",
-					frame.Sequence,
-				)
-			}
-
-			if frame.Flags&protocol.AudioFlagTalkspurtEnd != 0 {
-				fmt.Printf(
-					"\n[audio] talkspurt finished sequence=%d\n",
-					frame.Sequence,
 				)
 			}
 		}
@@ -1417,6 +1734,8 @@ func printHelp() {
 	fmt.Println()
 	fmt.Println("Available commands:")
 	fmt.Println("  join <room-id>       Join a room")
+	fmt.Println("  rooms                List joined rooms")
+	fmt.Println("  use <room-id>        Select active room")
 	fmt.Println("  ptt                  Request transmission floor")
 	fmt.Println("  send-test [count]    Send synthetic Opus silence frames")
 	fmt.Println("  send-wave-signal <freqHz>  Send a 3-second sine wave")

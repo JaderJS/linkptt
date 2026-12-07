@@ -179,10 +179,30 @@ func (h *ControlHandler) Serve(
 		}
 
 		if message.Type == coderws.MessageBinary {
-			// O protocolo v1 não carrega RoomID.
-			// Por isso, o servidor utiliza a sala que possui
-			// a concessão PTT ativa nesta conexão.
-			roomState := state.rooms[state.transmittingRoomID]
+			frame, err := protocol.DecodeAudioFrame(message.Payload)
+			if err != nil {
+				_ = connection.Close(
+					coderws.StatusPolicyViolation,
+					"invalid audio packet",
+				)
+				return err
+			}
+
+			// V1 não informa a sala. V2 informa explicitamente.
+			roomID := frame.RoomID
+
+			if roomID == "" {
+				roomID = state.transmittingRoomID
+			}
+
+			// A sala do pacote precisa ser a sala com PTT ativo.
+			// Pacotes de outras salas são descartados.
+			if roomID == "" ||
+				roomID != state.transmittingRoomID {
+				continue
+			}
+
+			roomState := state.rooms[roomID]
 
 			if roomState == nil ||
 				roomState.participantID == "" ||
@@ -190,7 +210,7 @@ func (h *ControlHandler) Serve(
 				continue
 			}
 
-			_, err := h.audioHandler.HandleAudio(
+			_, err = h.audioHandler.HandleAudio(
 				sessionCtx,
 				roomState.roomID,
 				roomState.participantID,
@@ -215,7 +235,6 @@ func (h *ControlHandler) Serve(
 						coderws.StatusPolicyViolation,
 						"invalid audio packet",
 					)
-
 					return err
 
 				default:

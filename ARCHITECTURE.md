@@ -1,93 +1,125 @@
-# Arquitetura — Push-to-Talk em tempo real
+# Arquitetura — LinkPTT
 
-> Documento de referência arquitetural para o MVP PTT. Este arquivo é também contexto permanente para desenvolvedores e LLMs que venham a contribuir com o projeto.
+> Documento de referência arquitetural do LinkPTT. Deve ser lido antes de implementar novas funcionalidades ou alterar limites entre módulos. Também serve como contexto para desenvolvedores e ferramentas de IA que contribuam com o projeto.
 >
-> **Status:** proposta inicial / decisões do MVP  
-> **Escopo:** terminal PTT em Go, servidor PTT em Go, dashboard administrativo em TanStack Start  
-> **Princípio central:** implementar primeiro um caminho de áudio funcional, mensurável e testável; manter os detalhes de infraestrutura substituíveis por meio de portas e adaptadores.
+> **Status:** MVP funcional em desenvolvimento. O caminho de áudio terminal-servidor e a operação multi-room estão implementados; a API de salas está disponível. Dashboard, autenticação completa, observabilidade operacional e escala horizontal permanecem como evolução planejada.
+>
+> **Última revisão:** 2026-12-07.
+>
+> **Escopo atual:** servidor PTT em Go, terminal PTT em Go, protocolo de controle JSON, protocolo binário de áudio Opus V1/V2, persistência PostgreSQL dos identificadores de salas e API HTTP para gerenciamento de salas.
+>
+> **Princípio central:** manter as regras de domínio independentes de rede, hardware e persistência; validar o comportamento com testes automatizados e experimentos reais; não declarar como implementada uma capacidade que ainda seja apenas uma decisão ou objetivo futuro.
 
 ---
 
 ## 1. Visão do produto
 
-O projeto implementa comunicação de voz half-duplex no estilo rádio comunicador: um terminal solicita o direito de falar, recebe autorização do servidor, captura o áudio enquanto o botão PTT estiver pressionado e transmite pacotes Opus para os demais terminais autorizados na sala.
+O LinkPTT implementa comunicação de voz half-duplex no estilo rádio comunicador. Um terminal entra em uma ou mais salas, solicita o direito de falar em uma sala selecionada, recebe uma concessão temporária (*floor lease*), captura áudio enquanto transmite e envia pacotes Opus ao servidor. O servidor valida a participação e a concessão antes de encaminhar o pacote aos demais participantes da mesma sala.
 
-O sistema será composto por três aplicações independentes dentro de um único monorepo:
+### 1.1 Aplicações e responsabilidades
 
-1. **PTT Terminal (`Go`)** — aplicação de linha de comando que captura áudio do microfone, codifica PCM em Opus, transmite os pacotes por WebSocket e reproduz os pacotes recebidos. A arquitetura deve permitir substituir teclado e dispositivo de áudio por GPIO, botões físicos, placas de áudio e outros periféricos, visando computadores e Raspberry Pi.
-2. **PTT Server (`Go`)** — serviço responsável por autenticação, conexões persistentes, salas, autorização exclusiva de fala (*floor control*), encaminhamento dos pacotes Opus e exposição de uma API administrativa.
-3. **Dashboard (`TanStack Start`)** — aplicação web para visualizar o estado do servidor, conexões, terminais, salas, transmissões e métricas operacionais. Não participa do caminho de mídia do MVP.
+O monorepo contém três áreas de produto, com níveis diferentes de maturidade:
 
-### 1.1 Objetivos
+1. **PTT Server (`Go`) — implementado.** Mantém conexões WebSocket, sessões e participantes por sala, coordena o direito de fala, valida pacotes de áudio, encaminha mídia, persiste identificadores de salas no PostgreSQL e expõe endpoints HTTP para salas e health check.
+2. **PTT Terminal (`Go`) — implementado.** Aplicação de linha de comando que conecta ao servidor, participa de várias salas pela mesma conexão WebSocket, permite selecionar a sala de transmissão, captura PCM, codifica Opus, transmite áudio e reproduz os fluxos recebidos.
+3. **Dashboard (`TanStack Start`, React e TypeScript) — planejado / scaffold inicial.** O diretório `apps/dashboard` existe, mas ainda não representa um dashboard administrativo funcional. A aplicação futura deverá consumir a API HTTP Go e não participar do caminho de mídia.
 
-- Transmitir áudio em tempo real usando **Opus** como codec e **WebSocket com mensagens binárias** como transporte inicial.
-- Implementar comunicação half-duplex com controle de quem pode falar em cada sala.
-- Manter terminal e servidor em Go, favorecendo concorrência, implantação simples e futura execução em hardware embarcado.
-- Construir o dashboard com TanStack Start, React e TypeScript.
-- Aplicar SOLID de forma pragmática, usando separação de responsabilidades, interfaces pequenas e inversão de dependência.
-- Permitir testes unitários sem microfone, alto-falante, rede ou servidor reais.
-- Permitir trocar implementações de áudio, codec, transporte, autenticação, armazenamento e distribuição sem reescrever as regras de negócio.
-- Medir latência, conexões, filas, perdas internas e consumo de recursos desde o início.
+### 1.2 Capacidades implementadas
 
-### 1.2 Fora do escopo do primeiro MVP
+- Comunicação de voz half-duplex usando Opus e mensagens binárias WebSocket.
+- Controle de fala por sala, com no máximo um transmissor ativo em cada sala.
+- Uma conexão terminal pode participar de múltiplas salas simultaneamente.
+- Uma conexão terminal pode transmitir em somente uma sala por vez.
+- O áudio recebido é separado por sala, submetido a buffers de jitter e decodificado com estado independente por sala.
+- Os frames disponíveis de diferentes salas são combinados em uma única saída de áudio do terminal.
+- O servidor identifica o destino do áudio V2 pelo `RoomID` do envelope e valida a sala e o lease antes do fan-out.
+- O lease de fala tem duração limitada e é renovado automaticamente pelo terminal enquanto a transmissão permanece ativa.
+- O identificador da sala é persistido em PostgreSQL; participantes e leases permanecem em memória.
+- API HTTP para criar, listar, consultar e encerrar salas.
+- Testes unitários, testes de integração de adaptadores e verificações com detector de condições de corrida.
 
-- Vídeo, compartilhamento de tela ou chamadas full-duplex.
+### 1.3 Fora do escopo atual
+
+- Vídeo, compartilhamento de tela e chamadas full-duplex.
 - Gravação, armazenamento ou transcrição de áudio.
-- Criptografia ponta a ponta de mídia. O MVP deve usar WSS/TLS e controle de acesso no servidor, mas isso não equivale a E2EE.
-- Cluster distribuído, balanceamento de salas entre múltiplos servidores ou coordenação distribuída de floor control.
-- Persistência completa de usuários, dispositivos, salas e auditoria. O primeiro corte pode usar configuração e estado em memória.
+- Criptografia ponta a ponta (E2EE).
+- Autenticação completa de usuários/dispositivos e autorização administrativa baseada em identidade persistente.
+- Persistência de participantes, conexões, leases, histórico e auditoria.
+- Cluster distribuído, balanceamento de salas entre processos e coordenação distribuída de floor control.
 - Aplicativo mobile ou cliente PTT executado diretamente no navegador.
-- Transcodificação de áudio no servidor.
+- Transcodificação ou decodificação de Opus no caminho normal do servidor.
+- Métricas Prometheus e dashboard operacional completo.
 
-Esses itens podem entrar em versões futuras, mas não devem antecipar complexidade no núcleo do MVP.
+Esses itens podem ser adicionados quando houver requisitos concretos, sem antecipar complexidade no domínio atual.
 
 ---
 
-## 2. Decisões arquiteturais
+## 2. Decisões arquiteturais atuais
 
-| Área | Decisão inicial | Motivo / observação |
+A tabela distingue o comportamento presente do objetivo ou da limitação conhecida.
+
+| Área | Decisão / estado atual | Observação |
 |---|---|---|
-| Backend de mídia | Go | Concorrência por goroutines, bom suporte a rede e binários simples de implantar. |
-| Terminal | Go | Compartilha linguagem e contratos com o servidor; mantém caminho para PC e Raspberry Pi. |
-| Dashboard | TanStack Start + React + TypeScript | Aplicação administrativa separada do serviço de mídia. |
-| Transporte de mídia | WebSocket sobre TLS (`WSS`) | Atende ao requisito do MVP e simplifica conexão através de redes e proxies HTTP. |
-| Formato de mídia | Pacote Opus em mensagem WebSocket binária | Evita JSON/Base64 e não exige decodificação no servidor. |
-| Codec inicial | libopus por adaptador Go | Implementação madura e apropriada para voz; dependência nativa deve ficar isolada. |
-| Captura/reprodução inicial | `malgo` (bindings Go para miniaudio) | Abstrai APIs de áudio de diferentes sistemas operacionais. |
-| WebSocket Go | `github.com/coder/websocket` | API idiomática, integração com `context.Context` e suporte a cancelamento. |
-| Estado do MVP | Em memória | Reduz dependências até validar o fluxo de voz e o modelo de concorrência. |
-| Contratos | JSON para controle; binário versionado para áudio | Separa mensagens administrativas/de controle do fluxo contínuo de áudio. |
-| Observabilidade | Logs estruturados + métricas Prometheus | Permite avaliar capacidade e latência antes de escalar horizontalmente. |
+| Backend | Go | Um módulo Go na raiz do monorepo. |
+| Terminal | Go | Executável separado em `cmd/terminal`. |
+| Dashboard | TanStack Start + React + TypeScript | Scaffold inicial; integração administrativa ainda pendente. |
+| Transporte em tempo real | WebSocket | Endpoint atual: `ws://<host>:<port>/ws`. WSS/TLS é requisito para implantação fora de ambiente local confiável, mas não deve ser presumido como configurado pelo servidor atual. |
+| Controle WebSocket | JSON UTF-8 em mensagens de texto | Envelope versionado, atualmente com versão de controle 1. |
+| Mídia WebSocket | Mensagens binárias com pacotes Opus | Envelope binário V1 e V2; V2 inclui `RoomID`. |
+| Codec | `github.com/thesyncim/gopus` | Adaptador em `internal/terminal/adapters/audio/opus`. |
+| Captura de áudio | `github.com/gen2brain/malgo` | Adaptador baseado em miniaudio. |
+| Reprodução de áudio | `github.com/ebitengine/oto/v3` | Saída PCM no terminal. |
+| WebSocket Go | `github.com/coder/websocket` | Utilizado no gateway do servidor e no cliente terminal. |
+| Persistência | PostgreSQL via `pgx/v5` | Persiste os IDs das salas. Participantes e floor leases são estado em memória. |
+| Repositório em memória | Implementação de teste / alternativa | Mantido para testes e isolamento dos casos de uso. O servidor atual compõe o repositório PostgreSQL. |
+| Duração padrão do floor lease | 30 segundos | Configurada em `cmd/server/dependencies.go`; o terminal renova automaticamente a concessão. |
+| Distribuição de mídia | Fan-out em memória, por sala | Adequado a uma única instância do servidor. |
+| JavaScript package manager | Bun | O projeto mantém `bun.lock`; não documentar pnpm como ferramenta atual. |
+| Versão Go do módulo | Go 1.27.4 | Conforme `go.mod` atual. |
 
-### 2.1 Opus e parâmetros de áudio
+### 2.1 Parâmetros de áudio
 
-Configuração inicial recomendada para experimentação:
+Parâmetros usados pela implementação atual:
 
-- Amostragem interna: **48 kHz**.
+- Sample rate: **48 kHz**.
 - Canais: **mono**.
-- PCM interno: **signed 16-bit little-endian** (S16LE), quando suportado/configurado pelo dispositivo.
-- Duração inicial por frame Opus: **20 ms**.
-- Amostras por frame mono: `48.000 × 0,020 = 960` amostras.
-- Aplicação do encoder: modo otimizado para voz/VoIP.
-- Bitrate inicial de avaliação: **24 kbit/s**, ajustável por configuração e testes de inteligibilidade.
+- PCM: **signed 16-bit little-endian (S16LE)**.
+- Frame de áudio: **20 ms**.
+- Amostras por frame mono: `48.000 × 0,020 = 960`.
+- Bitrate padrão do encoder: **32 kbit/s**.
+- Encoder de voz: configuração Opus para voz/VoIP com DTX habilitado pelo construtor `NewVoiceEncoder`.
 
-Opus admite frames de 2,5, 5, 10, 20, 40 ou 60 ms e pacotes com até 120 ms de áudio. Vinte milissegundos são um ponto inicial razoável para equilibrar latência e eficiência, mas o valor final deve ser medido em redes e equipamentos reais. A referência normativa é a [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716.html).
+Esses parâmetros são defaults da implementação, não uma promessa de qualidade ou latência em toda rede e dispositivo. Alterações devem ser acompanhadas de testes de codec e validação ponta a ponta.
 
-**Importante:** o servidor não codifica nem decodifica Opus no fluxo normal. O terminal codifica antes do envio e decodifica depois do recebimento. O servidor valida envelope, autorização e limites e encaminha os bytes do payload.
+O servidor não codifica nem decodifica Opus no fluxo normal. O terminal codifica antes do envio e decodifica após o recebimento. O servidor valida o envelope, a sala, a participação, a concessão de fala e os limites da mensagem; depois encaminha os bytes binários aos destinatários da sala.
 
-### 2.2 Dependências nativas e Raspberry Pi
+### 2.2 Persistência e ciclo de vida do estado
 
-A biblioteca `hraban/opus` utiliza CGO e depende de libopus instalada no sistema de build/execução. `malgo` também usa CGO e fornece bindings para miniaudio. Isso é aceitável para o primeiro MVP, mas deve ser documentado no processo de build.
+O PostgreSQL atualmente persiste os identificadores das salas. A migração está em `migrations/server/000001_create_rooms.up.sql` e sua reversão em `000001_create_rooms.down.sql`.
 
-Para o primeiro teste em Raspberry Pi, preferir compilação nativa no próprio dispositivo ou uma toolchain ARM64/ARM apropriada. Não prometer cross-compilation simples enquanto os alvos e as bibliotecas nativas não forem validados.
+O agregado `domain.Room` contém em memória:
 
-A interface de codec deve permitir avaliar outro encoder no futuro. Uma implementação Opus em Go puro encontrada durante a pesquisa possui decoder completo, mas seu encoder é CELT-only; por isso, não é a escolha inicial para voz em baixa taxa de bits sem testes comparativos.
+- participantes atualmente conectados;
+- floor lease atualmente ativo, quando existe;
+- estado de fechamento do agregado.
+
+O repositório PostgreSQL mantém um cache de agregados `Room` no processo para que consultas repetidas reutilizem a mesma instância e preservem o estado volátil enquanto o processo estiver ativo.
+
+**Consequência importante:** após reiniciar o servidor, os IDs das salas continuam no banco, mas os agregados são reconstruídos sem participantes e sem floor lease. Participantes, conexões, leases, assinaturas de eventos e roteamento de áudio não são restaurados do PostgreSQL.
+
+A persistência atual, portanto, não deve ser descrita como persistência completa de sessões ou do estado de comunicação.
+
+### 2.3 Dependências nativas e hardware
+
+Os adaptadores de áudio isolam as bibliotecas externas das regras de aplicação. `malgo` utiliza miniaudio para captura; `oto` fornece a saída de áudio; `gopus` realiza codificação e decodificação Opus.
+
+A compatibilidade de build e execução depende do sistema operacional, arquitetura e bibliotecas exigidas pelas dependências escolhidas. Raspberry Pi e outros alvos ARM devem ser validados com compilação e teste no hardware ou em uma toolchain compatível. Não presumir cross-compilation funcional sem essa validação.
 
 ---
 
 ## 3. Princípios de arquitetura e SOLID
 
-O projeto usa arquitetura hexagonal (*Ports and Adapters*) com casos de uso explícitos. SOLID orienta a organização; não é motivo para criar interfaces para cada struct nem camadas sem comportamento.
+O projeto utiliza arquitetura hexagonal (*Ports and Adapters*) e casos de uso explícitos. SOLID orienta a organização; não justifica criar interfaces para cada struct nem camadas sem responsabilidade própria.
 
 ### 3.1 Single Responsibility Principle (SRP)
 
@@ -95,527 +127,651 @@ Cada componente deve ter uma razão principal para mudar:
 
 - Captura de áudio não conhece WebSocket.
 - Codec não conhece teclado, salas ou autenticação.
-- Cliente WebSocket não decide quem tem o direito de falar.
-- Servidor WebSocket não contém as regras de negócio de floor control.
-- Dashboard não implementa regras de encaminhamento de áudio.
+- Cliente WebSocket transporta mensagens; não decide quem tem direito de falar.
+- Handler WebSocket traduz mensagens e orquestra casos de uso; não deve duplicar regras de domínio de floor control.
+- Repositório persiste ou recupera dados; não decide política de transmissão.
+- Dashboard, quando implementado, consome API e não implementa o roteamento de áudio.
 
 ### 3.2 Open/Closed Principle (OCP)
 
-O comportamento central deve ser extensível por implementação de interfaces, sem modificar as regras de negócio já testadas.
+O comportamento central deve ser extensível por implementações de portas sem modificar regras de negócio já testadas.
 
-Exemplos:
+Exemplos atuais e extensões possíveis:
 
-- `AudioInput`: implementação `MalgoAudioInput` agora; implementação ALSA direta ou outra placa no futuro.
-- `PTTInput`: teclado agora; GPIO ou botão físico no Raspberry Pi depois.
-- `AudioCodec`: adaptador libopus agora; outro binding compatível no futuro.
-- `RealtimeTransport`: WebSocket agora; WebRTC/UDP experimental posteriormente.
-- `FloorCoordinator`: em memória agora; coordenação compartilhada quando houver necessidade real de múltiplas instâncias.
+- `AudioInput`: adaptador `malgo` atual; outro dispositivo ou GPIO pode ser adicionado por outro adaptador.
+- `AudioOutput`: adaptador `oto` atual; outra saída pode implementar a mesma porta.
+- `AudioEncoder` / `AudioDecoder`: adaptador Opus atual; outra implementação compatível pode ser avaliada.
+- `Transport`: WebSocket atual; outro transporte exigiria implementação e testes de contrato equivalentes.
+- `RoomReader` / `RoomCreator` / `RoomDeleter`: repositórios PostgreSQL e memória implementam os contratos exigidos pelos casos de uso.
+- Distribuição de áudio: o fan-out atual é local ao processo; uma solução entre instâncias deverá ser introduzida atrás de uma abstração apropriada quando necessária.
 
 ### 3.3 Liskov Substitution Principle (LSP)
 
-Qualquer implementação de uma porta deve respeitar o contrato semântico da interface. Por exemplo, toda implementação de `AudioInput` deve entregar blocos PCM com o formato contratado, respeitar cancelamento e encerrar seus recursos de forma previsível.
+Qualquer implementação de uma porta deve respeitar o contrato semântico da interface. Por exemplo, todo `AudioInput` deve entregar frames PCM no formato e cadência contratados, permitir encerramento previsível e não transferir para o consumidor a responsabilidade por recursos internos do dispositivo.
 
 ### 3.4 Interface Segregation Principle (ISP)
 
-Preferir interfaces pequenas e orientadas ao consumidor. Evitar uma interface única `Device` com métodos de captura, reprodução, configuração de rede e controle PTT.
+Preferir interfaces pequenas e orientadas ao consumidor. Evitar uma interface única `Device` que reúna captura, reprodução, configuração de rede e controle PTT.
 
 ### 3.5 Dependency Inversion Principle (DIP)
 
-Casos de uso dependem de abstrações próprias do projeto. Bibliotecas externas (`malgo`, libopus, `coder/websocket`, sistema operacional) ficam nos adaptadores e não devem vazar para o domínio.
+Casos de uso dependem de abstrações definidas pelo projeto. Bibliotecas externas (`malgo`, `oto`, `gopus`, `coder/websocket`, `pgx` e o sistema operacional) ficam nos adaptadores ou na infraestrutura e não devem vazar para o domínio.
 
-### 3.6 Regra prática
+### 3.6 Regras práticas
 
-- Não criar uma interface sem pelo menos uma necessidade concreta de substituição, isolamento em teste ou limite arquitetural.
+- Não criar uma interface sem necessidade concreta de substituição, isolamento em teste ou limite arquitetural.
 - Não criar um framework genérico de plugins no MVP.
-- Construir dependências explicitamente nos pontos de composição (`main`/`bootstrap`).
-- Manter os construtores pequenos e verificáveis.
+- Construir dependências explicitamente nos pontos de composição (`cmd/server` e `cmd/terminal`).
+- Manter construtores pequenos e verificáveis.
 - Não permitir que pacotes de domínio importem pacotes de infraestrutura.
+- Não chamar uma capacidade de “implementada” quando ainda estiver somente planejada ou representada por scaffold.
 
 ---
 
 ## 4. Visão de componentes
 
+### 4.1 Visão geral
+
 ```mermaid
 flowchart TB
     subgraph Terminal[PTT Terminal — Go]
-      PTTButton[PTT Input]
-      Capture[Audio Input]
-      Encode[Opus Encoder]
-      Client[WebSocket Client]
-      Decode[Opus Decoder]
-      Playback[Audio Output]
-      TerminalCore[PTT Application / Domain]
-      PTTButton --> TerminalCore
-      Capture --> Encode --> Client
-      Client --> Decode --> Playback
-      TerminalCore --> Capture
-      TerminalCore --> Client
+        CLI[CLI / Room Registry]
+        Session[Session / WebSocket Client]
+        Capture[malgo Audio Input]
+        Encoder[Opus Encoder]
+        Buffers[Jitter Buffers por Sala]
+        Decoders[Decoders Opus por Sala]
+        Mixer[Mixagem PCM]
+        Output[oto Audio Output]
+        CLI --> Session
+        CLI --> Capture
+        Capture --> Encoder --> Session
+        Session --> Buffers --> Decoders --> Mixer --> Output
     end
 
     subgraph Server[PTT Server — Go]
-      WS[WebSocket Handler]
-      Auth[Authentication]
-      App[Application Use Cases]
-      Floor[Room / Floor Control]
-      Router[Audio Router / Fan-out]
-      Admin[Admin HTTP API]
-      Metrics[Metrics / Logs]
-      WS --> Auth --> App
-      App --> Floor
-      App --> Router
-      Admin --> App
-      App --> Metrics
+        Gateway[WebSocket Gateway]
+        Control[Control Handler / Session State]
+        Audio[Audio Handler]
+        Hub[AudioHub por Sala]
+        UseCases[Application Use Cases]
+        Domain[Room / Participant / FloorLease]
+        EventBus[Event Bus por Sala]
+        HTTP[HTTP Room Handler]
+        Repository[PostgreSQL Room Repository]
+        DB[(PostgreSQL)]
+        Gateway --> Control
+        Gateway --> Audio
+        Control --> UseCases --> Domain
+        Control --> EventBus
+        Audio --> UseCases
+        Audio --> Hub
+        HTTP --> UseCases
+        UseCases --> Repository --> DB
     end
 
-    subgraph Dashboard[Dashboard — TanStack Start]
-      UI[Admin UI]
-      API[Typed Admin API Client]
-      UI --> API
-    end
-
-    Client <-->|WSS: control + Opus binary| WS
-    API <-->|HTTPS: REST| Admin
+    Session <-->|WebSocket: controle JSON + áudio binário| Gateway
+    Dashboard[Dashboard futuro — TanStack Start] -->|HTTP JSON| HTTP
 ```
 
-### 4.1 Plano de controle e plano de mídia
+O diagrama representa os limites conceituais. O grafo de dependências é montado em `cmd/server/dependencies.go` e `cmd/server/main.go`; o terminal realiza sua composição em `cmd/terminal/main.go`.
 
-O protocolo deve distinguir dois tipos de mensagem:
+### 4.2 Plano de controle e plano de mídia
 
-- **Plano de controle:** mensagens JSON para autenticação lógica, conexão, entrada em sala, solicitação/liberação de fala, concessão/negação do floor e eventos de presença.
-- **Plano de mídia:** mensagens WebSocket binárias contendo um envelope pequeno e um pacote Opus.
+O protocolo distingue dois tipos de mensagem:
 
-Não transmitir áudio como JSON, Base64 ou strings. Não aplicar `permessage-deflate` ao payload Opus: o codec já comprime o áudio e a compressão adicional normalmente adiciona custo sem benefício significativo.
+- **Plano de controle:** mensagens WebSocket de texto em JSON para entrada e saída de sala, solicitação, renovação e liberação de PTT e eventos de participantes e concessão.
+- **Plano de mídia:** mensagens WebSocket binárias contendo envelope versionado e pacote Opus.
 
-O dashboard usa a API HTTP administrativa. Ele não deve se conectar ao endpoint WebSocket de mídia.
+Não transmitir áudio como JSON, Base64 ou strings. Não aplicar `permessage-deflate` ao payload Opus sem evidência de benefício; o codec já comprime o áudio e compressão adicional pode adicionar custo.
+
+O dashboard usa a API HTTP administrativa. Não deve conectar ao endpoint WebSocket de mídia.
+
+### 4.3 Isolamento por sala
+
+O isolamento multi-room é uma propriedade central do sistema:
+
+- No servidor, cada conexão mantém um mapa de `roomID` para estado de participação (`roomSessionState`).
+- Cada estado de sala possui seu `participantID`, lease, assinatura de eventos e rotina de encaminhamento de eventos.
+- O `AudioHub` mantém participantes e conexões agrupados por `roomID`.
+- No terminal, `terminalRoomRegistry` mantém as salas ingressadas e a seleção ativa.
+- O terminal mantém jitter buffer e decoder independentes para cada sala.
+
+Nenhum buffer, decoder, assinatura de eventos ou registro de participantes de uma sala deve ser reutilizado implicitamente por outra.
 
 ---
 
-## 5. Fluxo PTT ponta a ponta
+## 5. Fluxos PTT e regras de negócio
 
-### 5.1 Inicialização do terminal
+### 5.1 Inicialização do servidor
 
-1. Ler configuração (URL do servidor, token, sala padrão, dispositivo e parâmetros de áudio).
-2. Inicializar adaptador de entrada PTT (teclado no primeiro MVP).
-3. Inicializar dispositivo de captura e reprodução.
-4. Inicializar encoder/decoder Opus com parâmetros compatíveis.
-5. Abrir conexão WSS e autenticar.
-6. Entrar na sala autorizada.
-7. Iniciar loops de leitura, escrita e processamento de áudio com cancelamento via `context.Context`.
+1. Ler `LINKPTT_DATABASE_URL` do ambiente.
+2. Abrir o pool PostgreSQL e validar a conexão.
+3. Construir o repositório PostgreSQL e as dependências de aplicação.
+4. Construir o event bus, o `AudioHub`, os handlers HTTP/WebSocket e o gateway.
+5. Escutar no endereço definido por `LINKPTT_SERVER_ADDR`; o default atual é `127.0.0.1:8080`.
+6. Encerrar o servidor de forma controlada quando receber sinal de interrupção ou término.
 
-### 5.2 Transmitir áudio
+O processo não carrega automaticamente um arquivo `.env`. As variáveis devem ser fornecidas pelo ambiente, Compose, gerenciador de processos ou carregadas explicitamente no shell durante desenvolvimento.
 
-1. Usuário pressiona o controle PTT.
-2. Terminal envia `floor.request`.
-3. Servidor verifica identidade, participação na sala e disponibilidade do floor.
-4. Se disponível, servidor cria uma concessão de fala (*floor lease*) e envia `floor.granted`.
-5. Terminal começa a capturar PCM, agrupar blocos de 20 ms e codificá-los em pacotes Opus.
-6. Cada pacote é enviado como uma mensagem WebSocket binária.
-7. Servidor valida remetente, sala, lease, envelope e limites; então encaminha o pacote para os demais participantes da sala.
-8. Destinatários recebem os pacotes, fazem decodificação Opus e enviam PCM para o dispositivo de saída.
-9. Usuário solta o controle; terminal envia `floor.release`.
-10. Servidor libera o floor e notifica os participantes com `talk.stop`/`floor.released`.
+### 5.2 Inicialização do terminal
 
-### 5.3 Regras fundamentais do floor control
+1. Ler o endpoint WebSocket (default atual: `ws://127.0.0.1:8080/ws`; pode ser substituído pela flag `-server`).
+2. Abrir o transporte WebSocket e criar a sessão terminal.
+3. Inicializar a saída de áudio.
+4. Criar fábrica de decoders Opus e os buffers de jitter por sala.
+5. Iniciar observação da sessão e loop de reprodução.
+6. Aceitar comandos da CLI para entrar em salas, selecionar uma sala e solicitar o PTT.
 
-- Uma sala possui no máximo um transmissor ativo no MVP.
-- O servidor é a autoridade final sobre quem pode transmitir. Nunca confiar em um campo `speakerId` declarado pelo cliente.
-- Uma solicitação simultânea deve ser resolvida de forma atômica.
-- Um cliente só envia mídia se possuir um floor lease ativo e válido.
-- O floor deve ser liberado em `floor.release`, desconexão, timeout ou revogação administrativa.
-- O servidor deve rejeitar áudio de cliente que não possua o floor.
-- O terminal não deve retomar automaticamente uma transmissão após reconexão; deve autenticar e solicitar o floor novamente.
-- A política de fila de solicitações deve ser definida e testada. Para o primeiro corte, usar concessão imediata ao primeiro pedido aceito e negar pedidos concorrentes com estado explícito (`busy`). Uma fila justa pode ser adicionada depois.
+### 5.3 Entrada em múltiplas salas
+
+1. O terminal envia `room.join` com o `room_id` desejado.
+2. O servidor verifica o estado da sala e executa o caso de uso `JoinRoom`.
+3. O servidor gera um `participant_id` para aquela participação, registra a conexão no `AudioHub` da sala e assina os eventos da sala.
+4. O servidor responde `room.joined` com `room_id` e `participant_id`.
+5. O terminal registra a participação no seu `terminalRoomRegistry`.
+6. O mesmo fluxo pode ser repetido para outras salas sem abrir outra conexão WebSocket.
+
+O `participant_id` é associado à participação daquela conexão em uma sala; não deve ser tratado como uma identidade de usuário ou dispositivo autenticado.
+
+### 5.4 Transmitir áudio em uma sala
+
+1. O operador seleciona a sala com `use <room-id>`.
+2. O terminal envia `ptt.request` para a sala selecionada.
+3. O servidor verifica se o participante pertence à sala e se o floor está disponível.
+4. Se disponível, o servidor cria uma concessão com duração limitada e envia `ptt.granted`; caso contrário, envia uma negação explícita, como `busy`.
+5. O terminal inicia a renovação automática do lease por meio de `FloorLeaseKeeper`.
+6. O terminal inicia captura PCM e codifica frames de 20 ms em Opus.
+7. O terminal envia cada pacote em mensagem WebSocket binária V2, incluindo o `RoomID`.
+8. O servidor decodifica o envelope, confirma a sala transmissora da sessão, verifica participação e lease e encaminha o pacote aos demais participantes daquela sala.
+9. O terminal interrompe a captura ao executar `mic-stop` ou `send-mic` terminar; o pacote final pode marcar `TalkspurtEnd`.
+10. O terminal solicita `ptt.release`; o servidor libera o floor e publica o evento correspondente.
+
+### 5.5 Recepção simultânea de várias salas
+
+1. A sessão terminal recebe frames binários da conexão WebSocket.
+2. O decoder de protocolo identifica o `RoomID` de cada frame V2.
+3. `RoomAudioJitterBuffers` encaminha o frame ao buffer da sala correspondente.
+4. A cada tick de reprodução, o terminal retira os frames disponíveis dos buffers.
+5. `RoomAudioPlayback` usa um decoder Opus específico por sala.
+6. Os samples PCM das salas disponíveis são somados e limitados ao intervalo `int16` para evitar overflow (*clipping*).
+7. O PCM resultante é enviado uma vez à saída de áudio do terminal.
+
+Se não houver frame disponível de uma sala em um tick, ela não contribui áudio naquele tick. A estratégia de jitter e mixagem deve continuar testável independentemente do dispositivo físico.
+
+### 5.6 Regras fundamentais do floor control
+
+- Cada sala possui no máximo um transmissor ativo por vez.
+- Salas diferentes podem ter transmissores diferentes simultaneamente.
+- Uma conexão terminal pode participar de várias salas, mas pode transmitir em somente uma sala por vez.
+- A autoridade sobre o floor é do servidor; o terminal não pode declarar a si próprio transmissor.
+- Toda solicitação deve validar a participação do terminal na sala.
+- Todo pacote de áudio recebido deve ser validado contra a sala e o lease ativo do participante.
+- A renovação automática deve parar quando o lease for liberado, expirar ou apresentar erro.
+- O floor deve ser liberado em `ptt.release`, saída da sala, desconexão ou expiração do lease.
+- Um terminal não deve retomar transmissão automaticamente após reconexão; deve entrar na sala e solicitar o floor novamente.
+- A política atual é concessão imediata ao primeiro pedido aceito e negação de solicitações concorrentes com floor ocupado. Não há fila de espera implementada.
 
 ---
 
-## 6. Protocolo WebSocket
+## 6. Protocolos WebSocket
 
-### 6.1 Endpoint e versão
+### 6.1 Endpoint atual
 
-Endpoint proposto:
-
-```text
-wss://<host>/ws/v1/ptt
-```
-
-Subprotocol sugerido:
+O endpoint WebSocket atual é:
 
 ```text
-ptt.v1
+ws://<host>:<port>/ws
 ```
 
-A versão faz parte do contrato. Alterações incompatíveis devem criar uma nova versão, em vez de modificar silenciosamente o formato usado por terminais já implantados.
+No desenvolvimento local, o terminal usa por padrão:
+
+```text
+ws://127.0.0.1:8080/ws
+```
+
+O endpoint pode ser alterado com a flag `-server` do terminal. WSS/TLS deve ser habilitado na implantação por terminação TLS adequada; não presumir que o servidor atual configura TLS internamente.
 
 ### 6.2 Mensagens de controle
 
-Mensagens de controle são frames WebSocket de texto, codificados em JSON UTF-8. Envelope inicial:
+Mensagens de controle são frames WebSocket de texto codificados em JSON UTF-8.
+
+Envelope atual:
 
 ```json
 {
   "version": 1,
-  "type": "floor.request",
-  "requestId": "req-unique-id",
+  "type": "ptt.request",
+  "request_id": "request-unique-id",
   "payload": {
-    "roomId": "room-01"
+    "room_id": "room-01"
   }
 }
 ```
 
-Eventos mínimos previstos:
+`request_id` é opcional no envelope. `payload` contém os campos específicos da mensagem. O tamanho máximo definido para mensagem de controle é 64 KiB. A versão de controle atual é `1`.
 
-| Evento | Direção | Finalidade |
-|---|---|---|
-| `session.authenticate` | Terminal → Servidor | Autenticar a conexão, caso a autenticação não seja feita no handshake. |
-| `session.ready` | Servidor → Terminal | Confirmar identidade e capacidades de protocolo. |
-| `room.join` | Terminal → Servidor | Solicitar entrada em uma sala. |
-| `room.joined` | Servidor → Terminal | Confirmar entrada e fornecer estado inicial. |
-| `room.left` | Servidor → Terminal | Confirmar saída da sala. |
-| `floor.request` | Terminal → Servidor | Solicitar direito de fala. |
-| `floor.granted` | Servidor → Terminal | Conceder direito de fala e identificar o stream. |
-| `floor.denied` | Servidor → Terminal | Negar solicitação (`busy`, `forbidden`, `invalid_state`, etc.). |
-| `floor.release` | Terminal → Servidor | Liberar o direito de fala. |
-| `floor.released` | Servidor → Participantes | Informar liberação do floor. |
-| `floor.revoked` | Servidor → Terminal/Participantes | Revogação pelo servidor. |
-| `talk.start` | Servidor → Participantes | Informar início da transmissão e speaker autorizado. |
-| `talk.stop` | Servidor → Participantes | Informar fim da transmissão. |
-| `error` | Servidor → Terminal | Informar erro com código estável e mensagem segura. |
-| `ping` / `pong` | Bidirecional | Saúde da conexão e detecção de clientes inativos. |
+Tipos de controle implementados no pacote `pkg/protocol`:
 
-Os nomes e payloads são contratos, não nomes de funções internas. A implementação deve centralizar seus tipos e validações em um único pacote de protocolo.
+| Tipo | Direção / finalidade |
+|---|---|
+| `room.join` | Terminal solicita entrada em uma sala. |
+| `room.joined` | Servidor confirma entrada e informa `participant_id`. |
+| `room.leave` | Terminal solicita saída de uma sala. |
+| `room.left` | Servidor confirma a saída. |
+| `room.participant_joined` | Evento de entrada de outro participante. |
+| `room.participant_left` | Evento de saída de outro participante. |
+| `ptt.request` | Terminal solicita o floor para uma sala. |
+| `ptt.granted` | Servidor concede o floor e informa o lease. |
+| `ptt.denied` | Servidor nega o pedido, por exemplo porque a sala está ocupada. |
+| `ptt.renew` | Terminal solicita renovação do lease. |
+| `ptt.renewed` | Servidor confirma a renovação. |
+| `ptt.release` | Terminal solicita liberação do lease. |
+| `ptt.released` | Servidor confirma que o floor foi liberado. |
+| `ptt.expired` | Informa que o lease expirou. |
+| `error` | Informa erro de protocolo ou operação. |
 
-### 6.3 Mensagem binária de áudio
+Os nomes e payloads são contratos públicos entre terminal e servidor. Alterações devem ser feitas em `pkg/protocol` e cobertas por testes de serialização e integração.
 
-Cada mensagem WebSocket binária contém um cabeçalho fixo seguido de um pacote Opus:
+### 6.3 Envelope binário de áudio V1
+
+A V1 usa cabeçalho fixo de 18 bytes, seguido pelo payload Opus:
 
 | Offset | Tamanho | Campo | Descrição |
 |---:|---:|---|---|
-| 0 | 1 byte | `version` | Versão do envelope binário; inicialmente `1`. |
-| 1 | 1 byte | `flags` | Reservado para flags versionadas; iniciar em zero. |
-| 2 | 2 bytes | `reserved` | Reservado; enviar zero e rejeitar valores não suportados. |
-| 4 | 4 bytes | `sequence` | Contador crescente por stream, em big-endian. |
-| 8 | 4 bytes | `timestamp` | Posição temporal em amostras na escala de 48 kHz, em big-endian. |
-| 12 | variável | `opusPayload` | Bytes do pacote Opus, sem Base64 e sem JSON. |
+| 0 | 4 bytes | `magic` | Bytes ASCII `LPTT`. |
+| 4 | 1 byte | `version` | Versão do envelope: `1`. |
+| 5 | 1 byte | `packet_type` | Tipo de pacote; atualmente Opus (`1`). |
+| 6 | 2 bytes | `flags` | Flags em big-endian. |
+| 8 | 4 bytes | `sequence` | Sequência em big-endian. |
+| 12 | 4 bytes | `timestamp` | Timestamp em big-endian, em unidades de amostra na escala de 48 kHz. |
+| 16 | 2 bytes | `payload_length` | Comprimento do payload Opus em big-endian. |
+| 18 | variável | `opus_payload` | Bytes do pacote Opus. |
 
-Para frames de 20 ms em clock de 48 kHz, o timestamp avança 960 unidades por frame. A sequência avança uma unidade por mensagem de áudio. O timestamp é útil para medir e reconstruir cadência; não é horário de parede.
+Na V1, `RoomID` não está no frame binário. Ela permanece suportada para compatibilidade com clientes de sala única; no handler, o servidor associa esse frame ao contexto de transmissão ativo da sessão.
 
-O `streamId`, `speakerId` e `roomId` são associados pelo servidor ao contexto de uma concessão de floor ativa e comunicados em eventos de controle. Não aceitar que o cliente escolha livremente o speaker de uma mensagem de mídia.
+### 6.4 Envelope binário de áudio V2
 
-### 6.4 Validação do protocolo
+A V2 mantém os primeiros 18 bytes da V1 e adiciona o comprimento e o identificador da sala:
 
-- Validar tipo de mensagem (controle ou binária) antes de processar.
-- Validar versão, tamanho mínimo do cabeçalho, flags reservadas e tamanho máximo.
-- Validar que o remetente pertence à sala e possui floor lease ativo.
-- Validar limites de taxa e tamanho por conexão.
-- Rejeitar formatos ou versões não suportados com erro controlado e fechamento apropriado.
-- Proteger parsing contra payloads truncados, excessivos e malformados.
-- Manter fixtures binárias (*golden files*) para verificar compatibilidade entre versões Go e TypeScript, quando aplicável.
+| Offset | Tamanho | Campo | Descrição |
+|---:|---:|---|---|
+| 0–17 | 18 bytes | Cabeçalho comum | Mesmo layout da V1, com `version = 2`. |
+| 18 | 1 byte | `room_id_length` | Quantidade de bytes UTF-8 do identificador da sala. |
+| 19 | variável | `room_id` | Identificador da sala; máximo de 128 bytes. |
+| após `room_id` | variável | `opus_payload` | Payload Opus, cujo tamanho é informado em `payload_length`. |
 
-### 6.5 Limite importante do WebSocket/TCP
+O cabeçalho fixo da V2 tem 19 bytes, antes do `RoomID` e do payload. A mensagem máxima é limitada por `AudioV2HeaderSize + MaxAudioRoomIDLength + MaxAudioPayloadSize`.
 
-WebSocket normalmente opera sobre TCP. Isso oferece entrega ordenada e retransmissão, mas uma perda de pacote TCP pode atrasar dados posteriores (*head-of-line blocking*). Não é correto tratar WebSocket como UDP nem supor que pacotes atrasados simplesmente desaparecem.
+Comportamento do encoder/decoder atual:
 
-Mitigações para o MVP:
+- O encoder gera V1 quando `AudioFrame.RoomID` está vazio.
+- O encoder gera V2 quando `AudioFrame.RoomID` está preenchido.
+- O decoder aceita V1 e V2.
+- A V2 valida que o `RoomID` não está vazio, não possui espaços externos, tem UTF-8 válido e não ultrapassa 128 bytes.
+- O payload deve ter tamanho válido e corresponder exatamente ao tamanho total do frame.
+- Flags desconhecidas, versão não suportada, tipo de pacote inválido e envelopes truncados são rejeitados.
 
-- Frames curtos de áudio (iniciar com 20 ms).
-- Filas de saída limitadas por cliente.
-- Descartar mídia ainda não enviada quando ela já estiver obsoleta, em vez de acumular latência indefinidamente.
-- Priorizar mensagens de controle sobre mídia pendente.
-- Medir tempo em fila e atraso de ponta a ponta.
-- Desconectar clientes persistentemente lentos, quando necessário.
+Flags de áudio atualmente definidas:
 
-Se os testes demonstrarem que o transporte TCP não atende à latência desejada em redes reais, implementar uma nova porta de transporte e avaliar WebRTC/UDP. Não tentar converter o WebSocket em um protocolo UDP improvisado.
+- `AudioFlagTalkspurtStart`: início de um segmento de fala.
+- `AudioFlagTalkspurtEnd`: encerramento de um segmento de fala.
+
+O campo `sequence` avança por pacote transmitido. O `timestamp` representa a posição na linha do tempo de amostras e avança conforme o frame PCM, inclusive quando DTX suprime um pacote. Para frames de 20 ms em 48 kHz, o avanço nominal é 960 amostras.
+
+### 6.5 Roteamento e validação de áudio
+
+Para frames V2:
+
+1. Decodificar `RoomID` do envelope.
+2. Confirmar que corresponde à sala na qual a sessão está autorizada a transmitir.
+3. Localizar o estado da participação correspondente na sessão.
+4. Confirmar lease válido por meio do caso de uso de autorização de áudio.
+5. Encaminhar o pacote somente aos demais participantes registrados no `AudioHub` daquela sala.
+
+O servidor não deve aceitar o `RoomID` de um frame como prova de autorização. Ele é um seletor de roteamento que precisa coincidir com o estado validado pelo servidor.
+
+Para V1, que não carrega `RoomID`, o servidor usa a sala transmissora associada ao estado de controle da sessão. A V2 é o formato usado pelo terminal multi-room.
+
+### 6.6 Validação geral do protocolo
+
+- Validar o tipo de mensagem (texto ou binária) antes de processar.
+- Validar versão, magic, tipo de pacote, flags, tamanhos e comprimento declarado.
+- Validar o `RoomID` da V2.
+- Validar participação e floor lease no servidor para cada pacote de áudio.
+- Aplicar limite de tamanho de mensagem no WebSocket.
+- Rejeitar formatos ou versões não suportados com erro controlado.
+- Cobrir parsing de dados truncados, excessivos e malformados com testes.
+- Preservar compatibilidade V1/V2 explicitamente; alterações incompatíveis devem criar versão nova ou migração deliberada.
+
+### 6.7 Limite importante do WebSocket/TCP
+
+WebSocket normalmente opera sobre TCP. Isso oferece entrega ordenada e retransmissão, mas uma perda de pacote TCP pode atrasar dados posteriores (*head-of-line blocking*). Não tratar WebSocket como UDP nem supor que pacotes atrasados simplesmente desaparecem.
+
+Mitigações e responsabilidades do MVP:
+
+- Frames curtos de áudio (20 ms).
+- Filas de saída limitadas por conexão.
+- Backpressure explícita e desconexão controlada de clientes persistentemente lentos.
+- Buffers de jitter limitados no terminal.
+- Medição futura do tempo em fila e atraso ponta a ponta.
+
+Se testes em redes reais mostrarem que TCP não atende aos requisitos de latência, avaliar outro transporte atrás de uma porta; não improvisar um protocolo UDP dentro do WebSocket.
 
 ---
 
 ## 7. Organização do monorepo
 
-### 7.1 Estratégia
+### 7.1 Estratégia atual
 
-Usar um único monorepo com:
+- Um módulo Go na raiz para compartilhar contratos e simplificar testes entre servidor e terminal.
+- Bun para instalar e gerenciar dependências JavaScript.
+- `Makefile` para tarefas comuns de desenvolvimento e build.
+- `pkg/protocol` para contratos Go compartilhados entre cliente e servidor.
+- Migrações PostgreSQL em `migrations/server`.
+- Executáveis separados, que podem ser compilados e implantados individualmente.
 
-- Um módulo Go na raiz para compartilhar contratos Go e simplificar testes integrados entre server e terminal.
-- `pnpm-workspace.yaml` para o dashboard e futuros pacotes TypeScript.
-- `Makefile` para comandos comuns de desenvolvimento e CI.
-- Contratos versionados em diretório próprio.
-
-Essa estratégia evita introduzir vários módulos Go antes de existir uma necessidade real de publicação independente. Os executáveis continuam separados e podem ser compilados/implantados individualmente.
-
-### 7.2 Estrutura proposta
+### 7.2 Estrutura atual relevante
 
 ```text
-ptt/
+linkptt/
 ├── apps/
-│   └── dashboard/                 # TanStack Start + React + TypeScript
-│       ├── src/
-│       │   ├── routes/            # Rotas file-based
-│       │   ├── features/          # Conexões, salas, terminais, métricas
-│       │   ├── components/        # Componentes compartilhados de UI
-│       │   └── lib/               # API client, config, helpers
-│       ├── package.json
-│       └── tsconfig.json
-│
+│   └── dashboard/                     # TanStack Start scaffold; ainda não funcional
 ├── cmd/
-│   ├── ptt-server/
-│   │   └── main.go                # Composition root do servidor
-│   └── ptt-terminal/
-│       └── main.go                # Composition root do terminal
-│
+│   ├── server/
+│   │   ├── dependencies.go            # Composition root / grafo de dependências
+│   │   └── main.go                    # Inicialização HTTP e WebSocket
+│   └── terminal/
+│       ├── main.go                    # Composition root e CLI
+│       ├── room_state.go              # Registro de salas locais e sala ativa
+│       └── room_state_test.go
 ├── internal/
 │   ├── server/
-│   │   ├── domain/                # Room, Participant, FloorLease e regras
-│   │   ├── application/           # Use cases e orquestração
-│   │   ├── ports/                 # Interfaces requeridas pelos use cases
+│   │   ├── domain/                    # Room, Participant, FloorLease e regras
+│   │   ├── application/               # Casos de uso, eventos, portas e erros
 │   │   ├── adapters/
-│   │   │   ├── websocket/         # Handler e sessão WebSocket
-│   │   │   ├── httpadmin/         # REST API administrativa
-│   │   │   ├── auth/              # Token verifier
-│   │   │   ├── memory/            # Estado em memória do MVP
-│   │   │   └── telemetry/         # Métricas e logs
-│   │   └── bootstrap/             # Construção das dependências
-│   │
+│   │   │   └── websocket/             # Gateway, controle, áudio, conexão e AudioHub
+│   │   ├── infrastructure/
+│   │   │   ├── clock/                 # Relógio do sistema
+│   │   │   ├── eventbus/              # Eventos e assinaturas por sala
+│   │   │   ├── httpserver/            # Health check, API de salas e router
+│   │   │   ├── identity/              # Geração de UUID
+│   │   │   ├── memory/                # Repositório em memória
+│   │   │   └── postgres/              # Pool e repositório PostgreSQL
+│   │   └── ports/                     # Reservado; contratos atuais do servidor ficam em application
 │   └── terminal/
-│       ├── domain/                # Estado PTT e regras locais
-│       ├── application/           # Iniciar/parar transmissão, receber áudio
-│       ├── ports/                 # AudioInput, AudioOutput, Codec, Transport...
-│       ├── adapters/
-│       │   ├── audio/malgo/       # Captura e reprodução via miniaudio
-│       │   ├── codec/opus/        # Adaptador da libopus
-│       │   ├── transport/websocket/ # Cliente WebSocket
-│       │   ├── input/keyboard/    # Tecla PTT do MVP
-│       │   └── config/            # Configuração do terminal
-│       └── bootstrap/
-│
+│       ├── application/               # Session, PTT lease, transmissão e pipeline de áudio
+│       ├── ports/                     # Portas de áudio, codec e transporte
+│       └── adapters/
+│           ├── audio/
+│           │   ├── malgo/             # Captura PCM
+│           │   ├── opus/              # Encoder/decoder Opus
+│           │   └── oto/               # Saída PCM
+│           └── transport/websocket/   # Cliente WebSocket
+├── migrations/
+│   └── server/                        # Migrações PostgreSQL
 ├── pkg/
-│   └── protocol/                  # Tipos, codecs e validação do protocolo Go
-│
-├── contracts/
-│   ├── websocket/                 # JSON Schema das mensagens de controle
-│   ├── binary/                    # Especificação do envelope de áudio
-│   └── openapi.yaml               # Contrato HTTP administrativo
-│
-├── docs/
-│   ├── architecture/              # ADRs e diagramas adicionais
-│   └── operations/                # Build, deploy e troubleshooting
-│
+│   └── protocol/                      # Controle JSON e envelope binário de áudio
+├── contracts/                         # Reservado para schemas e contratos externos
+├── docs/                              # Documentação e ADRs
+├── .env.example
+├── docker-compose.yml
 ├── go.mod
 ├── go.sum
+├── bun.lock
 ├── package.json
-├── pnpm-workspace.yaml
 ├── Makefile
-├── .env.example
 └── ARCHITECTURE.md
 ```
 
+A árvore acima destaca os diretórios e arquivos relevantes para a arquitetura; testes e arquivos auxiliares foram omitidos para facilitar a leitura.
+
 ### 7.3 Regras de dependência
 
-- `domain` não importa `application`, `adapters`, `malgo`, libopus ou WebSocket.
-- `application` pode importar `domain` e `ports`, nunca implementações concretas.
-- `ports` contém interfaces pertencentes ao consumidor da dependência.
-- `adapters` implementa portas e pode importar bibliotecas externas.
-- `bootstrap` e `cmd/*/main.go` são os únicos lugares autorizados a conhecer implementações concretas de várias camadas para montar o grafo de dependências.
-- `pkg/protocol` contém contrato compartilhado, sem regra de negócio de servidor ou terminal.
-- O dashboard consome contratos HTTP e não importa ou replica a implementação interna do servidor.
+- `internal/server/domain` não importa `application`, `adapters`, bibliotecas de banco ou WebSocket.
+- `internal/server/application` pode importar `domain`; contém casos de uso e as interfaces requeridas por eles, incluindo `RoomReader`, `RoomCreator`, `RoomDeleter`, `Clock`, `IDGenerator` e `EventPublisher`.
+- `internal/server/adapters/websocket` adapta mensagens e conexões às operações de aplicação.
+- `internal/server/infrastructure` implementa persistência, relógio, event bus e HTTP.
+- `internal/terminal/application` coordena sessão, transmissão, leases, jitter e reprodução sem depender diretamente de dispositivos concretos.
+- `internal/terminal/ports` contém abstrações para áudio, codec e transporte.
+- `internal/terminal/adapters` implementa essas portas com bibliotecas externas.
+- `cmd/server` e `cmd/terminal` são pontos de composição e podem conhecer implementações concretas.
+- `pkg/protocol` compartilha contratos de controle e áudio sem incorporar regras de negócio do domínio.
+- O dashboard consome contratos HTTP; não importa pacotes internos do servidor.
 
 ---
 
 ## 8. Limites dos módulos e interfaces principais
 
-Os nomes abaixo são contratos conceituais. A assinatura exata deve ser ajustada durante a implementação, mantendo interfaces pequenas.
+Os exemplos desta seção são contratos conceituais. A assinatura real deve ser consultada no código-fonte antes de alterar uma interface. Quando uma interface mudar, atualizar também todas as implementações de produção, fakes e mocks dos testes.
 
-### 8.1 Terminal — portas
+### 8.1 Servidor — domínio e aplicação
 
-```go
-// AudioInput entrega blocos PCM no formato acordado.
-type AudioInput interface {
-    Start(ctx context.Context) error
-    Read(ctx context.Context) (PCMFrame, error)
-    Close() error
-}
+Entidades principais:
 
-type AudioOutput interface {
-    Start(ctx context.Context) error
-    Write(ctx context.Context, frame PCMFrame) error
-    Close() error
-}
+- `Room`: agregado que contém ID, participantes, floor lease e estado de fechamento; sincroniza seu estado interno.
+- `Participant`: participação identificada dentro de uma sala.
+- `FloorLease`: concessão temporária que associa lease, participante e expiração.
 
-type AudioCodec interface {
-    Encode(frame PCMFrame) (OpusPacket, error)
-    Decode(packet OpusPacket) (PCMFrame, error)
-    Close() error
-}
+Casos de uso atuais:
 
-type RealtimeTransport interface {
-    Connect(ctx context.Context, credentials Credentials) error
-    SendControl(ctx context.Context, message ControlMessage) error
-    SendAudio(ctx context.Context, packet AudioPacket) error
-    Receive(ctx context.Context) (ServerMessage, error)
-    Close() error
-}
-
-type PTTInput interface {
-    Events(ctx context.Context) (<-chan PTTEvent, error)
-}
-```
-
-Observações:
-
-- `PCMFrame` deve carregar ou estar associado a sample rate, canais e formato. Não deixar o formato implícito entre adaptadores.
-- `AudioCodec` deve ser criado por stream/sessão, evitando compartilhar estado mutável de encoder/decoder entre goroutines ou streams.
-- O callback do dispositivo de áudio não deve fazer I/O de rede nem bloquear esperando o servidor. Deve alimentar uma fila limitada e pré-alocada/processada por outra goroutine.
-- Captura e reprodução são portas separadas para permitir dispositivos diferentes ou loopback em testes.
-
-### 8.2 Servidor — portas
-
-Conjunto inicial sugerido:
-
-- `TokenVerifier`: valida credenciais e produz uma identidade autenticada.
-- `RoomRepository` ou `RoomRegistry`: consulta e mantém o estado de salas/participantes.
-- `FloorCoordinator`: concede, consulta e libera o direito de fala de uma sala.
-- `AudioFanout`: encaminha pacote de áudio aos destinatários de uma sala, exceto o remetente.
-- `ConnectionRegistry`: registra e remove conexões ativas.
-- `MetricsRecorder`: registra eventos e medidas relevantes.
-- `Clock`: permite testar timeouts e expiração de floor sem depender de relógio real.
-
-No MVP, implementar essas portas com estado em memória. Não adicionar Redis, NATS ou banco de dados até que um requisito mensurável exija persistência ou múltiplas instâncias.
-
-### 8.3 Casos de uso do servidor
-
-- `AuthenticateConnection`
+- `CreateRoom`
+- `CloseRoom`
 - `JoinRoom`
 - `LeaveRoom`
 - `RequestFloor`
+- `RenewFloor`
 - `ReleaseFloor`
-- `PublishAudioPacket`
-- `DisconnectParticipant`
-- `GetServerOverview`
-- `ListActiveConnections`
-- `ListRooms`
+- `AuthorizeAudio`
 
-Cada caso de uso deve validar as regras de domínio e delegar I/O para portas. O handler WebSocket converte frames em comandos e converte resultados em mensagens de protocolo; ele não deve conter política de floor control.
+A porta de leitura de sala inclui consulta individual e listagem (`FindByID` e `FindAll`). Os contratos de criação e exclusão são separados (`RoomCreator` e `RoomDeleter`).
+
+### 8.2 Servidor — adaptadores e infraestrutura
+
+- `Gateway`: aceita conexão WebSocket e aplica limites de mensagem.
+- `ControlHandler`: processa controle da sessão; mantém participações múltiplas por conexão e uma única sala transmissora por vez.
+- `AudioHandler`: valida autorização de áudio e encaminha pacotes.
+- `AudioHub`: registra conexões por sala e encaminha aos participantes da mesma sala, exceto o remetente.
+- `EventBus`: distribui eventos de domínio por sala para os assinantes daquela sala.
+- `RoomHandler`: expõe endpoints HTTP de salas.
+- `RoomRepository` PostgreSQL: persiste IDs e mantém cache dos agregados carregados.
+
+### 8.3 Terminal — aplicação e portas
+
+Responsabilidades atuais:
+
+- `Session`: mantém a sessão de transporte e expõe controle e áudio recebidos.
+- `FloorLeaseKeeper`: renova automaticamente uma concessão e interrompe a renovação durante a liberação.
+- `MicrophoneTransmitter`: captura frames PCM, codifica Opus e envia frames identificados por sala.
+- `RoomAudioJitterBuffers`: mantém buffer de jitter por `RoomID`.
+- `RoomAudioPlayback`: mantém decoder por sala, combina samples disponíveis e envia PCM à saída.
+- `terminalRoomRegistry`: mantém salas ingressadas, sala selecionada, lease e estado local de transmissão.
+
+As portas de terminal incluem abstrações de entrada e saída de áudio, codec e transporte. Adaptadores concretos não devem ser instanciados dentro dos casos de uso.
 
 ---
 
-## 9. Concorrência e backpressure no servidor
+## 9. Concorrência, isolamento e backpressure
 
-### 9.1 Modelo de conexão
+### 9.1 Modelo de conexão no servidor
 
-Para cada conexão WebSocket, iniciar pelo menos:
+A conexão WebSocket possui um único estado de sessão, com mapa de salas participantes. Cada sala mantém seu próprio estado de participação, inscrição de eventos e lease. A conexão registra no máximo uma `transmittingRoomID` ativa por vez.
 
-- Um loop de leitura, responsável por receber mensagens e validar o envelope.
-- Um loop de escrita, responsável por serializar/envia mensagens ao socket.
-- Uma fila de saída limitada, usada pelo roteador para entregar mensagens à conexão.
+O servidor deve manter leitura e escrita da conexão sob regras explícitas de concorrência. A fila de saída da conexão é limitada; a escrita de rede não deve bloquear o domínio ou o loop de fan-out de forma indefinida.
 
-Mesmo que a biblioteca WebSocket permita escritas concorrentes, manter um único writer por conexão simplifica ordenação, prioridade de mensagens e controle de backpressure.
+### 9.2 Fan-out por sala
 
-### 9.2 Fan-out
+Ao receber pacote de áudio autorizado:
 
-Ao receber um pacote de áudio autorizado:
-
-1. Identificar sala e conjunto de participantes conectados.
-2. Excluir o próprio remetente.
-3. Enfileirar o mesmo payload para cada destinatário.
-4. Não esperar que todos os destinatários escrevam antes de continuar.
+1. Determinar a sala validada do pacote.
+2. Buscar participantes registrados naquela sala.
+3. Excluir a conexão remetente.
+4. Enfileirar o mesmo payload binário aos destinatários.
 5. Isolar falha ou lentidão de um destinatário dos demais.
 
-O servidor não deve realizar uma escrita de rede sequencial dentro do loop que recebe áudio.
+O `AudioHub` organiza os destinatários por `roomID`. Um participante de outra sala não deve receber o pacote.
 
-### 9.3 Filas e clientes lentos
+### 9.3 Clientes lentos e filas
 
-- Todas as filas de áudio devem ter limite explícito.
+- Todas as filas de áudio devem ter capacidade limitada.
 - Não permitir crescimento ilimitado de memória.
-- Mensagens de controle (`floor.revoked`, `talk.stop`, `error`, etc.) têm prioridade sobre mídia ainda não enviada.
-- Quando a fila de áudio estiver cheia, descartar pacotes ainda pendentes que já estejam atrasados, registrar o descarte e manter a fila próxima do tempo real.
-- Se a conexão permanecer congestionada, encerrá-la de forma controlada.
-- Expor métricas de fila, descarte e atraso.
+- Uma falha de entrega a um destinatário não deve impedir a entrega aos demais.
+- Quando a fila de saída ficar saturada, aplicar a política de descarte/desconexão definida pelo adaptador, registrar o evento e evitar latência acumulada indefinidamente.
+- Expor métricas de fila e descarte quando a camada de observabilidade for implementada.
 
-O tamanho inicial da fila deve ser configurável e validado em testes. Como ponto de partida, testar uma fila de 5 a 8 frames de 20 ms, em vez de buffers de vários segundos.
+Os limites atuais devem ser conferidos nos construtores e nas constantes dos adaptadores antes de alterar a configuração. Não documentar um limite diferente do valor definido no código.
 
-### 9.4 Estado compartilhado
+### 9.4 Terminal: recursos por sala e transmissão exclusiva
 
-A implementação em memória é válida apenas para uma instância do servidor. Se houver múltiplas instâncias, conexões da mesma sala podem cair em processos diferentes e o estado de floor/participantes deixa de ser global.
+- O registry terminal mantém uma entrada por sala ingressada.
+- A sala ativa para comandos é selecionada explicitamente.
+- Uma única transmissão de microfone pode estar ativa por terminal.
+- A sala à qual a transmissão pertence fica registrada em `microphoneRun`.
+- A sequência e o timestamp de áudio são mantidos por sala, evitando misturar a linha temporal de streams diferentes.
+- Os buffers de jitter são isolados por sala e limitados por configuração.
+- Cada sala utiliza decoder Opus próprio; os decoders não são compartilhados entre salas.
+- A saída de áudio é única e recebe a mistura dos frames disponíveis.
 
-Antes de escalar horizontalmente, introduzir implementações compartilhadas das portas `FloorCoordinator`, `RoomRegistry` e `AudioFanout`. A escolha entre Redis, NATS ou outra tecnologia deve ser feita com base em testes e requisitos; não é uma dependência obrigatória do MVP.
+### 9.5 Limites de escala
 
----
+O estado do event bus, AudioHub, participações, sessões e floor leases é local ao processo. A persistência PostgreSQL dos IDs das salas não transforma esse estado em distribuído.
 
-## 10. API administrativa e dashboard
+Se duas instâncias do servidor forem executadas sem coordenação adicional, elas não compartilharão automaticamente conexões, participantes, leases ou eventos. Escala horizontal exige decisões separadas para:
 
-O dashboard é um plano de gerenciamento, não um cliente de mídia.
-
-### 10.1 API REST inicial
-
-Prefixo proposto: `/api/v1/admin`.
-
-Endpoints possíveis para o primeiro MVP:
-
-| Método | Endpoint | Finalidade |
-|---|---|---|
-| `GET` | `/health/live` | Processo está vivo. |
-| `GET` | `/health/ready` | Serviço está pronto para aceitar conexões. |
-| `GET` | `/api/v1/admin/overview` | Resumo de conexões, salas e transmissões. |
-| `GET` | `/api/v1/admin/connections` | Lista de conexões ativas. |
-| `GET` | `/api/v1/admin/rooms` | Lista de salas e estado atual. |
-| `GET` | `/api/v1/admin/metrics` | Métricas administrativas resumidas, se necessário. |
-
-A API de métricas Prometheus pode usar endpoint separado, protegido de acordo com o ambiente. O dashboard não deve consumir diretamente métricas internas sem contrato estável.
-
-### 10.2 Dashboard
-
-Estrutura de features sugerida:
-
-- `overview`: estado geral do servidor.
-- `connections`: terminais conectados, estado, versão e última atividade.
-- `rooms`: salas, participantes e transmissor atual.
-- `transmissions`: eventos recentes de início/fim de fala, sem persistir áudio.
-- `settings`: configurações administrativas quando existirem.
-
-Para o MVP, polling HTTP periódico é suficiente. Adicionar SSE ou um canal de eventos administrativo somente se a atualização por polling não atender ao uso real.
-
-O TanStack Start oferece rotas baseadas em arquivos e rotas de servidor, mas o serviço Go continua sendo o proprietário da API administrativa e do endpoint WebSocket de mídia. O dashboard deve chamar a API Go por um cliente HTTP tipado.
+- consistência e atomicidade do floor control;
+- roteamento de mídia entre instâncias;
+- distribuição de eventos;
+- afinidade ou roteamento das conexões;
+- expiração e recuperação após falha de nó.
 
 ---
 
-## 11. Segurança
+## 10. API HTTP e dashboard
 
-Mesmo em um MVP, aplicar os seguintes controles desde o início:
+### 10.1 Endpoints HTTP implementados
 
-- Usar `WSS`/TLS fora de ambiente local controlado.
-- Autenticar antes de permitir entrada em sala ou envio de áudio.
-- Autorizar explicitamente a participação do terminal na sala.
-- Validar o floor lease no servidor para cada pacote de áudio.
-- Limitar tamanho de mensagens, taxa de eventos de controle e taxa de mídia.
-- Configurar timeout de leitura, escrita e heartbeat.
-- Validar `Origin` quando aplicável; não usar `Origin` como substituto de autenticação para clientes Go.
-- Não registrar tokens, segredos ou payloads de áudio nos logs.
-- Não aceitar `roomId`, `speakerId` ou permissões enviados pelo terminal como prova de autorização.
-- Proteger endpoints administrativos com autenticação/autorização próprias.
-- Restringir endpoints de profiling e métricas ao ambiente operacional confiável.
-- Fechar conexões e liberar floor ao detectar sessão inválida, timeout ou encerramento.
+O servidor HTTP atual registra health check, API de salas e WebSocket no mesmo router.
 
-Para o primeiro teste local, pode existir um token de desenvolvimento configurado por variável de ambiente. Não reutilizar essa estratégia como sistema final de identidade de dispositivos.
+| Método | Endpoint | Finalidade | Resposta de sucesso |
+|---|---|---|---|
+| `GET` | `/health` | Health check básico do processo. | `200 OK` |
+| `POST` | `/api/v1/rooms` | Criar uma sala com ID gerado pelo servidor. | `201 Created` + `Location` |
+| `GET` | `/api/v1/rooms` | Listar salas persistidas. | `200 OK` com array JSON |
+| `GET` | `/api/v1/rooms/{roomID}` | Consultar uma sala pelo ID. | `200 OK` |
+| `DELETE` | `/api/v1/rooms/{roomID}` | Encerrar e remover uma sala vazia. | `204 No Content` |
+| `GET` | `/ws` | Upgrade para sessão WebSocket de controle e mídia. | Handshake WebSocket |
+
+A listagem retorna as salas em ordem determinística por ID. Quando não há salas, retorna array vazio (`[]`), não `null`.
+
+### 10.2 Representação de sala
+
+A consulta individual e a listagem utilizam a mesma representação:
+
+```json
+{
+  "id": "room-uuid",
+  "status": "open",
+  "participants": [
+    "participant-id"
+  ],
+  "floor": {
+    "participant_id": "participant-id",
+    "expires_at": "2026-12-07T12:00:30Z"
+  }
+}
+```
+
+`floor` é omitido quando não existe uma concessão ativa. O campo `participants` representa as participações atualmente conhecidas pelo agregado em memória, não um histórico persistido.
+
+O endpoint de encerramento rejeita sala não vazia com conflito. Após encerramento e exclusão, uma consulta posterior pelo ID retorna sala não encontrada.
+
+### 10.3 Erros HTTP
+
+O handler converte erros de aplicação/domínio para respostas JSON com código estável. Entre os casos relevantes:
+
+- `400 Bad Request`: identificador ou comando inválido.
+- `404 Not Found`: sala não encontrada.
+- `409 Conflict`: sala não vazia.
+- `408 Request Timeout`: contexto cancelado ou deadline excedido durante a operação.
+- `500 Internal Server Error`: falha não classificada como erro de entrada ou domínio.
+
+Não expor detalhes internos ou credenciais na resposta pública.
+
+### 10.4 Evolução da API
+
+Os itens abaixo ainda não devem ser apresentados como implementados:
+
+- autenticação/autorização administrativa;
+- overview do servidor;
+- listagem de conexões;
+- filtros por status, paginação e ordenação customizada;
+- métricas operacionais;
+- eventos administrativos por SSE ou WebSocket separado.
+
+### 10.5 Dashboard
+
+O dashboard será uma aplicação TanStack Start, React e TypeScript. Deverá consumir a API Go por cliente HTTP tipado e manter separação do plano de mídia.
+
+Features futuras possíveis:
+
+- `overview`: visão geral do servidor;
+- `rooms`: salas e participantes;
+- `connections`: conexões ativas;
+- `transmissions`: estado/eventos recentes de PTT, sem armazenar áudio;
+- `settings`: configurações administrativas.
+
+O scaffold atual em `apps/dashboard` não implementa essas telas. Polling HTTP é uma opção inicial; SSE ou outro canal administrativo só deve ser adicionado se o polling não atender aos requisitos observados.
+
+---
+
+## 11. Segurança e limites atuais
+
+A autorização de transmissão no servidor é baseada na participação registrada na sala e na validade do floor lease. Isso protege o caminho de mídia contra participantes não registrados ou sem concessão válida, mas não substitui autenticação de identidade.
+
+### 11.1 Implementado no caminho de mídia
+
+- Validação de que a sessão está registrada na sala.
+- Validação de lease ativo para autorização de áudio.
+- Validação do `RoomID` V2 contra o estado transmissor da sessão.
+- Limites de tamanho de mensagens.
+- Validação do envelope e rejeição de mensagens malformadas.
+- Isolamento do fan-out por sala.
+
+### 11.2 Pendências de segurança antes de implantação exposta
+
+- Autenticar usuários ou dispositivos antes de permitir participação em salas.
+- Definir autorização explícita para criar, listar, consultar e encerrar salas.
+- Proteger a API administrativa com autenticação e autorização próprias.
+- Usar WSS/TLS fora de ambiente local confiável.
+- Definir política de CORS/Origin adequada ao dashboard e aos clientes.
+- Aplicar limites de taxa para eventos de controle e requisições HTTP.
+- Definir rotação, expiração e armazenamento seguro de credenciais.
+- Não registrar tokens, segredos ou payloads de áudio.
+- Não aceitar `room_id`, `participant_id`, `speaker_id` ou permissões informadas pelo cliente como prova de identidade ou autorização.
+
+As variáveis presentes em `.env.example` são configuração de desenvolvimento; a presença de uma variável de token no exemplo não significa que autenticação esteja efetivamente conectada aos handlers atuais. Verificar o código de composição e os middlewares antes de considerar essa capacidade concluída.
 
 ---
 
 ## 12. Observabilidade e métricas
 
-A aplicação deve ser diagnosticável sem capturar ou armazenar áudio.
+O MVP deve ser diagnosticável sem capturar ou armazenar áudio. No estado atual há logs de inicialização, falhas e eventos operacionais básicos; uma camada padronizada de métricas Prometheus e logs estruturados ainda é evolução planejada.
 
-### 12.1 Logs estruturados
+### 12.1 Eventos úteis para logs
 
-Registrar eventos como:
+- conexão aceita, encerrada ou recusada;
+- entrada e saída de sala;
+- concessão, renovação, liberação ou expiração do floor;
+- encerramento inesperado de sessão;
+- erro de protocolo;
+- falha de entrega e saturação de fila;
+- erro de captura, reprodução ou codec.
 
-- conexão aceita/recusada;
-- autenticação bem-sucedida/falha;
-- entrada/saída de sala;
-- concessão/liberação/revogação de floor;
-- desconexão e motivo;
-- fila de áudio saturada;
-- protocolo inválido;
-- erro de dispositivo/codec.
+Incluir IDs de sala e participação quando disponíveis. Nunca incluir tokens, segredos ou bytes de áudio.
 
-Incluir IDs de conexão, dispositivo, usuário, sala e stream quando disponíveis. Nunca incluir tokens ou bytes de áudio.
+### 12.2 Métricas candidatas
 
-### 12.2 Métricas mínimas
+As seguintes métricas são propostas; não presumir que já estejam instrumentadas:
 
 - `ptt_websocket_connections_active`
 - `ptt_websocket_connections_total`
@@ -631,189 +787,210 @@ Incluir IDs de conexão, dispositivo, usuário, sala e stream quando disponívei
 - `ptt_room_participants`
 - `ptt_audio_processing_duration_seconds`
 
-Medir também a latência percebida em testes de ponta a ponta, desde a captura até a reprodução. Não confundir duração de processamento do servidor com latência total da rede.
+Medir latência percebida em testes ponta a ponta, desde a captura até a reprodução. Não confundir tempo de processamento do servidor com latência total da rede.
 
-### 12.3 Metas de desempenho
+### 12.3 Capacidade e metas
 
-Não definir capacidade máxima de conexões com base apenas em estimativas. Criar benchmarks e testes de carga, variando:
+Não definir capacidade máxima de conexões com base apenas em estimativas. Criar benchmarks e testes de carga variando:
 
-- quantidade de conexões simultâneas;
+- conexões simultâneas;
 - quantidade de salas;
 - quantidade de ouvintes por sala;
 - taxa de mensagens por segundo;
-- quantidade de transmissores ativos (um por sala no MVP);
-- latência, jitter e perda/congestionamento simulados;
-- consumo de CPU e memória.
+- quantidade de transmissores ativos (um por sala);
+- clientes lentos e congestionamento;
+- CPU, memória, filas e latência.
 
-Como hipótese inicial de avaliação em LAN, pode-se adotar latência ponta a ponta p95 inferior a 250 ms como objetivo experimental, e depois ajustar com medições em PC, rede real e Raspberry Pi. Isso não é uma garantia nem um SLO validado.
+Uma meta de latência p95 pode ser definida após medições em LAN e redes reais. Não tratar metas experimentais como SLO validado.
 
 ---
 
 ## 13. Estratégia de testes
 
-A arquitetura deve permitir testar comportamento sem depender de microfone, alto-falante ou rede real.
+A arquitetura deve permitir testar regras sem microfone, alto-falante, servidor real ou banco de dados real. Adaptadores devem ter testes próprios e integração controlada.
 
-### 13.1 Testes unitários — domínio
+### 13.1 Domínio e aplicação do servidor
 
-Servidor:
+Cobrir, no mínimo:
 
-- Uma sala não concede dois floors simultâneos.
-- Usuário fora da sala não consegue solicitar floor.
-- Usuário sem floor não publica áudio.
-- `floor.release` libera o transmissor correto.
-- Desconexão libera o floor.
-- Lease expirado não autoriza novas mensagens.
-- Solicitações concorrentes produzem um único vencedor.
+- sala não concede dois floors simultâneos;
+- participante fora da sala não solicita floor;
+- participante sem lease válido não publica áudio;
+- liberação atua sobre o lease correto;
+- saída do participante libera seu floor;
+- lease expirado não autoriza novas mensagens;
+- solicitações concorrentes produzem no máximo um vencedor;
+- operações respeitam cancelamento de contexto.
 
-Terminal:
+### 13.2 Multi-room no servidor
 
-- Máquina de estados PTT (`idle`, `requesting`, `transmitting`, `receiving`, `reconnecting` conforme necessidade).
-- Pressionar PTT solicita o floor uma única vez.
-- Iniciar captura somente após concessão.
-- Soltar PTT interrompe captura/envio e libera floor.
-- Reconexão não retoma transmissão sem nova autorização.
+Cobrir:
 
-### 13.2 Testes de aplicação com fakes
+- uma conexão pode entrar em várias salas;
+- a mesma sala não pode ser adicionada duas vezes à sessão;
+- cada sala possui participação e inscrição de eventos independentes;
+- a conexão só transmite em uma sala por vez;
+- PTT concedido em uma sala não autoriza áudio de outra;
+- V2 encaminha pacote somente para participantes da sala indicada e validada;
+- participante de outra sala não recebe o áudio;
+- saída de uma sala não remove a participação nas demais;
+- desconexão limpa participações e leases de todas as salas.
 
-Criar implementações falsas de:
+### 13.3 Terminal
 
-- `AudioInput` e `AudioOutput`;
-- `AudioCodec`;
-- `RealtimeTransport`;
-- `FloorCoordinator`;
-- `TokenVerifier`;
-- `Clock`.
+Cobrir:
 
-Isso permite testar a orquestração e os fluxos sem hardware ou bibliotecas nativas.
+- registry adiciona, lista, seleciona e remove salas;
+- não permite remover sala com transmissão ativa;
+- não permite transmitir em duas salas ao mesmo tempo;
+- lease é renovado e interrompido durante liberação;
+- transmissor inclui `RoomID` em cada frame V2;
+- buffers de jitter são independentes por sala;
+- decoders Opus são independentes por sala;
+- mixagem soma frames disponíveis e limita valores para `int16`;
+- encerramento do microfone fecha recursos e tenta finalizar o talkspurt.
 
-### 13.3 Testes de protocolo
+### 13.4 Protocolo
 
-- Serialização/desserialização JSON.
-- Cabeçalho binário com valores conhecidos (*golden tests*).
-- Mensagens truncadas e payloads acima do limite.
-- Versão desconhecida e flags reservadas.
-- Sequência e timestamp.
-- Compatibilidade entre implementação Go e contratos TypeScript.
-- Fuzz testing dos parsers binários e JSON.
+- round-trip de mensagens JSON de controle;
+- V1 e V2 de áudio;
+- `RoomID` vazio, inválido, UTF-8 inválido e acima do limite;
+- magic, versão, tipo, flags e comprimentos inválidos;
+- payload truncado ou excedendo os limites;
+- sequência, timestamp e flags de talkspurt;
+- fuzz tests dos parsers binários e JSON.
 
-### 13.4 Testes do codec
+### 13.5 Repositórios e API HTTP
 
-- Encode/decode de frames de 20 ms.
-- Validação de quantidade de amostras e canais.
-- Testes com silêncio, voz sintética e arquivos de referência licenciados adequadamente.
-- Verificação de clipping, underrun e overrun.
-- Medição de tempo de encode/decode por frame.
+- criação, leitura, listagem ordenada e exclusão em memória;
+- persistência e reconstrução dos agregados PostgreSQL;
+- reutilização dos agregados em cache;
+- listagem vazia e contexto cancelado;
+- `GET /api/v1/rooms` retorna array ordenado e `[]` quando vazio;
+- criação, consulta e encerramento de sala;
+- rejeição de exclusão de sala não vazia;
+- códigos HTTP e JSON de erro.
 
-Testes de codec devem usar a implementação real em um conjunto de integração, mas os testes de domínio não devem depender dela.
+### 13.6 Testes ponta a ponta manuais
 
-### 13.5 Testes de integração WebSocket
+Cenário multi-room mínimo:
 
-- Conexão e autenticação.
-- Entrada e saída de sala.
-- Solicitação, concessão, negação e liberação de floor.
-- Encaminhamento de pacote binário a todos os ouvintes elegíveis.
-- Não encaminhar áudio ao remetente.
-- Rejeitar mídia sem floor.
-- Desconexão inesperada.
-- Cliente lento e fila saturada.
-- Cancelamento de contexto e encerramento limpo.
+1. Iniciar PostgreSQL e servidor.
+2. Iniciar três terminais.
+3. Terminal A ingressa nas salas 1 e 2.
+4. Terminal B ingressa somente na sala 1.
+5. Terminal C ingressa somente na sala 2.
+6. Terminal A seleciona sala 1, solicita PTT e transmite microfone.
+7. Confirmar que B recebe o áudio e C não.
+8. Terminal A libera PTT, seleciona sala 2 e transmite novamente.
+9. Confirmar que C recebe o áudio e B não.
+10. Verificar os eventos de concessão, renovação, liberação e saída.
 
-### 13.6 Testes ponta a ponta
+Repetir com dois transmissores distintos em salas diferentes para validar que o floor é exclusivo por sala, não global ao servidor.
 
-Cenário mínimo:
+### 13.7 Qualidade no desenvolvimento/CI
 
-1. Iniciar um servidor.
-2. Iniciar dois terminais conectados à mesma sala.
-3. Terminal A solicita o floor e transmite áudio.
-4. Terminal B recebe e reproduz o áudio.
-5. Terminal B tenta falar ao mesmo tempo e recebe `busy`.
-6. Terminal A libera o floor.
-7. Terminal B solicita o floor e passa a transmitir.
-
-Depois repetir com dispositivos virtuais/loopback e hardware real.
-
-### 13.7 Qualidade no CI
-
-Comandos esperados, adaptados aos scripts reais do repositório:
+Comandos Go utilizados no projeto:
 
 ```bash
+gofmt -w <arquivos.go>
 go test ./...
 go test -race ./...
 go vet ./...
-
-pnpm --dir apps/dashboard lint
-pnpm --dir apps/dashboard typecheck
-pnpm --dir apps/dashboard test
-pnpm --dir apps/dashboard build
+make build
 ```
 
-A pipeline deve incluir análise estática e testes de protocolo. Testes que exigem dispositivo físico podem ficar em uma etapa de hardware/integration separada.
+Comandos de conveniência disponíveis no Makefile incluem `make fmt`, `make test`, `make test-race`, `make vet`, `make check`, `make build` e `make clean`.
+
+A aplicação dashboard ainda não possui uma suíte funcional completa. Quando for implementada, adicionar lint, typecheck, testes e build com Bun aos fluxos de CI.
 
 ---
 
-## 14. Plano de implementação do MVP
+## 14. Estado e plano de implementação
 
-Implementar em fatias verticais, garantindo que cada etapa termine com algo executável e testável.
+As fases abaixo registram o estado atual e os próximos incrementos. Uma fase parcialmente concluída não deve ser descrita como finalizada por completo.
 
 ### Fase 1 — Fundação do monorepo
 
-- Criar estrutura de diretórios, `go.mod`, workspace pnpm, Makefile e configuração de lint.
-- Definir convenção de configuração por ambiente.
-- Criar `pkg/protocol` e schemas em `contracts`.
-- Criar comandos vazios `ptt-server` e `ptt-terminal`.
-- Configurar testes e CI inicial.
+**Estado: base implementada.**
 
-**Critério de saída:** server e terminal compilam; dashboard inicia; pipeline executa testes.
+- Módulo Go na raiz.
+- Estrutura de servidor e terminal.
+- Makefile e Bun para dependências JavaScript.
+- Comandos de build e testes Go.
+- Diretórios reservados para contratos e dashboard.
+
+**Pendências:** amadurecer CI e completar os contratos externos quando o dashboard começar a consumir a API.
 
 ### Fase 2 — Domínio e floor control
 
-- Implementar entidades/regras de sala, participante e concessão de floor.
-- Implementar casos de uso sem WebSocket.
-- Criar testes unitários de concorrência e liberação por desconexão/timeout.
-- Usar relógio e armazenamento em memória substituíveis.
+**Estado: implementada no fluxo atual.**
 
-**Critério de saída:** regras de quem pode falar estão cobertas por testes e não conhecem transporte.
+- Entidades de sala, participante e floor lease.
+- Casos de uso de entrada, saída, solicitação, renovação, liberação e autorização.
+- Testes de domínio, aplicação, concorrência e expiração.
 
 ### Fase 3 — Protocolo e servidor WebSocket
 
-- Implementar envelope de controle JSON.
-- Implementar parsing do frame binário de áudio.
-- Implementar autenticação inicial de desenvolvimento.
-- Implementar conexão, join room e floor control via WebSocket.
-- Implementar fila limitada por conexão e writer dedicado.
-- Implementar roteamento de payload Opus sem decodificar.
+**Estado: implementada.**
 
-**Critério de saída:** dois clientes de teste trocam mensagens e o servidor encaminha payload binário somente quando o emissor tem floor.
+- Mensagens de controle JSON.
+- Envelope binário de áudio V1/V2.
+- Gateway WebSocket.
+- Controle de sessões multi-room.
+- Validação do lease e fan-out por sala.
+- Filas e conexões com limites definidos nos adaptadores.
 
 ### Fase 4 — Codec e áudio no terminal
 
-- Implementar portas de captura, reprodução e codec.
-- Adicionar adaptador `malgo`.
-- Adicionar adaptador libopus.
-- Implementar pipeline PCM → Opus → WebSocket e WebSocket → Opus → PCM.
-- Implementar entrada PTT por teclado.
-- Isolar callback de áudio das operações de rede usando filas limitadas.
+**Estado: implementada e validada manualmente.**
 
-**Critério de saída:** dois terminais físicos ou um terminal e um cliente de teste conseguem conversar com áudio real.
+- Captura PCM com `malgo`.
+- Codificação/decodificação Opus com `gopus`.
+- Saída PCM com `oto`.
+- Transmissão do microfone e reprodução.
+- Buffers de jitter e playback por sala.
+- Mixagem de áudio recebido de múltiplas salas.
 
-### Fase 5 — API administrativa e dashboard
+**Pendências:** validar mais sistemas operacionais, dispositivos e hardware Raspberry Pi.
 
-- Expor health checks e endpoints administrativos.
-- Implementar visão geral, lista de conexões e salas.
-- Adicionar atualização periódica por polling.
-- Proteger endpoints com autenticação administrativa.
+### Fase 5 — Persistência e API de salas
 
-**Critério de saída:** dashboard reflete o estado real do servidor sem acessar o plano de mídia.
+**Estado: persistência dos IDs e API básica implementadas.**
 
-### Fase 6 — Medição e endurecimento
+- Repositório PostgreSQL para identificadores de salas.
+- Migração de criação da tabela de salas.
+- `POST /api/v1/rooms`.
+- `GET /api/v1/rooms`.
+- `GET /api/v1/rooms/{roomID}`.
+- `DELETE /api/v1/rooms/{roomID}`.
+- `GET /health`.
 
-- Adicionar métricas Prometheus e logs estruturados.
-- Testar clientes lentos, filas, desconexões e concorrência.
+**Limite:** participantes, leases, sessões e eventos continuam em memória.
+
+**Pendências:** autenticação/autorização administrativa e evolução dos contratos de gestão.
+
+### Fase 6 — Dashboard
+
+**Estado: planejada; scaffold inicial.**
+
+- Implementar cliente HTTP tipado.
+- Criar listagem e detalhes de salas.
+- Exibir participantes e estado de transmissão disponível pela API.
+- Adicionar polling ou canal administrativo quando necessário.
+- Proteger operações administrativas.
+
+### Fase 7 — Observabilidade e endurecimento
+
+**Estado: parcial / planejada.**
+
+- Padronizar logs e motivos de encerramento.
+- Adicionar métricas e benchmarks.
+- Testar carga, clientes lentos, desconexões e concorrência.
 - Medir latência ponta a ponta e consumo de recursos.
-- Documentar build Linux/Windows/macOS conforme os alvos efetivamente testados.
-- Fazer primeiro teste em Raspberry Pi e registrar limitações de CGO, arquitetura e dispositivo de áudio.
-
-**Critério de saída:** MVP reproduzível, com limites conhecidos e relatório de desempenho medido.
+- Documentar build e execução nos sistemas operacionais suportados.
+- Realizar teste em Raspberry Pi e registrar resultados.
+- Validar TLS, autenticação e autorização antes de implantação exposta.
 
 ---
 
@@ -824,61 +1001,75 @@ Esta seção deve ser lida antes de implementar novas funcionalidades ou alterar
 ### 15.1 Regras obrigatórias
 
 1. **Preservar os limites de dependência.** Domínio não importa bibliotecas de infraestrutura.
-2. **Não colocar lógica de negócio em handlers.** Handlers adaptam protocolos para casos de uso.
+2. **Não colocar regra de negócio em handlers.** Handlers adaptam protocolos para casos de uso.
 3. **Não transmitir PCM pela rede.** O plano de mídia transporta pacotes Opus, salvo decisão arquitetural formal.
 4. **Não usar JSON/Base64 para áudio.** Áudio é mensagem WebSocket binária.
-5. **Não decodificar/transcodificar no servidor no fluxo normal.** O servidor encaminha bytes Opus.
-6. **Não confiar no cliente para decidir quem fala.** O servidor controla floor e valida cada pacote.
-7. **Não compartilhar instâncias mutáveis de encoder/decoder entre streams ou goroutines.**
-8. **Não fazer I/O de rede no callback do dispositivo de áudio.** Usar fila limitada e processamento assíncrono.
-9. **Não criar filas ilimitadas.** Toda fila de áudio deve ter capacidade e política de saturação definidas.
-10. **Não introduzir Redis, NATS, banco de dados ou cluster sem requisito comprovado.** Primeiro validar o MVP de instância única.
-11. **Não acoplar o dashboard ao WebSocket de áudio.** Dashboard usa API administrativa.
-12. **Não adicionar interfaces genéricas sem motivo concreto.** As portas devem refletir necessidades reais do consumidor.
-13. **Manter contratos versionados.** Alterações incompatíveis exigem versão nova ou migração explícita.
-14. **Adicionar testes ao alterar regras de domínio, protocolo ou concorrência.**
-15. **Medir antes de otimizar ou afirmar capacidade de conexões.**
+5. **Não decodificar/transcodificar no servidor no fluxo normal.** O servidor valida e encaminha os bytes Opus.
+6. **Não confiar no cliente para decidir quem fala.** O servidor valida participação, sala e floor lease.
+7. **Manter exclusividade de transmissão por conexão terminal.** Um terminal pode participar de várias salas, mas transmite em uma só por vez.
+8. **Isolar estado de mídia por sala.** Buffers, decoders, sequência, timestamp e encaminhamento não devem vazar entre salas.
+9. **Não compartilhar instâncias mutáveis de encoder/decoder entre streams ou goroutines.**
+10. **Não fazer I/O de rede no callback do dispositivo de áudio.** Usar filas limitadas e processamento assíncrono.
+11. **Não criar filas ilimitadas.** Toda fila de áudio deve ter capacidade e política de saturação definidas.
+12. **Distinguir persistência de sala de estado de sessão.** IDs de sala persistem; participantes e leases atualmente não.
+13. **Não introduzir Redis, NATS ou cluster sem requisito comprovado.** Primeiro medir os limites da instância única.
+14. **Não acoplar dashboard ao WebSocket de áudio.** Dashboard usa a API HTTP administrativa.
+15. **Não adicionar interfaces genéricas sem motivo concreto.** Portas devem refletir necessidades reais do consumidor.
+16. **Manter contratos versionados.** Alterações incompatíveis exigem versão nova ou migração explícita.
+17. **Adicionar testes ao alterar domínio, protocolo, persistência ou concorrência.**
+18. **Atualizar fakes e mocks quando uma interface mudar.** A compilação de testes deve ser mantida como parte da alteração.
+19. **Medir antes de otimizar ou afirmar capacidade de conexões.**
+20. **Documentar o estado real.** Marcar explicitamente o que está implementado, parcial ou planejado.
 
 ### 15.2 Como adicionar um novo dispositivo de áudio
 
-1. Implementar a porta `AudioInput` e/ou `AudioOutput` no pacote de adaptadores.
-2. Garantir o mesmo contrato PCM (sample rate, canais, formato e duração de frame).
+1. Implementar a porta `AudioInput` e/ou `AudioOutput` em um novo adaptador.
+2. Preservar o contrato PCM (sample rate, canais, formato e duração de frame).
 3. Tratar start, cancelamento, erro e close corretamente.
 4. Criar testes do adaptador e testar no dispositivo físico.
-5. Registrar o adaptador no `bootstrap` por configuração.
-6. Não modificar os casos de uso PTT se o contrato da porta continuar válido.
+5. Registrar o adaptador no ponto de composição (`cmd/terminal`) por configuração quando essa opção existir.
+6. Não alterar casos de uso PTT se o contrato da porta continuar válido.
 
-Exemplo futuro: implementar `GPIOPTTInput` para botão físico no Raspberry Pi e registrá-lo como outra implementação de `PTTInput`.
+Exemplo futuro: implementar uma entrada PTT via GPIO para botão físico no Raspberry Pi, mantendo a aplicação independente do hardware.
 
-### 15.3 Como substituir o transporte
+### 15.3 Como adicionar uma nova capacidade ao multi-room
+
+1. Definir se a mudança pertence ao estado da sessão, ao estado de uma sala ou ao estado global do terminal.
+2. Manter `roomID` explícito em mensagens e operações que possam abranger várias salas.
+3. Preservar a regra de uma única sala transmissora por conexão terminal.
+4. Isolar recursos e assinaturas por sala.
+5. Adicionar testes para duas salas distintas e para a tentativa de cruzar estado entre elas.
+6. Verificar cleanup de saída de sala e desconexão da sessão inteira.
+
+### 15.4 Como substituir o transporte
 
 1. Definir o requisito medido que o WebSocket não atende.
-2. Implementar novo adaptador da porta de transporte, sem alterar casos de uso.
-3. Preservar semântica de autenticação, sala, floor, stream, sequência e encerramento.
+2. Implementar novo adaptador da porta de transporte sem alterar casos de uso.
+3. Preservar semântica de sala, participação, floor, lease, sequência, timestamp e encerramento.
 4. Criar testes de contrato equivalentes para ambos os transportes.
-5. Só então comparar latência, CPU, memória e complexidade operacional.
+5. Comparar latência, CPU, memória, perda e complexidade operacional.
 
-### 15.4 Como habilitar múltiplas instâncias do servidor
+### 15.5 Como habilitar múltiplas instâncias do servidor
 
 1. Confirmar a necessidade por teste de carga ou disponibilidade.
 2. Definir consistência e atomicidade necessárias para floor control.
-3. Implementar coordenação compartilhada e roteamento entre instâncias atrás das portas existentes.
-4. Definir afinidade de conexão ou roteamento de mídia entre nós.
+3. Implementar coordenação compartilhada para participações, leases e eventos.
+4. Definir roteamento de áudio entre nós e afinidade das conexões.
 5. Testar expiração de lease, falha de nó, reconexão e duplicidade de eventos.
-6. Documentar a garantia de consistência e os modos de falha.
+6. Documentar garantias de consistência e modos de falha.
 
-### 15.5 Formato de uma decisão arquitetural
+### 15.6 Formato de uma decisão arquitetural
 
 Decisões que alterem protocolos, limites de módulos, persistência, segurança ou topologia devem ser registradas em `docs/architecture/ADR-NNN-titulo.md`, contendo:
 
-- Contexto e problema.
-- Requisitos e restrições.
-- Opções consideradas.
-- Decisão escolhida.
-- Consequências positivas e negativas.
-- Plano de migração, quando houver.
+- contexto e problema;
+- requisitos e restrições;
+- opções consideradas;
+- decisão escolhida;
+- consequências positivas e negativas;
+- plano de migração, quando houver.
 
-Não reescrever este documento para esconder decisões antigas: registrar a mudança e atualizar o status das decisões afetadas.
+Não reescrever o documento para esconder decisões antigas: registrar a mudança e atualizar o status das decisões afetadas.
 
 ---
 
@@ -887,39 +1078,23 @@ Não reescrever este documento para esconder decisões antigas: registrar a muda
 - [RFC 6716 — Definition of the Opus Audio Codec](https://www.rfc-editor.org/rfc/rfc6716.html)
 - [RFC 7587 — RTP Payload Format for the Opus Speech and Audio Codec](https://www.rfc-editor.org/rfc/rfc7587.html)
 - [coder/websocket — Go WebSocket library](https://github.com/coder/websocket)
-- [hraban/opus — Go wrapper for libopus](https://github.com/hraban/opus)
-- [gen2brain/malgo — Go bindings for miniaudio](https://github.com/gen2brain/malgo)
-- [TanStack Start — Routing](https://tanstack.com/start/latest/docs/framework/react/guide/routing)
-- [TanStack Start — Server Routes](https://tanstack.com/start/latest/docs/framework/react/guide/server-routes)
+- [gopus — Go Opus codec](https://github.com/thesyncim/gopus)
+- [malgo — Go bindings for miniaudio](https://github.com/gen2brain/malgo)
+- [oto — Go audio output](https://github.com/ebitengine/oto)
+- [pgx — PostgreSQL driver and toolkit for Go](https://github.com/jackc/pgx)
+- [TanStack Start — Documentation](https://tanstack.com/start/latest/docs/framework/react/overview)
+- [Bun — Documentation](https://bun.sh/docs)
 
 ---
 
 ## 17. Resumo executivo
 
-O MVP deve provar primeiro o seguinte caminho:
+O LinkPTT possui um caminho funcional de comunicação PTT entre servidor Go e terminais Go. O terminal pode ingressar em várias salas pela mesma conexão WebSocket, selecionar uma delas para transmitir e receber áudio das salas em que participa. Cada sala possui estado de participação, floor e roteamento isolados; a transmissão de um terminal permanece exclusiva a uma sala por vez.
 
-```text
-Botão PTT
-   ↓
-Solicitação de floor
-   ↓
-Servidor autoriza um único transmissor
-   ↓
-Captura PCM (20 ms)
-   ↓
-Encoder Opus
-   ↓
-WebSocket binário
-   ↓
-Servidor valida e encaminha o pacote
-   ↓
-WebSocket binário no destinatário
-   ↓
-Decoder Opus
-   ↓
-Reprodução de áudio
-```
+O terminal captura PCM, codifica Opus e envia mensagens WebSocket binárias. O envelope V2 inclui `RoomID`, permitindo ao servidor validar e encaminhar o áudio para os participantes corretos. O terminal mantém buffers de jitter e decoders independentes por sala e combina os frames recebidos em sua saída de áudio.
 
-A regra mais importante para preservar a arquitetura é: **o domínio conhece intenções e regras PTT; os adaptadores conhecem hardware, codec, rede e frameworks**. O servidor controla autorização e roteamento; o terminal controla captura, codificação, decodificação e reprodução; o dashboard controla apenas a visualização e administração.
+O servidor persiste os identificadores das salas no PostgreSQL. Participantes, conexões, leases, inscrições e fan-out permanecem em memória e são recriados após reinicialização. A API HTTP oferece health check e operações de criação, listagem, consulta e encerramento de salas. O dashboard ainda está planejado.
 
-Essa separação torna o MVP pequeno o suficiente para validar rapidamente e mantém pontos de extensão claros para Raspberry Pi, novos dispositivos, transporte alternativo, persistência e escala horizontal.
+A regra arquitetural mais importante é: **o domínio conhece salas, participantes e regras de floor control; a aplicação orquestra casos de uso; os adaptadores conhecem hardware, codec, rede, HTTP e banco de dados.** O servidor controla autorização e roteamento; o terminal controla captura, codificação, decodificação e reprodução; o dashboard futuro administra por HTTP e não participa do plano de mídia.
+
+Essa separação preserva um MVP executável e testável, com pontos de extensão explícitos para autenticação, dashboard, observabilidade, novos dispositivos, transporte alternativo, persistência adicional e escala horizontal.

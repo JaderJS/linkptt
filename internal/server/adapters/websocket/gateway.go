@@ -11,7 +11,7 @@ import (
 	coderws "github.com/coder/websocket"
 )
 
-const DefaultMaxMessageSize int64 = int64(protocol.AudioHeaderSize + protocol.MaxAudioPayloadSize)
+const DefaultMaxMessageSize int64 = int64(protocol.MaxAudioMessageSize)
 const writerShutdownTimeout = 5 * time.Second
 
 type SessionHandler interface {

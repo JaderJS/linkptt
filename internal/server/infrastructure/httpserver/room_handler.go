@@ -62,6 +62,7 @@ func (h *RoomHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/rooms", h.create)
 	mux.HandleFunc("GET /api/v1/rooms/{roomID}", h.get)
 	mux.HandleFunc("DELETE /api/v1/rooms/{roomID}", h.close)
+	mux.HandleFunc("GET /api/v1/rooms", h.list)
 }
 
 // Response DTOs
@@ -81,6 +82,81 @@ type roomResponse struct {
 type floorResponse struct {
 	ParticipantID string    `json:"participant_id"`
 	ExpiresAt     time.Time `json:"expires_at"`
+}
+
+func mapRoomResponse(
+	room *domain.Room,
+	now time.Time,
+) roomResponse {
+	status := "open"
+	if room.IsClosed() {
+		status = "closed"
+	}
+
+	participants := room.Participants()
+
+	response := roomResponse{
+		ID:           room.ID(),
+		Status:       status,
+		Participants: make([]string, 0, len(participants)),
+	}
+
+	for _, participant := range participants {
+		response.Participants = append(
+			response.Participants,
+			participant.ID,
+		)
+	}
+
+	if floor, exists := room.CurrentFloor(now); exists {
+		response.Floor = &floorResponse{
+			ParticipantID: floor.ParticipantID,
+			ExpiresAt:     floor.ExpiresAt.UTC(),
+		}
+	}
+
+	return response
+}
+
+func (h *RoomHandler) list(
+	w http.ResponseWriter,
+	r *http.Request,
+) {
+	rooms, err := h.rooms.FindAll(r.Context())
+	if err != nil {
+		writeRoomError(w, err)
+		return
+	}
+
+	now := h.clock.Now()
+	if now.IsZero() {
+		writeAPIError(
+			w,
+			http.StatusInternalServerError,
+			"internal_error",
+		)
+		return
+	}
+
+	response := make([]roomResponse, 0, len(rooms))
+
+	for _, room := range rooms {
+		if room == nil {
+			writeAPIError(
+				w,
+				http.StatusInternalServerError,
+				"internal_error",
+			)
+			return
+		}
+
+		response = append(
+			response,
+			mapRoomResponse(room, now),
+		)
+	}
+
+	writeJSONResponse(w, http.StatusOK, response)
 }
 
 // POST /api/v1/rooms
@@ -153,35 +229,11 @@ func (h *RoomHandler) get(
 		return
 	}
 
-	status := "open"
-
-	if room.IsClosed() {
-		status = "closed"
-	}
-
-	participants := room.Participants()
-
-	response := roomResponse{
-		ID:           room.ID(),
-		Status:       status,
-		Participants: make([]string, 0, len(participants)),
-	}
-
-	for _, participant := range participants {
-		response.Participants = append(
-			response.Participants,
-			participant.ID,
-		)
-	}
-
-	if floor, exists := room.CurrentFloor(now); exists {
-		response.Floor = &floorResponse{
-			ParticipantID: floor.ParticipantID,
-			ExpiresAt:     floor.ExpiresAt.UTC(),
-		}
-	}
-
-	writeJSONResponse(w, http.StatusOK, response)
+	writeJSONResponse(
+		w,
+		http.StatusOK,
+		mapRoomResponse(room, now),
+	)
 }
 
 // DELETE /api/v1/rooms/{roomID}

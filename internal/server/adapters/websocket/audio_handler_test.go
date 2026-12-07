@@ -262,3 +262,35 @@ func TestAudioHandlerRejectsDifferentRoom(t *testing.T) {
 		t.Fatal("audio must not be forwarded to another room")
 	}
 }
+
+func TestAudioHandlerRejectsRoomMismatch(t *testing.T) {
+	handler, _, sender, receiver, _ := newAudioHandlerFixture(t)
+
+	packet, err := protocol.EncodeAudioFrame(protocol.AudioFrame{
+		RoomID:  "room-b",
+		Payload: []byte{0x01, 0x02},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = handler.HandleAudio(
+		context.Background(),
+		"room-a",
+		"participant-a",
+		"lease-a",
+		sender,
+		packet,
+	)
+
+	if !errors.Is(err, ErrAudioRoomMismatch) {
+		t.Fatalf(
+			"expected ErrAudioRoomMismatch, got %v",
+			err,
+		)
+	}
+
+	if len(receiver.outbound) != 0 {
+		t.Fatal("audio must not be forwarded to another room")
+	}
+}

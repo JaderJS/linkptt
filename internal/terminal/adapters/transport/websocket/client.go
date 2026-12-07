@@ -12,9 +12,7 @@ import (
 	coderws "github.com/coder/websocket"
 )
 
-const defaultMaxMessageSize int64 = int64(
-	protocol.AudioHeaderSize + protocol.MaxAudioPayloadSize,
-)
+const defaultMaxMessageSize int64 = int64(protocol.MaxAudioMessageSize)
 
 type MessageType = terminalports.MessageType
 

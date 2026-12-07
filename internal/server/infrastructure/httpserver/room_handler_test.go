@@ -287,3 +287,115 @@ func TestRoomAPIDeleteRejectsNonEmptyRoom(t *testing.T) {
 		t.Fatalf("unexpected error code: %s", response.Error)
 	}
 }
+
+func TestRoomAPIListReturnsSortedRooms(t *testing.T) {
+	handler, repository, _, _ := newRoomAPITestHandler(t)
+
+	for _, id := range []string{
+		"room-c",
+		"room-a",
+		"room-b",
+	} {
+		room, err := domain.NewRoom(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err := repository.Create(context.Background(), room); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/rooms",
+		nil,
+	)
+
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"status = %d, want %d",
+			response.Code,
+			http.StatusOK,
+		)
+	}
+
+	var rooms []roomResponse
+
+	if err := json.NewDecoder(response.Body).Decode(&rooms); err != nil {
+		t.Fatal(err)
+	}
+
+	expected := []string{
+		"room-a",
+		"room-b",
+		"room-c",
+	}
+
+	if len(rooms) != len(expected) {
+		t.Fatalf(
+			"rooms count = %d, want %d",
+			len(rooms),
+			len(expected),
+		)
+	}
+
+	for i, room := range rooms {
+		if room.ID != expected[i] {
+			t.Errorf(
+				"rooms[%d].ID = %q, want %q",
+				i,
+				room.ID,
+				expected[i],
+			)
+		}
+
+		if room.Status != "open" {
+			t.Errorf(
+				"rooms[%d].Status = %q, want open",
+				i,
+				room.Status,
+			)
+		}
+	}
+}
+
+func TestRoomAPIListReturnsEmptyArray(t *testing.T) {
+	handler, _, _, _ := newRoomAPITestHandler(t)
+
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/rooms",
+		nil,
+	)
+
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf(
+			"status = %d, want %d",
+			response.Code,
+			http.StatusOK,
+		)
+	}
+
+	var rooms []roomResponse
+
+	if err := json.NewDecoder(response.Body).Decode(&rooms); err != nil {
+		t.Fatal(err)
+	}
+
+	if rooms == nil {
+		t.Fatal("expected empty JSON array, got nil")
+	}
+
+	if len(rooms) != 0 {
+		t.Fatalf("rooms count = %d, want 0", len(rooms))
+	}
+}

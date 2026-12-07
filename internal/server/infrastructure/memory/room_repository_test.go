@@ -234,3 +234,68 @@ func TestRoomRepositoryConcurrentDuplicateCreate(t *testing.T) {
 		t.Fatalf("successful creations = %d, want 1", got)
 	}
 }
+
+func TestRoomRepositoryFindAllReturnsSortedRooms(t *testing.T) {
+	repository := NewRoomRepository()
+	ctx := context.Background()
+
+	for _, id := range []string{"room-c", "room-a", "room-b"} {
+		room := createTestRoom(t, id)
+
+		if err := repository.Create(ctx, room); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rooms, err := repository.FindAll(ctx)
+	if err != nil {
+		t.Fatalf("FindAll() error = %v", err)
+	}
+
+	if len(rooms) != 3 {
+		t.Fatalf("rooms count = %d, want 3", len(rooms))
+	}
+
+	expected := []string{"room-a", "room-b", "room-c"}
+
+	for i, room := range rooms {
+		if room.ID() != expected[i] {
+			t.Errorf(
+				"rooms[%d].ID() = %q, want %q",
+				i,
+				room.ID(),
+				expected[i],
+			)
+		}
+	}
+}
+
+func TestRoomRepositoryFindAllReturnsEmptySlice(t *testing.T) {
+	repository := NewRoomRepository()
+
+	rooms, err := repository.FindAll(context.Background())
+	if err != nil {
+		t.Fatalf("FindAll() error = %v", err)
+	}
+
+	if rooms == nil {
+		t.Fatal("FindAll() returned nil, want empty slice")
+	}
+
+	if len(rooms) != 0 {
+		t.Fatalf("rooms count = %d, want 0", len(rooms))
+	}
+}
+
+func TestRoomRepositoryFindAllRespectsCanceledContext(t *testing.T) {
+	repository := NewRoomRepository()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := repository.FindAll(ctx)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+}

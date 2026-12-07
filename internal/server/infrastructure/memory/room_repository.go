@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 
@@ -202,4 +203,41 @@ func (r *RoomRepository) Delete(
 	delete(r.rooms, roomID)
 
 	return nil
+}
+
+func (r *RoomRepository) FindAll(
+	ctx context.Context,
+) ([]*domain.Room, error) {
+	if r == nil {
+		return nil, ErrInvalidRoom
+	}
+	if ctx == nil {
+		return nil, ErrInvalidContext
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	roomIDs := make([]string, 0, len(r.rooms))
+
+	for roomID := range r.rooms {
+		roomIDs = append(roomIDs, roomID)
+	}
+
+	sort.Strings(roomIDs)
+
+	rooms := make([]*domain.Room, 0, len(roomIDs))
+
+	for _, roomID := range roomIDs {
+		rooms = append(rooms, r.rooms[roomID])
+	}
+
+	return rooms, nil
 }

@@ -26,6 +26,7 @@ type MicrophoneTransmitter struct {
 	sender  ports.AudioFrameSender
 	lease   ports.AudioLeaseGuard
 
+	roomID       string
 	frameSamples int
 
 	sequence         uint32
@@ -43,6 +44,7 @@ func NewMicrophoneTransmitter(
 	encoder ports.AudioEncoder,
 	sender ports.AudioFrameSender,
 	lease ports.AudioLeaseGuard,
+	roomID string,
 	frameSamples int,
 	initialSequence uint32,
 	initialTimestamp uint32,
@@ -51,6 +53,7 @@ func NewMicrophoneTransmitter(
 		encoder == nil ||
 		sender == nil ||
 		lease == nil ||
+		roomID == "" ||
 		frameSamples <= 0 {
 		return nil, ErrInvalidTransmitter
 	}
@@ -60,6 +63,7 @@ func NewMicrophoneTransmitter(
 		encoder:      encoder,
 		sender:       sender,
 		lease:        lease,
+		roomID:       roomID,
 		frameSamples: frameSamples,
 		sequence:     initialSequence,
 		timestamp:    initialTimestamp,
@@ -135,6 +139,7 @@ func (t *MicrophoneTransmitter) Run(
 		nextSequence := t.sequence + 1
 
 		packet, err := protocol.EncodeAudioFrame(protocol.AudioFrame{
+			RoomID:    t.roomID,
 			Flags:     flags,
 			Sequence:  nextSequence,
 			Timestamp: t.pendingTimestamp,
