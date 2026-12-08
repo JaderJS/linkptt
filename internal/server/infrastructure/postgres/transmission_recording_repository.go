@@ -2,12 +2,15 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/JaderJS/linkptt/internal/server/application"
 	"github.com/JaderJS/linkptt/internal/server/domain"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -23,6 +26,9 @@ var (
 	ErrTransmissionRecordingNotFound = errors.New(
 		"postgres: transmission recording not found",
 	)
+	ErrInvalidTransmissionRecordingQuery = errors.New(
+		"postgres: invalid transmission recording query",
+	)
 )
 
 type TransmissionRecordingRepository struct {
@@ -30,6 +36,7 @@ type TransmissionRecordingRepository struct {
 }
 
 var _ application.TransmissionRecordingRepository = (*TransmissionRecordingRepository)(nil)
+var _ application.TransmissionRecordingReader = (*TransmissionRecordingRepository)(nil)
 
 func NewTransmissionRecordingRepository(
 	db DBTX,
@@ -248,4 +255,232 @@ func validateFinishedTransmissionRecording(
 	}
 
 	return nil
+}
+
+func (r *TransmissionRecordingRepository) FindByID(
+	ctx context.Context,
+	recordingID string,
+) (*domain.TransmissionRecording, error) {
+	if r == nil || r.db == nil {
+		return nil, ErrNilDatabase
+	}
+
+	if err := validateRoomRepositoryContext(ctx); err != nil {
+		return nil, err
+	}
+
+	recordingID = strings.TrimSpace(recordingID)
+
+	if recordingID == "" {
+		return nil, ErrInvalidTransmissionRecordingQuery
+	}
+
+	row := r.db.QueryRow(
+		ctx,
+		`
+		SELECT
+			id,
+			room_id,
+			participant_id,
+			lease_id,
+			started_at,
+			ended_at,
+			ptt_duration_ms,
+			audio_samples,
+			storage_key,
+			file_size_bytes,
+			status,
+			end_reason,
+			failure_code
+		FROM transmission_recordings
+		WHERE id = $1
+		`,
+		recordingID,
+	)
+
+	recording, err := scanTransmissionRecording(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf(
+			"postgres: find transmission recording %q: %w",
+			recordingID,
+			err,
+		)
+	}
+
+	return recording, nil
+}
+
+func (r *TransmissionRecordingRepository) ListByRoom(
+	ctx context.Context,
+	roomID string,
+	limit int,
+	offset int,
+) ([]*domain.TransmissionRecording, int64, error) {
+	if r == nil || r.db == nil {
+		return nil, 0, ErrNilDatabase
+	}
+
+	if err := validateRoomRepositoryContext(ctx); err != nil {
+		return nil, 0, err
+	}
+
+	roomID = strings.TrimSpace(roomID)
+
+	if roomID == "" || limit <= 0 || offset < 0 {
+		return nil, 0, ErrInvalidTransmissionRecordingQuery
+	}
+
+	var total int64
+
+	err := r.db.QueryRow(
+		ctx,
+		`
+		SELECT COUNT(*)
+		FROM transmission_recordings
+		WHERE room_id = $1
+		`,
+		roomID,
+	).Scan(&total)
+
+	if err != nil {
+		return nil, 0, fmt.Errorf(
+			"postgres: count transmission recordings for room %q: %w",
+			roomID,
+			err,
+		)
+	}
+
+	rows, err := r.db.Query(
+		ctx,
+		`
+		SELECT
+			id,
+			room_id,
+			participant_id,
+			lease_id,
+			started_at,
+			ended_at,
+			ptt_duration_ms,
+			audio_samples,
+			storage_key,
+			file_size_bytes,
+			status,
+			end_reason,
+			failure_code
+		FROM transmission_recordings
+		WHERE room_id = $1
+		ORDER BY started_at DESC, id DESC
+		LIMIT $2 OFFSET $3
+		`,
+		roomID,
+		limit,
+		offset,
+	)
+	if err != nil {
+		return nil, 0, fmt.Errorf(
+			"postgres: list transmission recordings for room %q: %w",
+			roomID,
+			err,
+		)
+	}
+	defer rows.Close()
+
+	recordings := make(
+		[]*domain.TransmissionRecording,
+		0,
+		limit,
+	)
+
+	for rows.Next() {
+		recording, err := scanTransmissionRecording(rows)
+		if err != nil {
+			return nil, 0, fmt.Errorf(
+				"postgres: scan transmission recording: %w",
+				err,
+			)
+		}
+
+		recordings = append(recordings, recording)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf(
+			"postgres: iterate transmission recordings: %w",
+			err,
+		)
+	}
+
+	return recordings, total, nil
+}
+
+type transmissionRecordingScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanTransmissionRecording(
+	scanner transmissionRecordingScanner,
+) (*domain.TransmissionRecording, error) {
+	var (
+		recording domain.TransmissionRecording
+
+		status      string
+		endedAt     sql.NullTime
+		durationMS  sql.NullInt64
+		storageKey  sql.NullString
+		endReason   sql.NullString
+		failureCode sql.NullString
+	)
+
+	err := scanner.Scan(
+		&recording.ID,
+		&recording.RoomID,
+		&recording.ParticipantID,
+		&recording.LeaseID,
+		&recording.StartedAt,
+		&endedAt,
+		&durationMS,
+		&recording.AudioSamples,
+		&storageKey,
+		&recording.FileSizeBytes,
+		&status,
+		&endReason,
+		&failureCode,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	recording.StartedAt = recording.StartedAt.UTC()
+	recording.Status = domain.RecordingStatus(status)
+
+	if endedAt.Valid {
+		value := endedAt.Time.UTC()
+		recording.EndedAt = &value
+	}
+
+	if durationMS.Valid {
+		recording.PTTDuration = time.Duration(
+			durationMS.Int64,
+		) * time.Millisecond
+	}
+
+	if storageKey.Valid {
+		recording.StorageKey = storageKey.String
+	}
+
+	if endReason.Valid {
+		recording.EndReason = domain.RecordingEndReason(
+			endReason.String,
+		)
+	}
+
+	if failureCode.Valid {
+		recording.FailureCode = failureCode.String
+	}
+
+	return &recording, nil
 }

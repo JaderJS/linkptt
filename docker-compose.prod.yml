@@ -1,0 +1,114 @@
+services:
+  postgres:
+    image: postgres:18.7
+    container_name: linkptt-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-linkptt}
+      POSTGRES_USER: ${POSTGRES_USER:-linkptt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no .env}
+
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+
+    volumes:
+      - ./.data:/var/lib/postgresql
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  migrate:
+    image: migrate/migrate:v4.20.1
+    container_name: linkptt-migrate
+    restart: "no"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    volumes:
+      - ./migrations/server:/migrations/server:ro
+
+    command:
+      - "-path=/migrations/server"
+      - "-database=postgres://${POSTGRES_USER:-linkptt}:${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no .env}@postgres:5432/${POSTGRES_DB:-linkptt}?sslmode=disable"
+      - "up"
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    image: linkptt-server:local
+    container_name: linkptt-server
+    restart: unless-stopped
+    init: true
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+    environment:
+      LINKPTT_SERVER_ADDR: "0.0.0.0:8080"
+
+      LINKPTT_DATABASE_URL: "postgres://${POSTGRES_USER:-linkptt}:${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no .env}@postgres:5432/${POSTGRES_DB:-linkptt}?sslmode=disable"
+
+      LINKPTT_RECORDINGS_DIR: "/var/lib/linkptt/recordings"
+
+      LINKPTT_LOG_LEVEL: ${LINKPTT_LOG_LEVEL:-info}
+
+    ports:
+      - "${LINKPTT_SERVER_BIND:-127.0.0.1}:${LINKPTT_SERVER_PORT:-8080}:8080"
+
+    volumes:
+      - ./tmp/recordings:/var/lib/linkptt/recordings
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    stop_grace_period: 15s
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+
+    image: linkptt-dashboard:local
+    container_name: linkptt-dashboard
+    restart: unless-stopped
+    init: true
+
+    depends_on:
+      server:
+        condition: service_started
+
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "3000"
+
+      # Comunicação interna com o servidor Go.
+      LINKPTT_API_BASE_URL: "http://server:8080"
+
+    ports:
+      - "${LINKPTT_DASHBOARD_BIND:-127.0.0.1}:${LINKPTT_DASHBOARD_PORT:-3000}:3000"
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    stop_grace_period: 15s

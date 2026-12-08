@@ -1,3 +1,8 @@
+import type {
+  RecordingResponse,
+  RoomRecordingsResponse,
+} from './linkptt.types'
+
 const REQUEST_TIMEOUT_MS = 8_000
 
 type ApiErrorResponse = {
@@ -48,6 +53,15 @@ function getApiErrorMessage(
 
     case 'request_timeout':
       return 'A solicitação expirou no servidor.'
+
+    case 'recording_not_found':
+      return 'A gravação solicitada não foi encontrada.'
+
+    case 'recording_audio_not_found':
+      return 'O arquivo de áudio desta gravação não foi encontrado.'
+
+    case 'recording_audio_unavailable':
+      return 'O áudio desta gravação ainda não está disponível.'
 
     default:
       return `Erro na API LinkPTT (HTTP ${status}).`
@@ -152,4 +166,115 @@ export function closeRoomInApi(roomId: string) {
       method: 'DELETE',
     },
   )
+}
+
+
+type ListRoomRecordingsInput = {
+  roomId: string
+  limit: number
+  offset: number
+}
+
+export function getRoomRecordingsFromApi({
+  roomId,
+  limit,
+  offset,
+}: ListRoomRecordingsInput) {
+  const query = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  })
+
+  return request<RoomRecordingsResponse>(
+    `/api/v1/rooms/${encodeURIComponent(roomId)}/recordings?${query}`,
+  )
+}
+
+export function getRecordingFromApi(recordingId: string) {
+  return request<RecordingResponse>(
+    `/api/v1/recordings/${encodeURIComponent(recordingId)}`,
+  )
+}
+
+/**
+ * Encaminha o áudio do servidor Go sem consumir o stream em memória.
+ * Preserva Range/If-Range e os cabeçalhos necessários para reprodução parcial.
+ */
+export async function proxyRecordingAudioFromApi(
+  recordingId: string,
+  incomingRequest: Request,
+): Promise<Response> {
+  const baseUrl = getApiBaseUrl()
+
+  const upstreamUrl = new URL(
+    `api/v1/recordings/${encodeURIComponent(recordingId)}/audio`,
+    `${baseUrl}/`,
+  )
+
+  const requestHeaders = new Headers()
+
+  for (const name of [
+    'range',
+    'if-range',
+    'if-none-match',
+    'if-modified-since',
+  ]) {
+    const value = incomingRequest.headers.get(name)
+
+    if (value) {
+      requestHeaders.set(name, value)
+    }
+  }
+
+  let upstream: Response
+
+  try {
+    upstream = await fetch(upstreamUrl, {
+      method: 'GET',
+      headers: requestHeaders,
+      cache: 'no-store',
+      redirect: 'error',
+      signal: incomingRequest.signal,
+    })
+  } catch (error) {
+    if (incomingRequest.signal.aborted) {
+      throw error
+    }
+
+    return Response.json(
+      { error: 'recording_audio_upstream_unavailable' },
+      {
+        status: 502,
+        headers: {
+          'Cache-Control': 'private, no-store',
+        },
+      },
+    )
+  }
+
+  const responseHeaders = new Headers()
+
+  for (const name of [
+    'accept-ranges',
+    'content-disposition',
+    'content-length',
+    'content-range',
+    'content-type',
+    'etag',
+    'last-modified',
+  ]) {
+    const value = upstream.headers.get(name)
+
+    if (value) {
+      responseHeaders.set(name, value)
+    }
+  }
+
+  responseHeaders.set('Cache-Control', 'private, no-store')
+  responseHeaders.set('X-Content-Type-Options', 'nosniff')
+
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: responseHeaders,
+  })
 }

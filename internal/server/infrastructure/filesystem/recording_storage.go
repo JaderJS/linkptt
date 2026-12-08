@@ -36,6 +36,17 @@ var (
 	ErrEmptyRecordingFile = errors.New(
 		"filesystem: cannot commit an empty recording",
 	)
+	ErrInvalidRecordingStorageKey = errors.New(
+		"filesystem: invalid recording storage key",
+	)
+
+	ErrRecordingFileNotFound = errors.New(
+		"filesystem: recording file not found",
+	)
+
+	ErrRecordingFileNotRegular = errors.New(
+		"filesystem: recording path is not a regular file",
+	)
 )
 
 type RecordingArtifact struct {
@@ -362,4 +373,131 @@ func syncDirectory(path string) error {
 	defer directory.Close()
 
 	return directory.Sync()
+}
+
+func (s *RecordingStorage) Open(
+	ctx context.Context,
+	storageKey string,
+) (*os.File, error) {
+	if s == nil || s.rootDir == "" {
+		return nil, ErrInvalidStorageConfig
+	}
+
+	if ctx == nil {
+		return nil, ErrInvalidContext
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if !validRecordingStorageKey(storageKey) {
+		return nil, ErrInvalidRecordingStorageKey
+	}
+
+	parts := strings.Split(storageKey, "/")
+	currentPath := s.rootDir
+
+	var finalInfo os.FileInfo
+
+	for index, part := range parts {
+		currentPath = filepath.Join(currentPath, part)
+
+		info, err := os.Lstat(currentPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, ErrRecordingFileNotFound
+			}
+
+			return nil, fmt.Errorf(
+				"filesystem: inspect recording path: %w",
+				err,
+			)
+		}
+
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, ErrInvalidRecordingStorageKey
+		}
+
+		isLast := index == len(parts)-1
+
+		if !isLast && !info.IsDir() {
+			return nil, ErrInvalidRecordingStorageKey
+		}
+
+		if isLast && !info.Mode().IsRegular() {
+			return nil, ErrRecordingFileNotRegular
+		}
+
+		if isLast {
+			finalInfo = info
+		}
+	}
+
+	file, err := os.Open(currentPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrRecordingFileNotFound
+		}
+
+		return nil, fmt.Errorf(
+			"filesystem: open recording: %w",
+			err,
+		)
+	}
+
+	openedInfo, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf(
+			"filesystem: inspect opened recording: %w",
+			err,
+		)
+	}
+
+	if !openedInfo.Mode().IsRegular() ||
+		!os.SameFile(finalInfo, openedInfo) {
+		_ = file.Close()
+		return nil, ErrInvalidRecordingStorageKey
+	}
+
+	if err := ctx.Err(); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+
+	return file, nil
+}
+
+func validRecordingStorageKey(storageKey string) bool {
+	if storageKey == "" ||
+		strings.TrimSpace(storageKey) != storageKey ||
+		strings.Contains(storageKey, "\\") ||
+		strings.ContainsRune(storageKey, '\x00') {
+		return false
+	}
+
+	parts := strings.Split(storageKey, "/")
+
+	if len(parts) != 4 {
+		return false
+	}
+
+	_, err := time.Parse(
+		"2006/01/02",
+		strings.Join(parts[:3], "/"),
+	)
+	if err != nil {
+		return false
+	}
+
+	filename := parts[3]
+
+	if !strings.HasSuffix(filename, ".ogg") {
+		return false
+	}
+
+	recordingID := strings.TrimSuffix(filename, ".ogg")
+
+	return validRecordingID(recordingID)
 }

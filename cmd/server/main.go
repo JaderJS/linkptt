@@ -63,6 +63,18 @@ func run() error {
 		)
 	}
 
+	recordingHandler, err := httpserver.NewRecordingHandler(
+		deps.listRoomRecordings,
+		deps.getRecording,
+		deps.openRecordingAudio,
+	)
+	if err != nil {
+		return fmt.Errorf(
+			"initialize recording HTTP handler: %w",
+			err,
+		)
+	}
+
 	subscribeRoom := func(
 		roomID string,
 		bufferSize int,
@@ -126,6 +138,7 @@ func run() error {
 	handler := httpserver.NewRouterWithWebSocket(
 		roomHandler,
 		websocketGateway,
+		recordingHandler,
 	)
 
 	server := httpserver.NewServer(addr, handler)

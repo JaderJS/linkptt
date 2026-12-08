@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "bun --bun vite dev --port 3000",
+    "start": "node .output/server/index.mjs",
     "generate-routes": "bun --bun vite build",
     "build": "bun --bun vite build",
     "preview": "bun --bun vite preview",
@@ -34,6 +35,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.0.1",
+    "nitro": "^3.0.261103-rc",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.2",
     "vite": "^8.0.0"

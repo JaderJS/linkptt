@@ -40,6 +40,10 @@ type serverDependencies struct {
 
 	authorizeAudio *application.AuthorizeAudio
 	recordings     *application.RecordingService
+
+	listRoomRecordings *application.ListRoomRecordings
+	getRecording       *application.GetRecording
+	openRecordingAudio *application.OpenRecordingAudio
 }
 
 func newServerDependencies() (serverDependencies, error) {
@@ -110,6 +114,37 @@ func newServerDependencies() (serverDependencies, error) {
 			err,
 		)
 	}
+
+	// Consultas de gravações.
+	listRoomRecordings, err := application.NewListRoomRecordings(
+		recordingRepository,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize list room recordings: %w",
+			err,
+		)
+	}
+
+	getRecording, err := application.NewGetRecording(
+		recordingRepository,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize get recording: %w",
+			err,
+		)
+	}
+
+	// Abertura dos arquivos de áudio.
+	openRecordingAudio := application.NewOpenRecordingAudio(
+		recordingRepository,
+		recordingStorage,
+	)
 
 	joinRoom, err := application.NewJoinRoom(
 		rooms,
@@ -245,5 +280,9 @@ func newServerDependencies() (serverDependencies, error) {
 		createRoom: createRoom,
 		closeRoom:  closeRoom,
 		recordings: recordings,
+
+		listRoomRecordings: listRoomRecordings,
+		getRecording:       getRecording,
+		openRecordingAudio: openRecordingAudio,
 	}, nil
 }

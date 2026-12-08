@@ -2,6 +2,9 @@ package filesystem
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"time"
 
 	"github.com/JaderJS/linkptt/internal/server/application"
@@ -84,5 +87,30 @@ func (f *applicationRecordingFile) Abort() error {
 	return f.file.Abort()
 }
 
+func (s *ApplicationRecordingStorage) Open(
+	ctx context.Context,
+	storageKey string,
+) (io.ReadSeekCloser, error) {
+	if s == nil || s.storage == nil {
+		return nil, ErrInvalidStorageConfig
+	}
+
+	file, err := s.storage.Open(ctx, storageKey)
+	if err != nil {
+		if errors.Is(err, ErrRecordingFileNotFound) {
+			return nil, application.ErrRecordingAudioNotFound
+		}
+
+		return nil, fmt.Errorf(
+			"%w: %w",
+			application.ErrRecordingStorageFailure,
+			err,
+		)
+	}
+
+	return file, nil
+}
+
 var _ application.RecordingStorage = (*ApplicationRecordingStorage)(nil)
 var _ application.RecordingFile = (*applicationRecordingFile)(nil)
+var _ application.RecordingAudioReader = (*ApplicationRecordingStorage)(nil)

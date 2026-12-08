@@ -13,6 +13,9 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as MonitoringRouteImport } from './routes/monitoring'
 import { Route as ParticipantsRouteImport } from './routes/participants'
 import { Route as RoomsRouteImport } from './routes/rooms'
+import { Route as RecordingsIndexRouteImport } from './routes/recordings/index'
+import { Route as RecordingsRecordingIdRouteImport } from './routes/recordings/$recordingId'
+import { Route as ApiRecordingsRecordingIdAudioRouteImport } from './routes/api/recordings/$recordingId/audio'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -34,18 +37,40 @@ const RoomsRoute = RoomsRouteImport.update({
   path: '/rooms',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RecordingsIndexRoute = RecordingsIndexRouteImport.update({
+  id: '/recordings/',
+  path: '/recordings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RecordingsRecordingIdRoute = RecordingsRecordingIdRouteImport.update({
+  id: '/recordings/$recordingId',
+  path: '/recordings/$recordingId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRecordingsRecordingIdAudioRoute =
+  ApiRecordingsRecordingIdAudioRouteImport.update({
+    id: '/api/recordings/$recordingId/audio',
+    path: '/api/recordings/$recordingId/audio',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/monitoring': typeof MonitoringRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
+  '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
+  '/recordings/': typeof RecordingsIndexRoute
+  '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/monitoring': typeof MonitoringRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
+  '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
+  '/recordings': typeof RecordingsIndexRoute
+  '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -53,13 +78,38 @@ export interface FileRoutesById {
   '/monitoring': typeof MonitoringRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
+  '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
+  '/recordings/': typeof RecordingsIndexRoute
+  '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/monitoring' | '/participants' | '/rooms'
+  fullPaths:
+    | '/'
+    | '/monitoring'
+    | '/participants'
+    | '/rooms'
+    | '/recordings/$recordingId'
+    | '/recordings/'
+    | '/api/recordings/$recordingId/audio'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/monitoring' | '/participants' | '/rooms'
-  id: '__root__' | '/' | '/monitoring' | '/participants' | '/rooms'
+  to:
+    | '/'
+    | '/monitoring'
+    | '/participants'
+    | '/rooms'
+    | '/recordings/$recordingId'
+    | '/recordings'
+    | '/api/recordings/$recordingId/audio'
+  id:
+    | '__root__'
+    | '/'
+    | '/monitoring'
+    | '/participants'
+    | '/rooms'
+    | '/recordings/$recordingId'
+    | '/recordings/'
+    | '/api/recordings/$recordingId/audio'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -67,6 +117,9 @@ export interface RootRouteChildren {
   MonitoringRoute: typeof MonitoringRoute
   ParticipantsRoute: typeof ParticipantsRoute
   RoomsRoute: typeof RoomsRoute
+  RecordingsRecordingIdRoute: typeof RecordingsRecordingIdRoute
+  RecordingsIndexRoute: typeof RecordingsIndexRoute
+  ApiRecordingsRecordingIdAudioRoute: typeof ApiRecordingsRecordingIdAudioRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -99,6 +152,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RoomsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/recordings/': {
+      id: '/recordings/'
+      path: '/recordings'
+      fullPath: '/recordings/'
+      preLoaderRoute: typeof RecordingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/recordings/$recordingId': {
+      id: '/recordings/$recordingId'
+      path: '/recordings/$recordingId'
+      fullPath: '/recordings/$recordingId'
+      preLoaderRoute: typeof RecordingsRecordingIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/recordings/$recordingId/audio': {
+      id: '/api/recordings/$recordingId/audio'
+      path: '/api/recordings/$recordingId/audio'
+      fullPath: '/api/recordings/$recordingId/audio'
+      preLoaderRoute: typeof ApiRecordingsRecordingIdAudioRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -107,6 +181,9 @@ const rootRouteChildren: RootRouteChildren = {
   MonitoringRoute: MonitoringRoute,
   ParticipantsRoute: ParticipantsRoute,
   RoomsRoute: RoomsRoute,
+  RecordingsRecordingIdRoute: RecordingsRecordingIdRoute,
+  RecordingsIndexRoute: RecordingsIndexRoute,
+  ApiRecordingsRecordingIdAudioRoute: ApiRecordingsRecordingIdAudioRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

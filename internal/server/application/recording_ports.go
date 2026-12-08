@@ -51,3 +51,26 @@ type RecordingAudioStream interface {
 type RecordingAudioStreamFactory func(
 	destination io.Writer,
 ) (RecordingAudioStream, error)
+
+// TransmissionRecordingReader provides read access to transmission recordings.
+type TransmissionRecordingReader interface {
+	FindByID(
+		ctx context.Context,
+		recordingID string,
+	) (*domain.TransmissionRecording, error)
+
+	ListByRoom(
+		ctx context.Context,
+		roomID string,
+		limit int,
+		offset int,
+	) ([]*domain.TransmissionRecording, int64, error)
+}
+
+// RecordingAudioReader provides read access to stored audio files.
+type RecordingAudioReader interface {
+	Open(
+		ctx context.Context,
+		storageKey string,
+	) (io.ReadSeekCloser, error)
+}

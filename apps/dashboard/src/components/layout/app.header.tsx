@@ -10,6 +10,7 @@ const pageTitles: Record<string, string> = {
   '/rooms': 'Salas',
   '/participants': 'Participantes',
   '/monitoring': 'Monitoramento',
+  '/recordings': 'Gravações',
 }
 
 export function AppHeader() {
@@ -21,7 +22,11 @@ export function AppHeader() {
   const isHealthy =
     healthQuery.data?.status.toUpperCase() === 'OK'
 
-  const title = pageTitles[pathname] ?? 'Gerenciamento'
+  const title =
+    pageTitles[pathname] ??
+    (pathname.startsWith('/recordings/')
+      ? 'Detalhes da gravação'
+      : 'Gerenciamento')
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">

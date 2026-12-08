@@ -14,6 +14,7 @@ const (
 func NewRouterWithWebSocket(
 	roomHandler *RoomHandler,
 	websocketHandler http.Handler,
+	recordingHandlers ...*RecordingHandler,
 ) http.Handler {
 	mux := http.NewServeMux()
 
@@ -21,6 +22,12 @@ func NewRouterWithWebSocket(
 
 	if roomHandler != nil {
 		roomHandler.RegisterRoutes(mux)
+	}
+
+	for _, recordingHandler := range recordingHandlers {
+		if recordingHandler != nil {
+			recordingHandler.RegisterRoutes(mux)
+		}
 	}
 
 	if websocketHandler != nil {

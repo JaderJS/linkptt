@@ -22,4 +22,18 @@ var (
 	ErrInvalidContext = errors.New(
 		"invalid context",
 	)
+	ErrTransmissionRecordingNotFound = errors.New(
+		"transmission recording not found",
+	)
+	ErrRecordingAudioNotFound = errors.New(
+		"recording audio file not found",
+	)
+
+	ErrRecordingStorageFailure = errors.New(
+		"recording storage failure",
+	)
+
+	ErrRecordingAudioUnavailable = errors.New(
+		"recording audio unavailable",
+	)
 )

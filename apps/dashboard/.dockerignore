@@ -1,0 +1,17 @@
+.git
+.github
+.data
+
+.env
+.env.*
+
+node_modules
+**/node_modules
+
+**/.output
+**/dist
+**/build
+**/.vite
+
+recordings
+*.log

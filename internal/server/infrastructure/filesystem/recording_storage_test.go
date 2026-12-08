@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -396,5 +397,158 @@ func TestRecordingStorageDoesNotOverwriteFinalFile(t *testing.T) {
 
 	if !bytes.Equal(got, original) {
 		t.Fatal("existing recording was overwritten")
+	}
+}
+
+func TestRecordingStorageOpen(t *testing.T) {
+	storage, _ := newTestStorage(t)
+
+	recording, err := storage.Create(
+		context.Background(),
+		"recording-open-001",
+		testRecordingTime(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload := []byte("recorded audio payload")
+
+	if _, err := recording.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+
+	artifact, err := recording.Commit()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	file, err := storage.Open(
+		context.Background(),
+		artifact.StorageKey,
+	)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer file.Close()
+
+	got, err := io.ReadAll(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("content = %q, want %q", got, payload)
+	}
+
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err = io.ReadAll(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(got, payload) {
+		t.Fatal("could not seek to beginning of recording")
+	}
+}
+
+func TestRecordingStorageOpenRejectsInvalidStorageKeys(t *testing.T) {
+	storage, _ := newTestStorage(t)
+
+	keys := []string{
+		"",
+		"../outside.ogg",
+		"/etc/passwd",
+		"2026/12/07/../outside.ogg",
+		"2026/12/07/recording-001.txt",
+		"2026/1/07/recording-001.ogg",
+		"2026/13/07/recording-001.ogg",
+		"2026/12/07/recording/001.ogg",
+		`2026\12\07\recording-001.ogg`,
+	}
+
+	for _, key := range keys {
+		t.Run(key, func(t *testing.T) {
+			_, err := storage.Open(
+				context.Background(),
+				key,
+			)
+
+			if !errors.Is(err, ErrInvalidRecordingStorageKey) {
+				t.Fatalf(
+					"error = %v, want ErrInvalidRecordingStorageKey",
+					err,
+				)
+			}
+		})
+	}
+}
+
+func TestRecordingStorageOpenReturnsNotFound(t *testing.T) {
+	storage, _ := newTestStorage(t)
+
+	_, err := storage.Open(
+		context.Background(),
+		"2026/12/07/missing-recording.ogg",
+	)
+
+	if !errors.Is(err, ErrRecordingFileNotFound) {
+		t.Fatalf(
+			"error = %v, want ErrRecordingFileNotFound",
+			err,
+		)
+	}
+}
+
+func TestRecordingStorageOpenRejectsSymlink(t *testing.T) {
+	storage, root := newTestStorage(t)
+
+	directory := filepath.Join(root, "2026", "12", "07")
+
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	outside := filepath.Join(root, "outside.ogg")
+
+	if err := os.WriteFile(outside, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	link := filepath.Join(directory, "recording-001.ogg")
+
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := storage.Open(
+		context.Background(),
+		"2026/12/07/recording-001.ogg",
+	)
+
+	if !errors.Is(err, ErrInvalidRecordingStorageKey) {
+		t.Fatalf(
+			"error = %v, want ErrInvalidRecordingStorageKey",
+			err,
+		)
+	}
+}
+
+func TestRecordingStorageOpenRespectsCanceledContext(t *testing.T) {
+	storage, _ := newTestStorage(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := storage.Open(
+		ctx,
+		"2026/12/07/recording-001.ogg",
+	)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }

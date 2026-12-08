@@ -1,7 +1,13 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail } from "#/components/ui/sidebar";
-import { LayoutDashboard, Radio, RadioTower, Users } from "lucide-react";
 import { Activity } from "react";
+import {
+  AudioLines,
+  LayoutDashboard,
+  Radio,
+  RadioTower,
+  Users,
+} from 'lucide-react'
 
 const navigation = [
   {
@@ -23,6 +29,11 @@ const navigation = [
     title: 'Monitoramento',
     url: '/monitoring',
     icon: Activity,
+  },
+  {
+    title: 'Gravações',
+    url: '/recordings',
+    icon: AudioLines,
   },
 ] as const
 
