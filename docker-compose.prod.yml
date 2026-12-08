@@ -1,4 +1,5 @@
 services:
+
   migrate:
     image: migrate/migrate:v4.20.1
     container_name: linkptt-migrate
@@ -6,10 +7,6 @@ services:
 
     networks:
       - linkptt
-
-    depends_on:
-      postgres:
-        condition: service_healthy
 
     volumes:
       - ./migrations/server:/migrations/server:ro
@@ -31,20 +28,16 @@ services:
 
     networks:
       - linkptt
+      - databases
 
     depends_on:
-      postgres:
-        condition: service_healthy
       migrate:
         condition: service_completed_successfully
 
     environment:
       LINKPTT_SERVER_ADDR: "0.0.0.0:8080"
-
       LINKPTT_DATABASE_URL: "postgres://${POSTGRES_USER:-linkptt}:${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no .env}@postgres:5432/${POSTGRES_DB:-linkptt}?sslmode=disable"
-
       LINKPTT_RECORDINGS_DIR: "/var/lib/linkptt/recordings"
-
       LINKPTT_LOG_LEVEL: ${LINKPTT_LOG_LEVEL:-info}
 
     ports:
