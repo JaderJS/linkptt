@@ -33,7 +33,7 @@ services:
         condition: service_completed_successfully
     environment:
       LINKPTT_SERVER_ADDR: "0.0.0.0:8080"
-      LINKPTT_DATABASE_URL: "${LINKPTT_DATABASE_URL:?LINKPTT_DATABASE_URL não configurada"
+      LINKPTT_DATABASE_URL: "${LINKPTT_DATABASE_URL:?LINKPTT_DATABASE_URL não configurada}"
       LINKPTT_RECORDINGS_DIR: "/var/lib/linkptt/recordings"
       LINKPTT_LOG_LEVEL: ${LINKPTT_LOG_LEVEL:-info}
     ports:
