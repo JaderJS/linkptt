@@ -1,33 +1,11 @@
 services:
-  postgres:
-    image: postgres:18.7
-    container_name: linkptt-postgres
-    restart: unless-stopped
-
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-linkptt}
-      POSTGRES_USER: ${POSTGRES_USER:-linkptt}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no .env}
-
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
-
-    volumes:
-      - ./.data:/var/lib/postgresql
-
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
-
   migrate:
     image: migrate/migrate:v4.20.1
     container_name: linkptt-migrate
     restart: "no"
+
+    networks:
+      - linkptt
 
     depends_on:
       postgres:
@@ -50,6 +28,9 @@ services:
     container_name: linkptt-server
     restart: unless-stopped
     init: true
+
+    networks:
+      - linkptt
 
     depends_on:
       postgres:
@@ -90,6 +71,9 @@ services:
     restart: unless-stopped
     init: true
 
+    networks:
+      - linkptt
+
     depends_on:
       server:
         condition: service_started
@@ -98,8 +82,6 @@ services:
       NODE_ENV: production
       HOST: "0.0.0.0"
       PORT: "3000"
-
-      # Comunicação interna com o servidor Go.
       LINKPTT_API_BASE_URL: "http://server:8080"
 
     ports:
@@ -112,3 +94,10 @@ services:
       - ALL
 
     stop_grace_period: 15s
+
+networks:
+  linkptt:
+    name: linkptt
+  databases:
+    name: databases 
+    external: true
