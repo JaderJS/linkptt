@@ -35,7 +35,7 @@ services:
         condition: service_completed_successfully
 
     environment:
-      LINKPTT_SERVER_ADDR: "0.0.0.0:8080"
+      LINKPTT_SERVER_ADDR: "0.0.0.0:9089"
       LINKPTT_DATABASE_URL: "postgres://${POSTGRES_USER:-linkptt}:${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD no .env}@postgres:5432/${POSTGRES_DB:-linkptt}?sslmode=disable"
       LINKPTT_RECORDINGS_DIR: "/var/lib/linkptt/recordings"
       LINKPTT_LOG_LEVEL: ${LINKPTT_LOG_LEVEL:-info}
