@@ -4,14 +4,11 @@ services:
     image: migrate/migrate:v4.20.1
     container_name: linkptt-migrate
     restart: "no"
-
     networks:
       - linkptt
       - databases
-
     volumes:
       - ./migrations/server:/migrations/server:ro
-
     command:
       - "-path=/migrations/server"
       - "-database=${MIGRATE_DATABASE_URL:?MIGRATE_DATABASE_URL não configurada}"
@@ -66,7 +63,7 @@ services:
       NODE_ENV: production
       HOST: "0.0.0.0"
       PORT: "3000"
-      LINKPTT_API_BASE_URL: "http://server:8080"
+      LINKPTT_API_BASE_URL: "https://fieldlink.net.br"
     ports:
       - "${LINKPTT_DASHBOARD_BIND:-127.0.0.1}:${LINKPTT_DASHBOARD_PORT:-3000}:3000"
     security_opt:
