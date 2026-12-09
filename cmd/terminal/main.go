@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	defaultServerEndpoint = "ws://127.0.0.1:8080/ws"
+	defaultServerEndpoint = "wss://linkptt.fieldlink.net.br/ws"
+	// defaultServerEndpoint = "ws://127.0.0.1:8080/ws"
 	commandTimeout        = 5 * time.Second
 	testFrameInterval     = 20 * time.Millisecond
 	defaultTestFrameCount = 10

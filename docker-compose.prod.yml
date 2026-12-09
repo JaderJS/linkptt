@@ -28,6 +28,7 @@ services:
     networks:
       - linkptt
       - databases
+      - cloudflare
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -58,6 +59,7 @@ services:
 
     networks:
       - linkptt
+      - cloudflare
 
     depends_on:
       server:
@@ -85,4 +87,7 @@ networks:
     name: linkptt
   databases:
     name: databases 
+    external: true
+  cloudflare:
+    name: cloudflare
     external: true
