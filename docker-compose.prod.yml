@@ -63,7 +63,7 @@ services:
       NODE_ENV: production
       HOST: "0.0.0.0"
       PORT: "3000"
-      LINKPTT_API_BASE_URL: "https://fieldlink.net.br"
+      LINKPTT_API_BASE_URL: "https://linkptt.fieldlink.net.br"
     ports:
       - "${LINKPTT_DASHBOARD_BIND:-127.0.0.1}:${LINKPTT_DASHBOARD_PORT:-3000}:3000"
     security_opt:
