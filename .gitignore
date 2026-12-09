@@ -28,7 +28,7 @@ node_modules/
 *.wav
 *.pcm
 *.opus
-recordings/
+/recordings/
 
 # Others
 .vscode
