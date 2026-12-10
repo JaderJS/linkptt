@@ -205,3 +205,64 @@ func serveTransportEcho(
 		payload,
 	)
 }
+func TestClientPing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			conn, err := coderws.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+
+			// A leitura contínua processa os frames Ping
+			// e responde automaticamente com Pong.
+			for {
+				if _, _, err := conn.Read(r.Context()); err != nil {
+					return
+				}
+			}
+		},
+	))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	endpoint := "ws" + strings.TrimPrefix(server.URL, "http")
+
+	client, err := Dial(ctx, endpoint)
+	if err != nil {
+		t.Fatalf("Dial() error = %v", err)
+	}
+
+	readDone := make(chan error, 1)
+
+	// Ping exige um leitor ativo na conexão.
+	go func() {
+		_, err := client.Read(context.Background())
+		readDone <- err
+	}()
+
+	pingCtx, pingCancel := context.WithTimeout(
+		ctx,
+		time.Second,
+	)
+	defer pingCancel()
+
+	if err := client.Ping(pingCtx); err != nil {
+		t.Fatalf("Ping() error = %v", err)
+	}
+
+	if err := client.CloseNow(); err != nil {
+		t.Fatalf("CloseNow() error = %v", err)
+	}
+
+	select {
+	case <-readDone:
+	case <-time.After(time.Second):
+		t.Fatal("reader did not stop after connection closed")
+	}
+}

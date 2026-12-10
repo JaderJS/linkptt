@@ -217,6 +217,19 @@ func (k *FloorLeaseKeeper) setError(err error) {
 	}
 }
 
+// Stop interrompe a renovação automática sem solicitar
+// a liberação do lease no servidor.
+//
+// Útil quando a conexão já foi perdida.
+func (k *FloorLeaseKeeper) Stop() {
+	if k == nil {
+		return
+	}
+
+	k.cancel()
+	<-k.done
+}
+
 // Release interrompe a renovação automática e libera o lease no servidor.
 func (k *FloorLeaseKeeper) Release(
 	ctx context.Context,
@@ -232,10 +245,15 @@ func (k *FloorLeaseKeeper) Release(
 		return k.releaseResult, k.releaseErr
 	}
 
-	k.cancel()
+	stopped := make(chan struct{})
+
+	go func() {
+		k.Stop()
+		close(stopped)
+	}()
 
 	select {
-	case <-k.done:
+	case <-stopped:
 	case <-ctx.Done():
 		return FloorReleaseResult{}, ctx.Err()
 	}

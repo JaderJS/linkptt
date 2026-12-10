@@ -94,28 +94,42 @@ func run() error {
 	)
 	defer stop()
 
-	transport, err := wsadapter.Dial(ctx, *endpoint)
-	if err != nil {
-		return fmt.Errorf("connect to server: %w", err)
+	// A fábrica cria uma nova conexão e uma nova Session
+	// sempre que o supervisor precisar reconectar.
+	sessionFactory := func(
+		dialCtx context.Context,
+	) (*application.Session, error) {
+		transport, err := wsadapter.Dial(dialCtx, *endpoint)
+		if err != nil {
+			return nil, fmt.Errorf("connect to server: %w", err)
+		}
+
+		session, err := application.NewSession(transport)
+		if err != nil {
+			_ = transport.Close()
+			return nil, fmt.Errorf("create terminal session: %w", err)
+		}
+
+		return session, nil
 	}
 
-	session, err := application.NewSession(transport)
+	supervisor, err := application.NewConnectionSupervisor(
+		sessionFactory,
+		application.ConnectionSupervisorOptions{},
+	)
 	if err != nil {
-		_ = transport.Close()
-		return fmt.Errorf("create terminal session: %w", err)
+		return fmt.Errorf("create connection supervisor: %w", err)
 	}
 
-	// Inicializa a saída física de áudio antes do mixer.
+	// A saída física permanece aberta durante as reconexões.
 	audioOutput, err := otoaudio.NewOutput(
 		opusaudio.DefaultSampleRate,
 		opusaudio.DefaultChannels,
 	)
 	if err != nil {
-		_ = session.Close()
 		return fmt.Errorf("initialize audio output: %w", err)
 	}
 
-	// Cada sala terá sua própria instância de decoder Opus.
 	decoderFactory := func() (ports.AudioDecoder, error) {
 		return opusaudio.NewDefaultDecoder()
 	}
@@ -126,39 +140,27 @@ func run() error {
 	)
 	if err != nil {
 		_ = audioOutput.Close()
-		_ = session.Close()
 		return fmt.Errorf("create room audio playback: %w", err)
 	}
 
-	// Cada sala terá seu próprio jitter buffer.
 	roomAudioBuffers := application.NewDefaultRoomAudioJitterBuffers()
 
-	fmt.Printf("@LinkPTT/terminal: connected to %s\n", *endpoint)
-	fmt.Println("@LinkPTT/terminal: audio output initialized")
-
-	observerDone := make(chan struct{})
+	// O playback acompanha o processo do terminal, não uma Session.
+	playbackCtx, stopPlayback := context.WithCancel(ctx)
 	playbackDone := make(chan struct{})
 
-	// Recebe os frames e encaminha cada um para seu buffer de sala.
-	go func() {
-		defer close(observerDone)
-		observeSession(session, roomAudioBuffers)
-	}()
-
-	// Mistura os áudios das salas e alimenta a saída física.
 	go func() {
 		defer close(playbackDone)
+
 		runAudioPlayback(
-			session,
+			playbackCtx,
 			roomPlayback,
 			roomAudioBuffers,
 		)
 	}()
 
 	defer func() {
-		_ = session.Close()
-
-		<-observerDone
+		stopPlayback()
 		<-playbackDone
 
 		if err := roomPlayback.Close(); err != nil {
@@ -166,17 +168,23 @@ func run() error {
 		}
 	}()
 
+	router := newSessionRouter()
+
+	fmt.Println("@LinkPTT/terminal: audio output initialized")
+	fmt.Println("@LinkPTT/terminal: connection supervisor started")
+
 	return runConsole(
 		ctx,
-		session,
+		supervisor,
+		router,
 		roomAudioBuffers,
 		roomPlayback,
 	)
 }
-
 func runConsole(
 	ctx context.Context,
-	session *application.Session,
+	supervisor *application.ConnectionSupervisor,
+	router *sessionRouter,
 	roomAudioBuffers *application.RoomAudioJitterBuffers,
 	roomAudioPlayback *application.RoomAudioPlayback,
 ) error {
@@ -186,28 +194,186 @@ func runConsole(
 		roomAudioPlayback: roomAudioPlayback,
 	}
 
-	defer cleanupSession(session, state)
+	consoleCtx, cancelConsole := context.WithCancel(ctx)
+	supervisorCtx, stopSupervisor := context.WithCancel(ctx)
+
+	updates, unsubscribe := supervisor.Subscribe()
+	defer unsubscribe()
+
+	supervisorDone := make(chan struct{})
+	var supervisorErr error
+
+	go func() {
+		defer close(supervisorDone)
+		supervisorErr = supervisor.Run(supervisorCtx)
+	}()
+
+	var (
+		activeSession *application.Session
+		observerDone  chan struct{}
+	)
+
+	// Descarta todos os recursos pertencentes à conexão anterior.
+	retireActiveSession := func() {
+		if activeSession == nil {
+			return
+		}
+
+		router.clearSession(activeSession)
+
+		if observerDone != nil {
+			<-observerDone
+			observerDone = nil
+		}
+
+		resetTerminalConnectionState(state)
+
+		activeSession = nil
+	}
+
+	defer func() {
+		// Se ainda houver uma conexão operacional, fazemos
+		// o encerramento normal das salas e dos leases.
+		if session, err := router.currentSession(); err == nil {
+			cleanupSession(session, state)
+		} else {
+			resetTerminalConnectionState(state)
+		}
+
+		cancelConsole()
+		stopSupervisor()
+
+		// Aguarda o fechamento da sessão ativa pelo supervisor.
+		<-supervisorDone
+
+		if observerDone != nil {
+			<-observerDone
+		}
+	}()
 
 	fmt.Println()
 	fmt.Println("LinkPTT terminal")
 	fmt.Println("Type 'help' to see available commands.")
 	fmt.Println()
 
-	input := readTerminalInput(ctx)
+	input := readTerminalInput(consoleCtx)
 
 	for {
 		fmt.Print("linkptt> ")
 
 		select {
-		case <-ctx.Done():
+		case <-consoleCtx.Done():
 			return nil
 
-		case <-session.Done():
-			err := session.Err()
-			if err != nil && !errors.Is(err, application.ErrSessionClosed) {
-				return fmt.Errorf("session terminated: %w", err)
+		case <-supervisorDone:
+			if supervisorErr != nil {
+				return fmt.Errorf(
+					"connection supervisor: %w",
+					supervisorErr,
+				)
 			}
+
 			return nil
+
+		case update, ok := <-updates:
+			if !ok {
+				return errors.New("connection supervisor updates closed")
+			}
+
+			// Uma atualização intermediária pode ter sido substituída
+			// no canal. Portanto, verificamos diretamente a sessão atual.
+			if activeSession != nil {
+				select {
+				case <-activeSession.Done():
+					retireActiveSession()
+				default:
+				}
+			}
+
+			switch update.Status {
+			case application.ConnectionConnecting:
+				fmt.Printf(
+					"\n[connection] connecting (attempt %d)...\n",
+					update.Attempt,
+				)
+
+			case application.ConnectionDisconnected:
+				if update.Err != nil {
+					fmt.Printf(
+						"\n[connection] disconnected: %v\n",
+						update.Err,
+					)
+				}
+
+				if update.RetryIn > 0 {
+					fmt.Printf(
+						"[connection] retrying in %s\n",
+						update.RetryIn.Round(time.Millisecond),
+					)
+				}
+
+			case application.ConnectionConnected:
+				if update.Session == nil {
+					fmt.Println(
+						"\n[connection] received an empty session",
+					)
+					continue
+				}
+
+				if activeSession != nil &&
+					activeSession != update.Session {
+					retireActiveSession()
+				}
+
+				activeSession = update.Session
+
+				router.setSession(activeSession)
+
+				// Cada sessão tem seu próprio observador.
+				observerDone = make(chan struct{})
+
+				go func(session *application.Session, done chan struct{}) {
+					defer close(done)
+
+					observeSession(
+						session,
+						roomAudioBuffers,
+					)
+				}(activeSession, observerDone)
+
+				// A conexão ainda não está disponível para os comandos.
+				// Primeiro reconstruímos as participações nas salas.
+				if err := restoreDesiredRooms(
+					consoleCtx,
+					activeSession,
+					state,
+				); err != nil {
+					fmt.Printf(
+						"\n[connection] room restoration interrupted: %v\n",
+						err,
+					)
+
+					select {
+					case <-activeSession.Done():
+						retireActiveSession()
+					default:
+					}
+
+					continue
+				}
+
+				if !router.markReady(activeSession) {
+					fmt.Println(
+						"\n[connection] session became unavailable during restoration",
+					)
+
+					continue
+				}
+
+				fmt.Println(
+					"\n[connection] connected; session ready",
+				)
+			}
 
 		case result, ok := <-input:
 			if !ok || result.eof {
@@ -224,8 +390,8 @@ func runConsole(
 			}
 
 			quit, err := executeCommand(
-				ctx,
-				session,
+				consoleCtx,
+				router,
 				state,
 				fields,
 			)
@@ -238,6 +404,108 @@ func runConsole(
 				return nil
 			}
 		}
+	}
+}
+
+func restoreDesiredRooms(
+	ctx context.Context,
+	session *application.Session,
+	state *terminalState,
+) error {
+	if ctx == nil {
+		return application.ErrInvalidContext
+	}
+
+	if session == nil || state == nil ||
+		state.roomRegistry == nil {
+		return application.ErrSessionClosed
+	}
+
+	rooms := state.roomRegistry.List()
+
+	for _, room := range rooms {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+
+		case <-session.Done():
+			if err := session.Err(); err != nil {
+				return err
+			}
+
+			return application.ErrSessionClosed
+
+		default:
+		}
+
+		commandCtx, cancel := context.WithTimeout(
+			ctx,
+			commandTimeout,
+		)
+
+		joined, err := session.JoinRoom(
+			commandCtx,
+			room.roomID,
+		)
+
+		cancel()
+
+		if err != nil {
+			// Diferencia uma falha da conexão de uma falha
+			// individual de restauração da sala.
+			select {
+			case <-session.Done():
+				if sessionErr := session.Err(); sessionErr != nil {
+					return sessionErr
+				}
+
+				return application.ErrSessionClosed
+
+			default:
+			}
+
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+
+			fmt.Printf(
+				"\n[connection] could not restore room %s: %v\n",
+				room.roomID,
+				err,
+			)
+
+			// Mantemos a sala desejada. Uma futura reconexão
+			// tentará restaurá-la novamente.
+			continue
+		}
+
+		if err := state.roomRegistry.UpdateParticipant(joined); err != nil {
+			fmt.Printf(
+				"\n[connection] could not update room %s: %v\n",
+				room.roomID,
+				err,
+			)
+
+			continue
+		}
+
+		fmt.Printf(
+			"\n[connection] restored room %s (participant: %s)\n",
+			joined.RoomID,
+			joined.ParticipantID,
+		)
+	}
+
+	select {
+	case <-session.Done():
+		if err := session.Err(); err != nil {
+			return err
+		}
+
+		return application.ErrSessionClosed
+
+	default:
+		return nil
 	}
 }
 
@@ -277,7 +545,7 @@ func readTerminalInput(ctx context.Context) <-chan terminalInput {
 
 func executeCommand(
 	ctx context.Context,
-	session *application.Session,
+	session terminalSessionClient,
 	state *terminalState,
 	fields []string,
 ) (bool, error) {
@@ -378,12 +646,13 @@ func executeCommand(
 				marker = "*"
 			}
 
-			fmt.Printf(
-				" %s %s (participant: %s)",
-				marker,
-				room.roomID,
-				room.participantID,
-			)
+			fmt.Printf(" %s %s", marker, room.roomID)
+
+			if room.participantID == "" {
+				fmt.Print(" [pending restoration]")
+			} else {
+				fmt.Printf(" (participant: %s)", room.participantID)
+			}
 
 			if hasTransmittingRoom &&
 				transmittingRoom.roomID == room.roomID {
@@ -508,6 +777,12 @@ func executeCommand(
 				return false, fmt.Errorf(
 					"initialize lease renewal: %w",
 					err,
+				)
+			}
+
+			if room.participantID == "" {
+				return false, errors.New(
+					"room is waiting for connection restoration",
 				)
 			}
 
@@ -887,7 +1162,7 @@ func executeCommand(
 
 func sendSyntheticFrames(
 	ctx context.Context,
-	session *application.Session,
+	session terminalSessionClient,
 	state *terminalState,
 	count int,
 ) error {
@@ -951,7 +1226,7 @@ func sendSyntheticFrames(
 
 func releaseFloor(
 	ctx context.Context,
-	session *application.Session,
+	session terminalSessionClient,
 	state *terminalState,
 	room *terminalRoomState,
 ) error {
@@ -1030,7 +1305,7 @@ func releaseFloor(
 }
 
 func cleanupSession(
-	session *application.Session,
+	session terminalSessionClient,
 	state *terminalState,
 ) {
 	if state == nil {
@@ -1203,7 +1478,7 @@ func observeSession(
 
 func sendWaveSignal(
 	ctx context.Context,
-	session *application.Session,
+	session terminalSessionClient,
 	state *terminalState,
 	frequencyHz float64,
 ) error {
@@ -1285,7 +1560,7 @@ func sendWaveSignal(
 
 func sendMicrophone(
 	ctx context.Context,
-	session *application.Session,
+	session terminalSessionClient,
 	state *terminalState,
 	duration time.Duration,
 ) error {
@@ -1433,7 +1708,7 @@ func sendMicrophone(
 
 func sendEncodedAudioFrame(
 	ctx context.Context,
-	session *application.Session,
+	session terminalSessionClient,
 	state *terminalState,
 	payload []byte,
 	flags protocol.AudioFlags,
@@ -1536,7 +1811,7 @@ func observeFloorLease(keeper *application.FloorLeaseKeeper) {
 
 func startMicrophone(
 	ctx context.Context,
-	session *application.Session,
+	session terminalSessionClient,
 	state *terminalState,
 ) error {
 	room, roomErr := activeTerminalRoom(state)
@@ -1698,20 +1973,19 @@ func stopMicrophone(
 }
 
 func runAudioPlayback(
-	session *application.Session,
+	ctx context.Context,
 	playback *application.RoomAudioPlayback,
 	roomAudioBuffers *application.RoomAudioJitterBuffers,
 ) {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 
-	// 48 kHz, mono, 20 ms = 960 samples.
 	silenceSamples := opusaudio.DefaultSampleRate / 50 *
 		opusaudio.DefaultChannels
 
 	for {
 		select {
-		case <-session.Done():
+		case <-ctx.Done():
 			return
 
 		case <-ticker.C:
@@ -1727,6 +2001,56 @@ func runAudioPlayback(
 					err,
 				)
 			}
+		}
+	}
+}
+
+// resetTerminalConnectionState encerra recursos que pertencem
+// exclusivamente à conexão perdida.
+//
+// Nenhum frame de áudio pendente é reenviado.
+func resetTerminalConnectionState(state *terminalState) {
+	if state == nil {
+		return
+	}
+
+	// Interrompe imediatamente a captura do microfone.
+	if run := state.microphone; run != nil {
+		if run.cancel != nil {
+			run.cancel()
+		}
+
+		// Aguarda a captura e o transmissor terminarem antes
+		// de permitir uma nova sessão.
+		<-run.done
+
+		state.microphone = nil
+	}
+
+	rooms := state.roomRegistry.List()
+
+	// Para as renovações e invalida IDs de participantes e leases.
+	state.roomRegistry.ResetConnection()
+
+	// Descarta áudio recebido da conexão anterior.
+	// Descarta áudio recebido da conexão anterior.
+	if state.roomAudioBuffers != nil {
+		for _, room := range rooms {
+			state.roomAudioBuffers.Remove(room.roomID)
+		}
+	}
+
+	// Descarta decoders e recursos de playback das salas.
+	if state.roomAudioPlayback != nil {
+		for _, room := range rooms {
+			state.roomAudioPlayback.RemoveRoom(room.roomID)
+		}
+	}
+
+	// Descarta decoders e recursos de playback das salas.
+	if state.roomAudioPlayback != nil {
+		for _, room := range rooms {
+			state.roomAudioPlayback.RemoveRoom(room.roomID)
 		}
 	}
 }

@@ -29,6 +29,24 @@ var (
 	ErrUnsupportedMessageType = errors.New(
 		"terminal: unsupported transport message type",
 	)
+	ErrInvalidSessionOptions = errors.New(
+		"terminal: invalid session options",
+	)
+	ErrHeartbeatFailed = errors.New(
+		"terminal: heartbeat failed",
+	)
+	ErrMissingSessionFactory = errors.New(
+		"terminal: missing session factory",
+	)
+	ErrInvalidConnectionSupervisorOptions = errors.New(
+		"terminal: invalid connection supervisor options",
+	)
+	ErrConnectionSupervisorAlreadyStarted = errors.New(
+		"terminal: connection supervisor already started",
+	)
+	ErrMissingSession = errors.New(
+		"terminal: session factory returned nil session",
+	)
 )
 
 type RemoteError struct {

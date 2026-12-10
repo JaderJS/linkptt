@@ -229,3 +229,59 @@ func (r *terminalRoomRegistry) List() []*terminalRoomState {
 
 	return result
 }
+
+// UpdateParticipant atualiza a identidade da participação
+// após a reconexão.
+//
+// A sala precisa continuar registrada como desejada.
+func (r *terminalRoomRegistry) UpdateParticipant(
+	joined protocol.RoomJoined,
+) error {
+	if r == nil ||
+		strings.TrimSpace(joined.RoomID) != joined.RoomID ||
+		joined.RoomID == "" ||
+		strings.TrimSpace(joined.ParticipantID) != joined.ParticipantID ||
+		joined.ParticipantID == "" {
+		return errInvalidTerminalRoom
+	}
+
+	room, exists := r.rooms[joined.RoomID]
+	if !exists {
+		return errTerminalRoomNotJoined
+	}
+
+	room.participantID = joined.ParticipantID
+	room.leaseID = ""
+	room.leaseKeeper = nil
+
+	// Novo participante: inicia uma nova sequência de áudio.
+	room.sequence = 0
+	room.audioTimestamp = 0
+	room.suppressedFrames = 0
+
+	return nil
+}
+
+// ResetConnection invalida os dados pertencentes à conexão anterior,
+// preservando a lista de salas desejadas e a sala selecionada.
+func (r *terminalRoomRegistry) ResetConnection() {
+	if r == nil {
+		return
+	}
+
+	for _, room := range r.rooms {
+		if room.leaseKeeper != nil {
+			room.leaseKeeper.Stop()
+		}
+
+		room.participantID = ""
+		room.leaseID = ""
+		room.leaseKeeper = nil
+
+		room.sequence = 0
+		room.audioTimestamp = 0
+		room.suppressedFrames = 0
+	}
+
+	r.transmittingRoomID = ""
+}

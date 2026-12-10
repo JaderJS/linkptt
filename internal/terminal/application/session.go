@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/JaderJS/linkptt/internal/terminal/ports"
 	"github.com/JaderJS/linkptt/pkg/protocol"
@@ -23,34 +24,46 @@ type controlResponse struct {
 
 type Session struct {
 	transport ports.Transport
+	options   SessionOptions
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	sequence atomic.Uint64
 
-	mu          sync.Mutex
-	pending     map[string]chan controlResponse
-	terminalErr error
-	closeErr    error
-	closeOnce   sync.Once
+	mu           sync.Mutex
+	pending      map[string]chan controlResponse
+	terminalErr  error
+	heartbeatErr error
+	closing      bool
 
 	events      chan protocol.ControlMessage
 	audioFrames chan protocol.AudioFrame
 	done        chan struct{}
+
+	heartbeatWG        sync.WaitGroup
+	transportCloseOnce sync.Once
+	closeErr           error
 }
 
-func NewSession(
-	transport ports.Transport,
-) (*Session, error) {
+func NewSession(transport ports.Transport) (*Session, error) {
+	return NewSessionWithOptions(transport, SessionOptions{})
+}
+
+func NewSessionWithOptions(transport ports.Transport, options SessionOptions) (*Session, error) {
 	if transport == nil {
 		return nil, ErrMissingTransport
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	options, err := normalizeSessionOptions(options)
+	if err != nil {
+		return nil, err
+	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	session := &Session{
 		transport:   transport,
+		options:     options,
 		ctx:         ctx,
 		cancel:      cancel,
 		pending:     make(map[string]chan controlResponse),
@@ -59,8 +72,16 @@ func NewSession(
 		done:        make(chan struct{}),
 	}
 
+	heartbeater, supportHeartbeat := transport.(ports.Heartbeater)
+	if supportHeartbeat {
+		session.heartbeatWG.Add(1)
+	}
+
 	go session.readLoop()
 
+	if supportHeartbeat {
+		go session.heartbeatLoop(heartbeater)
+	}
 	return session, nil
 }
 
@@ -85,6 +106,60 @@ func (s *Session) Err() error {
 	defer s.mu.Unlock()
 
 	return s.terminalErr
+}
+
+func (s *Session) heartbeatLoop(
+	heartbeater ports.Heartbeater,
+) {
+	defer s.heartbeatWG.Done()
+
+	ticker := time.NewTicker(s.options.HeartbeatInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(
+				s.ctx,
+				s.options.HeartbeatTimeout,
+			)
+
+			err := heartbeater.Ping(pingCtx)
+
+			cancel()
+
+			if err == nil {
+				continue
+			}
+
+			s.mu.Lock()
+
+			// Um encerramento solicitado pelo usuário não deve
+			// ser interpretado como falha de heartbeat.
+			if s.closing || s.ctx.Err() != nil {
+				s.mu.Unlock()
+				return
+			}
+
+			if s.heartbeatErr == nil {
+				s.heartbeatErr = fmt.Errorf(
+					"%w: %w",
+					ErrHeartbeatFailed,
+					err,
+				)
+			}
+
+			s.mu.Unlock()
+
+			s.cancel()
+			_ = s.closeTransport()
+
+			return
+		}
+	}
 }
 
 // Request envia uma mensagem de controle e aguarda uma resposta correlacionada.
@@ -228,12 +303,22 @@ func (s *Session) Close() error {
 		return nil
 	}
 
-	s.closeOnce.Do(func() {
-		s.cancel()
-		s.closeErr = s.transport.Close()
-	})
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+
+	s.cancel()
+	s.closeTransport()
 
 	<-s.done
+
+	return s.closeErr
+}
+
+func (s *Session) closeTransport() error {
+	s.transportCloseOnce.Do(func() {
+		s.closeErr = s.transport.Close()
+	})
 
 	return s.closeErr
 }
@@ -255,11 +340,24 @@ func (s *Session) readLoop() {
 	var terminalErr error
 
 	defer func() {
+		// Interrompe o heartbeat caso o leitor termine por
+		// qualquer motivo: desconexão, erro de protocolo ou Close.
+		s.cancel()
+
+		// Garante que não deixaremos a goroutine de heartbeat ativa.
+		s.heartbeatWG.Wait()
+
+		s.mu.Lock()
+
+		// O erro do heartbeat tem prioridade sobre o erro de leitura
+		// provocado pelo fechamento da conexão após o Ping falhar.
+		if s.heartbeatErr != nil {
+			terminalErr = s.heartbeatErr
+		}
+
 		if terminalErr == nil {
 			terminalErr = ErrSessionClosed
 		}
-
-		s.mu.Lock()
 
 		s.terminalErr = terminalErr
 

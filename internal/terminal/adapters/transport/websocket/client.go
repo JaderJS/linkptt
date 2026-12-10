@@ -190,4 +190,30 @@ func (c *Client) CloseNow() error {
 	return c.conn.CloseNow()
 }
 
+func (c *Client) Ping(ctx context.Context) error {
+	if c == nil || c.conn == nil {
+		return ErrClientUnavailable
+	}
+	if ctx == nil {
+		return ErrInvalidContext
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	c.writeMu.Lock()
+	closed := c.closed
+	c.writeMu.Unlock()
+
+	if closed {
+		return ErrClientUnavailable
+	}
+
+	if err := c.conn.Ping(ctx); err != nil {
+		return fmt.Errorf("websocket ping: %w", err)
+	}
+	return nil
+}
+
 var _ terminalports.Transport = (*Client)(nil)
+var _ terminalports.Heartbeater = (*Client)(nil)

@@ -457,3 +457,131 @@ func TestSessionCloseUnblocksPendingRequest(t *testing.T) {
 		t.Fatal("pending request was not released")
 	}
 }
+
+type fakeHeartbeatTransport struct {
+	*fakeTransport
+
+	pingCalls chan struct{}
+	pingFunc  func(context.Context) error
+}
+
+func newFakeHeartbeatTransport(
+	pingFunc func(context.Context) error,
+) *fakeHeartbeatTransport {
+	return &fakeHeartbeatTransport{
+		fakeTransport: newFakeTransport(),
+		pingCalls:     make(chan struct{}, 16),
+		pingFunc:      pingFunc,
+	}
+}
+
+func (f *fakeHeartbeatTransport) Ping(
+	ctx context.Context,
+) error {
+	select {
+	case f.pingCalls <- struct{}{}:
+	default:
+	}
+
+	if f.pingFunc != nil {
+		return f.pingFunc(ctx)
+	}
+
+	return nil
+}
+
+func TestSessionHeartbeatRunsPeriodically(t *testing.T) {
+	transport := newFakeHeartbeatTransport(nil)
+
+	session, err := NewSessionWithOptions(
+		transport,
+		SessionOptions{
+			HeartbeatInterval: 10 * time.Millisecond,
+			HeartbeatTimeout:  100 * time.Millisecond,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	for i := 0; i < 2; i++ {
+		select {
+		case <-transport.pingCalls:
+			// Ping executado.
+
+		case <-session.Done():
+			t.Fatalf(
+				"session ended unexpectedly: %v",
+				session.Err(),
+			)
+
+		case <-time.After(time.Second):
+			t.Fatal("heartbeat was not executed")
+		}
+	}
+
+	select {
+	case <-session.Done():
+		t.Fatalf(
+			"session ended unexpectedly: %v",
+			session.Err(),
+		)
+
+	default:
+	}
+}
+func TestSessionHeartbeatFailureClosesSession(t *testing.T) {
+	pingErr := errors.New("pong timeout")
+
+	transport := newFakeHeartbeatTransport(
+		func(context.Context) error {
+			return pingErr
+		},
+	)
+
+	session, err := NewSessionWithOptions(
+		transport,
+		SessionOptions{
+			HeartbeatInterval: 5 * time.Millisecond,
+			HeartbeatTimeout:  100 * time.Millisecond,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-session.Done():
+		// Sessão encerrada.
+
+	case <-time.After(2 * time.Second):
+		t.Fatal("session did not close after heartbeat failure")
+	}
+
+	if err := session.Err(); !errors.Is(err, ErrHeartbeatFailed) {
+		t.Fatalf(
+			"expected ErrHeartbeatFailed, got %v",
+			err,
+		)
+	}
+
+	if err := session.Err(); !errors.Is(err, pingErr) {
+		t.Fatalf(
+			"expected original ping error, got %v",
+			err,
+		)
+	}
+
+	select {
+	case <-transport.closed:
+		// Transporte fechado.
+
+	default:
+		t.Fatal("transport was not closed")
+	}
+
+	if err := session.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+}

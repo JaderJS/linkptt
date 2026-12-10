@@ -176,3 +176,96 @@ func TestTerminalRoomRegistryCannotRemoveTransmittingRoom(t *testing.T) {
 		)
 	}
 }
+
+func TestTerminalRoomRegistryResetAndRestoreConnection(t *testing.T) {
+	registry := newTerminalRoomRegistry()
+
+	for _, roomID := range []string{"room-a", "room-b"} {
+		_, err := registry.Add(protocol.RoomJoined{
+			RoomID:        roomID,
+			ParticipantID: "old-" + roomID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := registry.Select("room-a"); err != nil {
+		t.Fatal(err)
+	}
+
+	roomA, _ := registry.Get("room-a")
+	roomA.leaseID = "old-lease"
+	roomA.sequence = 100
+	roomA.audioTimestamp = 96000
+	roomA.suppressedFrames = 10
+
+	if err := registry.SetTransmitting("room-a"); err != nil {
+		t.Fatal(err)
+	}
+
+	registry.ResetConnection()
+
+	if len(registry.List()) != 2 {
+		t.Fatal("desired rooms should survive connection reset")
+	}
+
+	if _, transmitting := registry.Transmitting(); transmitting {
+		t.Fatal("transmitting state should be cleared")
+	}
+
+	if roomA.participantID != "" ||
+		roomA.leaseID != "" ||
+		roomA.leaseKeeper != nil {
+		t.Fatal("old participant and lease state should be cleared")
+	}
+
+	if roomA.sequence != 0 ||
+		roomA.audioTimestamp != 0 ||
+		roomA.suppressedFrames != 0 {
+		t.Fatal("audio position should be reset for the new participant")
+	}
+
+	active, err := registry.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if active.roomID != "room-a" {
+		t.Fatalf(
+			"active room = %s, want room-a",
+			active.roomID,
+		)
+	}
+
+	// Simula o reingresso com uma nova identidade.
+	if err := registry.UpdateParticipant(protocol.RoomJoined{
+		RoomID:        "room-a",
+		ParticipantID: "new-participant-a",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := registry.UpdateParticipant(protocol.RoomJoined{
+		RoomID:        "room-b",
+		ParticipantID: "new-participant-b",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if roomA.participantID != "new-participant-a" {
+		t.Fatalf(
+			"participant ID = %s, want new-participant-a",
+			roomA.participantID,
+		)
+	}
+
+	active, err = registry.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if active.roomID != "room-a" {
+		t.Fatal("restoring participants should preserve active room")
+	}
+}
