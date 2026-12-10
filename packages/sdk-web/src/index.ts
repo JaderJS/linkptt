@@ -71,3 +71,17 @@ export type {
   WebSocketMessageEventLike,
   WebSocketOpenEventLike,
 } from './transport/websocket-types.js';
+
+export {
+  LibOpusDecoder,
+  createLibOpusDecoder,
+  type LibOpusDecoderOptions,
+} from './audio/libopus-decoder.js'
+
+export {
+  BrowserAudioPlayer,
+  type BrowserAudioPlayerOptions,
+  type BrowserAudioPlayerSnapshot,
+  type BrowserAudioPlayerStatus,
+  type BrowserAudioPlayerEvents,
+} from './audio/browser-audio-player.js'

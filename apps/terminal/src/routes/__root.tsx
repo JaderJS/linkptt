@@ -2,6 +2,7 @@ import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanStackDevtools } from '@tanstack/react-devtools'
 
+import { LinkPTTProvider } from '#/lib/linkptt/linkptt.provider'
 import appCss from '../styles.css?url'
 
 export const Route = createRootRoute({
@@ -30,12 +31,14 @@ export const Route = createRootRoute({
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="pt-BR">
       <head>
         <HeadContent />
       </head>
       <body>
-        {children}
+        <LinkPTTProvider>
+          {children}
+        </LinkPTTProvider>
         <TanStackDevtools
           config={{
             position: 'bottom-right',

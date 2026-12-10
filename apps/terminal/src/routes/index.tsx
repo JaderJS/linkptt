@@ -1,14 +1,402 @@
+import { useState, type FormEvent } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
+import {
+  LogOut,
+  Radio,
+  RefreshCw,
+  Wifi,
+  WifiOff,
+  Volume2, VolumeX
+} from 'lucide-react'
 
-export const Route = createFileRoute('/')({ component: Home })
+import { useBrowserAudio } from '#/lib/linkptt/use.browser.audio'
+import { Button } from '@/components/ui/button'
+import { useLinkPTT } from '#/lib/linkptt/linkptt.provider'
+import { usePushToTalk } from '#/lib/linkptt/use.push.to.talk'
 
-function Home() {
+export const Route = createFileRoute('/')({
+  component: TerminalPage,
+})
+
+const connectionLabels = {
+  idle: 'Aguardando inicialização',
+  connecting: 'Conectando',
+  connected: 'Conectado',
+  reconnecting: 'Reconectando',
+  stopped: 'Desconectado',
+} as const
+
+const roomLabels = {
+  desired: 'Aguardando conexão',
+  joining: 'Entrando na sala',
+  joined: 'Conectado à sala',
+  leaving: 'Saindo da sala',
+  failed: 'Falha na operação',
+} as const
+
+function TerminalPage() {
+
+  const browserAudio = useBrowserAudio()
+
+  const ptt = usePushToTalk()
+
+  const {
+    connection,
+    rooms,
+    error,
+    joinRoom,
+    leaveRoom,
+  } = useLinkPTT()
+
+  const [roomId, setRoomId] = useState('')
+  const [busyRoomId, setBusyRoomId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const connected = connection.status === 'connected'
+
+  async function handleJoin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    const normalizedRoomId = roomId.trim()
+
+    if (!normalizedRoomId || !connected) return
+
+    setBusyRoomId(normalizedRoomId)
+    setActionError(null)
+
+    try {
+      await joinRoom(normalizedRoomId)
+      setRoomId('')
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : String(cause),
+      )
+    } finally {
+      setBusyRoomId(null)
+    }
+  }
+
+  async function handleLeave(targetRoomId: string) {
+    setBusyRoomId(targetRoomId)
+    setActionError(null)
+
+    try {
+      await leaveRoom(targetRoomId)
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : String(cause),
+      )
+    } finally {
+      setBusyRoomId(null)
+    }
+  }
+
   return (
-    <div className="p-8">
-      <h1 className="text-4xl font-bold">Welcome to TanStack Start</h1>
-      <p className="mt-4 text-lg">
-        Edit <code>src/routes/index.tsx</code> to get started.
-      </p>
-    </div>
+    <main className="min-h-screen bg-background">
+      <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6 md:p-10">
+
+        <header className="flex items-center justify-between">
+
+          <Button
+            variant={
+              browserAudio.state.status === 'playing'
+                ? 'secondary'
+                : 'outline'
+            }
+            disabled={!browserAudio.ready}
+            onClick={() => {
+              if (browserAudio.state.status === 'playing') {
+                void browserAudio.stopAudio()
+              } else {
+                void browserAudio.enableAudio()
+              }
+            }}
+          >
+            {browserAudio.state.status === 'playing'
+              ? <Volume2 />
+              : <VolumeX />}
+
+            {browserAudio.state.status === 'playing'
+              ? 'Áudio ativado'
+              : 'Ativar áudio'}
+          </Button>
+
+          <div className="flex items-center gap-3">
+            <div className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+              <Radio className="size-6" />
+            </div>
+
+            <div>
+              <h1 className="text-xl font-bold tracking-tight">
+                LinkPTT Terminal
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                Comunicação Push-to-Talk
+              </p>
+            </div>
+          </div>
+        </header>
+
+        <section className="rounded-xl border bg-card p-5">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div
+                className={[
+                  'flex size-10 items-center justify-center rounded-full',
+                  connected
+                    ? 'bg-green-500/10 text-green-600'
+                    : 'bg-muted text-muted-foreground',
+                ].join(' ')}
+              >
+                {connected
+                  ? <Wifi className="size-5" />
+                  : <WifiOff className="size-5" />}
+              </div>
+
+              <div>
+                <p className="font-medium">
+                  Conexão com o servidor
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {connectionLabels[connection.status]}
+                </p>
+              </div>
+            </div>
+
+            {connection.status === 'reconnecting' && (
+              <div className="text-right text-sm text-muted-foreground">
+                <p>Tentativa {connection.attempt}</p>
+                <p>
+                  Nova tentativa em{' '}
+                  {Math.ceil(connection.retryInMs / 1000)}s
+                </p>
+              </div>
+            )}
+
+            {connection.status === 'connecting' && (
+              <RefreshCw className="size-5 animate-spin text-muted-foreground" />
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
+            <span>
+              Frames recebidos: {browserAudio.state.receivedFrames}
+            </span>
+
+            <span>
+              Frames reproduzidos: {browserAudio.state.playedFrames}
+            </span>
+
+            <span>
+              Frames descartados: {browserAudio.state.droppedFrames}
+            </span>
+
+            <span>
+              Frames no buffer: {browserAudio.state.bufferedFrames}
+            </span>
+          </div>
+
+          {browserAudio.error && (
+            <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+              {browserAudio.error.message}
+            </p>
+          )}
+
+          {error && (
+            <p className="mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+              {error.message}
+            </p>
+          )}
+        </section>
+
+        <section className="flex flex-col gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">
+              Entrar em uma sala
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              Informe o identificador da sala que deseja acessar.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleJoin}
+            className="flex flex-col gap-3 sm:flex-row"
+          >
+            <input
+              value={roomId}
+              onChange={(event) => setRoomId(event.target.value)}
+              placeholder="ID da sala"
+              disabled={!connected || busyRoomId !== null}
+              className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            />
+
+            <Button
+              type="submit"
+              disabled={
+                !connected ||
+                !roomId.trim() ||
+                busyRoomId !== null ||
+                rooms.some((room) => room.roomId === roomId.trim())
+              }
+            >
+              <Radio />
+              Entrar na sala
+            </Button>
+          </form>
+
+          {actionError && (
+            <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+              {actionError}
+            </p>
+          )}
+        </section>
+
+        <section className="flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">
+                Minhas salas
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {rooms.length}{' '}
+                {rooms.length === 1 ? 'sala registrada' : 'salas registradas'}
+              </p>
+            </div>
+          </div>
+
+          {rooms.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-10 text-center">
+              <div className="flex size-12 items-center justify-center rounded-full bg-muted">
+                <Radio className="size-6 text-muted-foreground" />
+              </div>
+
+              <div>
+                <p className="font-medium">Nenhuma sala adicionada</p>
+                <p className="text-sm text-muted-foreground">
+                  Entre em uma sala para começar.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="grid gap-3">
+              {rooms.map((room) => (
+                <article
+                  key={room.roomId}
+                  className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">
+                      Sala {room.roomId}
+                    </p>
+
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {roomLabels[room.status]}
+                    </p>
+
+                    {room.participantId && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Participante: {room.participantId}
+                      </p>
+                    )}
+
+                    {room.error instanceof Error && (
+                      <p className="mt-2 text-sm text-destructive">
+                        {room.error.message}
+                      </p>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    size="lg"
+                    variant={
+                      ptt.activeRoomId === room.roomId &&
+                        ptt.status === 'transmitting'
+                        ? 'destructive'
+                        : 'secondary'
+                    }
+                    className="touch-none select-none"
+                    disabled={
+                      !connected ||
+                      room.status !== 'joined' ||
+                      (ptt.activeRoomId !== null &&
+                        ptt.activeRoomId !== room.roomId) ||
+                      ptt.status === 'releasing'
+                    }
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return
+
+                      event.currentTarget.setPointerCapture(event.pointerId)
+
+                      void ptt.press(room.roomId)
+                    }}
+                    onPointerUp={() => {
+                      void ptt.release(room.roomId)
+                    }}
+                    onPointerCancel={() => {
+                      void ptt.release(room.roomId)
+                    }}
+                    onLostPointerCapture={() => {
+                      void ptt.release(room.roomId)
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        (event.key === ' ' || event.key === 'Enter') &&
+                        !event.repeat
+                      ) {
+                        event.preventDefault()
+                        void ptt.press(room.roomId)
+                      }
+                    }}
+                    onKeyUp={(event) => {
+                      if (event.key === ' ' || event.key === 'Enter') {
+                        event.preventDefault()
+                        void ptt.release(room.roomId)
+                      }
+                    }}
+                    onBlur={() => {
+                      void ptt.release(room.roomId)
+                    }}
+                    onContextMenu={(event) => event.preventDefault()}
+                  >
+                    <Radio className="size-5" />
+
+                    {ptt.activeRoomId === room.roomId
+                      ? {
+                        requesting: 'Solicitando transmissão...',
+                        starting: 'Abrindo microfone...',
+                        transmitting: 'Transmitindo — solte para encerrar',
+                        releasing: 'Liberando transmissão...',
+                        failed: 'Falha na transmissão',
+                        idle: 'Segure para falar',
+                      }[ptt.status]
+                      : 'Segure para falar'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      busyRoomId !== null ||
+                      room.status === 'leaving'
+                    }
+                    onClick={() => void handleLeave(room.roomId)}
+                  >
+                    <LogOut />
+                    Sair
+                  </Button>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+        {ptt.error && (
+          <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+            {ptt.error.message}
+          </p>
+        )}
+
+      </div>
+    </main>
   )
 }
