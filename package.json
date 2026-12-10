@@ -2,6 +2,7 @@
   "name": "linkptt",
   "private": true,
   "workspaces": [
-    "apps/*"
+    "apps/*",
+    "packages/*"
   ]
 }

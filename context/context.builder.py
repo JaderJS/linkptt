@@ -38,7 +38,8 @@ EXCLUDED_DIRS = {
     "__pycache__", ".venv", "venv",
     "target", ".pytest_cache", "context",".data",
     # "apps",
-    "cmd","bin","contracts","docs","internal","migrations","pkg","tmp"
+    # "packages"
+    # "cmd","bin","contracts","docs","internal","migrations","pkg","tmp"
 }
 
 EXCLUDED_PATTERNS = (

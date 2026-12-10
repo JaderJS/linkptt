@@ -35,6 +35,31 @@
         "vite": "^8.0.0",
       },
     },
+    "packages/protocol": {
+      "name": "@linkptt/protocol",
+      "version": "0.1.0",
+      "devDependencies": {
+        "typescript": "^6.0.2",
+      },
+    },
+    "packages/sdk": {
+      "name": "@linkptt/sdk",
+      "version": "0.5.0",
+      "devDependencies": {
+        "typescript": "^6.0.2",
+      },
+    },
+    "packages/sdk-web": {
+      "name": "@linkptt/sdk-web",
+      "version": "0.3.0",
+      "dependencies": {
+        "@linkptt/protocol": "workspace:*",
+        "@linkptt/sdk": "workspace:*",
+      },
+      "devDependencies": {
+        "typescript": "^6.0.2",
+      },
+    },
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@7.29.7", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.7", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw=="],
@@ -126,6 +151,12 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@linkptt/dashboard": ["@linkptt/dashboard@workspace:apps/dashboard"],
+
+    "@linkptt/protocol": ["@linkptt/protocol@workspace:packages/protocol"],
+
+    "@linkptt/sdk": ["@linkptt/sdk@workspace:packages/sdk"],
+
+    "@linkptt/sdk-web": ["@linkptt/sdk-web@workspace:packages/sdk-web"],
 
     "@modelcontextprotocol/core": ["@modelcontextprotocol/core@2.4.0", "", { "dependencies": { "zod": "^4.2.0" } }, "sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q=="],
 

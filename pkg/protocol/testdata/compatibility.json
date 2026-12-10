@@ -1,0 +1,21 @@
+{
+  "control": {
+    "encoded": "{\"version\":1,\"type\":\"ptt.request\",\"request_id\":\"request-001\",\"payload\":{\"room_id\":\"room-001\"}}"
+  },
+  "audio_v1": {
+    "hex": "4c505454010100010000002a000003c0000401020304",
+    "room_id": "",
+    "flags": 1,
+    "sequence": 42,
+    "timestamp": 960,
+    "payload_hex": "01020304"
+  },
+  "audio_v2": {
+    "hex": "4c505454020100010000002a000003c0000408726f6f6d2d30303101020304",
+    "room_id": "room-001",
+    "flags": 1,
+    "sequence": 42,
+    "timestamp": 960,
+    "payload_hex": "01020304"
+  }
+}

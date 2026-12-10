@@ -1,0 +1,25 @@
+{
+  "name": "@linkptt/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-independent TypeScript contracts and codecs for the LinkPTT wire protocol.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.2"
+  }
+}
