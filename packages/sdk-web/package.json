@@ -1,9 +1,9 @@
 {
   "name": "@linkptt/sdk-web",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
-  "description": "Browser WebSocket control and binary Opus transport adapter for the framework-independent LinkPTT SDK.",
+  "description": "Browser microphone capture, Opus encoding and WebSocket adapters for the framework-independent LinkPTT SDK.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -18,7 +18,8 @@
   ],
   "dependencies": {
     "@linkptt/sdk": "workspace:*",
-    "@linkptt/protocol": "workspace:*"
+    "@linkptt/protocol": "workspace:*",
+    "libopus-wasm": "^0.4.1"
   },
   "devDependencies": {
     "typescript": "^6.0.2"

@@ -1,21 +1,20 @@
 # @linkptt/sdk-web
 
-Browser WebSocket adapter for the framework-independent `@linkptt/sdk`.
+Browser platform adapters for the framework-independent `@linkptt/sdk`.
 
 ## Responsibilities
 
-- Creates one browser WebSocket connection for each transport instance.
-- Sends LinkPTT control messages as WebSocket **text** frames.
-- Decodes inbound text frames through an injected codec backed by `@linkptt/protocol`.
-- Supports typed Opus binary send/receive with an injected `AudioFrameCodec`; the raw `onBinary()` diagnostic hook remains available.
-- Reports close code/reason to the SDK so `ConnectionSupervisor` can reconnect with a fresh client and transport.
-- Supports connection cancellation, payload size limits and deterministic socket injection in tests.
+- Browser WebSocket control messages and binary Opus frames.
+- Microphone capture through `getUserMedia` and `AudioWorklet`.
+- Mono PCM framing at 48 kHz, 20 ms / 960 samples.
+- Raw Opus encoding through `libopus-wasm` (WASM).
+- `AudioPublisher`, which gates microphone publishing with the current SDK floor lease and emits LinkPTT V2 audio frames.
 
-This package intentionally does not implement application heartbeat, Opus encoding/decoding, microphone capture or audio playback. Browser JavaScript cannot originate WebSocket protocol Ping frames; application-level heartbeat requires a matching Go server protocol change before it can be enabled.
+The package intentionally does not contain UI components or depend on React/TanStack.
 
-## Workspace setup
+## Install and validate
 
-The monorepo root must include `packages/*` in Bun workspaces. Place this folder at `packages/sdk-web` next to `packages/sdk` and `packages/protocol`.
+The monorepo root must include `packages/*` in Bun workspaces.
 
 ```bash
 bun install
@@ -24,123 +23,86 @@ bun --filter @linkptt/sdk-web test
 bun --filter @linkptt/sdk-web build
 ```
 
-## Connect to the Go server
+`libopus-wasm` is loaded dynamically only when `createLibOpusEncoder()` is called, so control-only clients do not initialize the WASM module.
+
+The encoder is recreated between independent PTT transmissions because the published `OpusEncoderHandle` in `libopus-wasm@0.4.1` does not expose a `reset()` method. The adapter preserves the LinkPTT mono/48 kHz settings when it creates the replacement handle.
+
+## Microphone publishing
+
+Create the SDK control, floor and audio services using the WebSocket adapter, then compose the browser microphone and Opus encoder after the user has granted the floor:
 
 ```ts
-import { LinkPTTClient, ConnectionSupervisor } from '@linkptt/sdk'
-import { WebSocketControlTransport, createControlMessageCodec } from '@linkptt/sdk-web'
-import {
-  encodeControlMessage,
-  decodeControlMessage,
-  CURRENT_PROTOCOL_VERSION,
-} from '@linkptt/protocol'
+import { AudioPublisher, BrowserMicrophoneCapture, createLibOpusEncoder } from '@linkptt/sdk-web'
 
-const codec = createControlMessageCodec({
-  protocolVersion: CURRENT_PROTOCOL_VERSION,
-  encodeControlMessage,
-  decodeControlMessage,
+// `audio` is the AudioTransmissionService from @linkptt/sdk.
+const encoder = await createLibOpusEncoder({
+  sampleRate: 48_000,
+  channels: 1,
+  frameSize: 960,
+  bitrate: 32_000,
+  dtx: true,
 })
 
-const supervisor = new ConnectionSupervisor({
-  createClient: () => new LinkPTTClient({
-    transport: new WebSocketControlTransport({
-      endpoint: 'wss://linkptt.example.com/ws',
-      codec,
-    }),
-  }),
+const publisher = new AudioPublisher({
+  capture: new BrowserMicrophoneCapture(),
+  encoder,
+  transmission: audio,
 })
 
-const running = supervisor.start()
+// Call from a user gesture, and only after floor.requestFloor(roomId) is granted.
+await publisher.start(roomId)
+
+// On PTT release, finalize the last talkspurt packet while the lease is valid.
+await publisher.stop()
+
+// On application teardown, release browser and WASM resources.
+await publisher.dispose()
 ```
 
-The browser adapter always writes control envelopes as text frames. The Go server interprets binary frames as audio. The protocol package remains the single source of truth for encoding and validation.
+`AudioPublisher.start()` refuses to open the microphone unless the current `AudioTransmissionService` state has a valid lease for that exact room. If the lease is lost or the WebSocket reconnects, it stops capture and discards pending media immediately. It never retries or queues old audio.
 
-## Live Go server smoke test
+The publisher uses a one-packet look-behind, matching the Go terminal transmitter: it sets `TALKSPURT_START` on the first packet and `TALKSPURT_END` on the last. Sequence numbers advance only for emitted packets; the 48 kHz RTP-style timestamp advances by 960 for every captured PCM frame, including DTX-suppressed silence. Empty Opus output is treated as DTX, not sent as an invalid LinkPTT packet.
 
-Version `0.2.0` adds an opt-in smoke test that exercises the real HTTP and WebSocket endpoints. It creates a disposable room, connects the SDK, joins, requests the floor, releases it, leaves and closes the room.
+`AudioPublisher` owns the supplied capture and encoder instances. Dispose the publisher to stop microphone tracks, close its `AudioContext`, release the Opus WASM encoder and remove subscriptions.
 
-The test requires a running Go server with a working PostgreSQL database and applied migrations. It does not run as part of the ordinary unit-test command.
+### Browser requirements
 
-```bash
-LINKPTT_TEST_API_BASE_URL=http://127.0.0.1:8080 \
-LINKPTT_TEST_WS_URL=ws://127.0.0.1:8080/ws \
-  bun --filter @linkptt/sdk-web test:live
-```
+- `getUserMedia`, Web Audio, `AudioWorklet`, and WebAssembly must be available.
+- Microphone capture requires a secure context (HTTPS or localhost) and user permission.
+- The browser `AudioContext` must run at 48 kHz. The context resamples the microphone input to that rate; the worklet then downmixes it to mono.
+- The worklet module is created from a Blob URL. A restrictive Content Security Policy must allow Blob-backed worklet scripts (`blob:` in the relevant script/worklet policy).
+- Start capture from a user interaction so browsers can resume a suspended `AudioContext`.
 
-For a deployed instance, use the HTTPS base URL and its matching WSS endpoint. Run this only against an environment where the test client is allowed to create and close rooms. The test does not send any audio frames.
+## Audio parameters
 
-## Binary frames
+The defaults mirror `internal/terminal/adapters/audio/opus` in Go:
 
-The Go server multiplexes control text frames and Opus binary frames on the same WebSocket. `WebSocketControlTransport` keeps text request/response correlation separate from binary media. When configured with `AudioFrameCodec`, it exposes decoded Opus frames through the `AudioTransport` port. `onBinary()` remains available for raw diagnostics.
+| Parameter | Value |
+|---|---:|
+| Sample rate | 48,000 Hz |
+| Channels | 1 (mono) |
+| Frame duration | 20 ms |
+| Samples per frame | 960 |
+| Opus application | VoIP |
+| Bitrate | 32 kbit/s |
+| DTX | enabled |
 
-## Lifecycle notes
+The `libopus-wasm` encoder produces raw Opus packets. `createAudioFrameCodec()` from this package still delegates the LinkPTT V1/V2 binary envelope to `@linkptt/protocol`; the publisher always supplies a room ID, therefore outbound media uses V2.
 
-- Create a fresh `WebSocketControlTransport` for each `LinkPTTClient` attempt.
-- `connect(signal)` can be aborted while the socket is opening.
-- `sendControl()` checks that the socket is open and sends text only.
-- A malformed control frame closes the WebSocket with status 1002.
-- The browser WebSocket API handles protocol Ping/Pong internally. This adapter does not pretend to send Ping frames from JavaScript.
+## WebSocket and live Go server smoke tests
 
-## Binary Opus audio
+The browser adapter sends control as WebSocket text frames and Opus media as binary frames on the same connection. Browser JavaScript cannot originate WebSocket protocol Ping frames; protocol Ping/Pong remains handled by the browser and server runtime.
 
-`WebSocketControlTransport` also implements the SDK's `AudioTransport` port
-when an `AudioFrameCodec` is provided. Control messages remain text frames;
-Opus audio frames are binary messages on the same WebSocket connection.
-
-Build the codec from the shared `@linkptt/protocol` package rather than
-reimplementing the binary V1/V2 wire format:
-
-```ts
-import {
-  decodeAudioFrame,
-  encodeAudioFrame,
-} from '@linkptt/protocol'
-import {
-  createAudioFrameCodec,
-  createControlMessageCodec,
-  WebSocketControlTransport,
-} from '@linkptt/sdk-web'
-
-const audioCodec = createAudioFrameCodec({
-  encodeAudioFrame,
-  decodeAudioFrame,
-})
-
-const transport = new WebSocketControlTransport({
-  endpoint: 'wss://host.example/ws',
-  codec: controlCodec,
-  audioCodec,
-})
-```
-
-The adapter enforces a maximum binary frame size and a `bufferedAmount`
-watermark (2 KiB by default). When sending another frame would exceed that
-watermark, it rejects the frame with `WebSocketAudioBackpressureError`; it
-never queues stale audio. Incoming binary frames are decoded and exposed via
-`onAudio()`. The lower-level `onBinary()` hook remains available for diagnostics.
-
-`AudioTransmissionService` in `@linkptt/sdk` should be used to gate outbound
-frames against the current floor lease and joined room. Audio capture, Opus
-encoding/decoding and playback are deliberately not part of this increment.
-
-## Live audio interoperability test
-
-The package includes an opt-in end-to-end test against a running Go server:
-
-```bash
-LINKPTT_TEST_API_BASE_URL=http://127.0.0.1:8080 \
-LINKPTT_TEST_WS_URL=ws://127.0.0.1:8080/ws \
-bun --filter @linkptt/sdk-web test:live:audio
-```
-
-For a public TLS endpoint, use the matching HTTPS/WSS pair:
+The existing live tests remain opt-in:
 
 ```bash
 LINKPTT_TEST_API_BASE_URL=https://linkptt.example.com \
 LINKPTT_TEST_WS_URL=wss://linkptt.example.com/ws \
-bun --filter @linkptt/sdk-web test:live:audio
+  bun --filter @linkptt/sdk-web test:live
+
+LINKPTT_TEST_API_BASE_URL=https://linkptt.example.com \
+LINKPTT_TEST_WS_URL=wss://linkptt.example.com/ws \
+  bun --filter @linkptt/sdk-web test:live:audio
 ```
 
-The test creates a temporary room, connects two independent SDK clients, joins both clients, requests the floor on the sender, sends one valid 20 ms / 48 kHz / mono Opus V2 frame, verifies that the receiver gets the same room ID, metadata and Opus payload, then releases the floor and leaves the room from both clients. It also checks that the server finalized the sender recording, reports decoded audio samples, and serves an Ogg file beginning with the `OggS` container signature.
-
-This test creates and closes a room and a transmission recording. Run it only against an environment where the test account is allowed to create rooms and transmit audio. It does not capture a microphone or test browser audio devices.
+The live audio smoke test creates a temporary room and a recording in the target environment. The microphone publisher unit tests do not access a real device or server. A separate browser manual test is still required to validate browser permission UX and actual microphone hardware.
