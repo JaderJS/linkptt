@@ -123,10 +123,19 @@ func run() error {
 	)
 	defer stop()
 
+	originPatterns, err := parseWebSocketOriginPatterns(
+		os.Getenv("LINKPTT_WS_ORIGIN_PATTERNS"),
+	)
+	if err != nil {
+		return fmt.Errorf("parse WebSocket origin patterns: %w", err)
+	}
+
 	websocketGateway, err := wsadapter.NewGateway(
 		ctx,
 		controlHandler,
-		wsadapter.GatewayOptions{},
+		wsadapter.GatewayOptions{
+			OriginPatterns: originPatterns,
+		},
 	)
 	if err != nil {
 		return fmt.Errorf(

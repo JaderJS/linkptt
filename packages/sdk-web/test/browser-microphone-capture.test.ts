@@ -110,7 +110,7 @@ test('rejects a browser AudioContext that cannot provide the required sample rat
   });
   const capture = new BrowserMicrophoneCapture({ runtime });
 
-  await expect(capture.start()).rejects.toThrow('44,100 Hz');
+  await expect(capture.start()).rejects.toThrow('44100 Hz');
   expect(capture.state.status).toBe('failed');
   await capture.dispose();
 });
