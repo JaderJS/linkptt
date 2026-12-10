@@ -73,6 +73,29 @@ services:
       - ALL
     stop_grace_period: 15s
 
+  terminal:
+    build:
+      context: .
+      dockerfile: apps/terminal/Dockerfile
+      args:
+        VITE_LINKPTT_WS_URL: "${VITE_LINKPTT_WS_URL:-wss://linkptt.fieldlink.net.br/ws}"
+    image: linkptt-terminal:local
+    container_name: linkptt-terminal
+    restart: unless-stopped
+    init: true
+    networks:
+      - linkptt
+      - cloudflare
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "3001"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 15s  
+
 networks:
   linkptt:
     name: linkptt
