@@ -19,14 +19,26 @@ import {
   type LinkPTTRuntime,
 } from './runtime'
 
+type RoomActivityType =
+  | 'participant.joined'
+  | 'participant.left'
+  | 'floor.granted'
+  | 'floor.denied'
+  | 'floor.released'
+  | 'floor.expired'
+  | 'floor.lost'
+
+type RoomActivityActor = 'self' | 'participant'
+
 interface RoomActivityItem {
   readonly id: number
-  readonly type: 'participant.joined' | 'participant.left'
+  readonly type: RoomActivityType
   readonly roomId: string
-  readonly participantId: string
+  readonly participantId?: string
+  readonly actor: RoomActivityActor
+  readonly detail?: string
   readonly receivedAt: number
 }
-
 interface LinkPTTContextValue {
   runtime: LinkPTTRuntime | null
   connection: ConnectionSupervisorSnapshot
@@ -75,12 +87,18 @@ export function LinkPTTProvider({
     }
 
     let active = true
-
     let nextRoomEventId = 0
 
+    const instance = createLinkPTTRuntime({ endpoint })
+
     function appendRoomActivity(
-      type: RoomActivityItem['type'],
-      event: RoomParticipantEvent,
+      type: RoomActivityType,
+      event: {
+        roomId: string
+        participantId?: string
+      },
+      actor: RoomActivityActor,
+      detail?: string,
     ) {
       if (!active) return
 
@@ -88,16 +106,18 @@ export function LinkPTTProvider({
         id: ++nextRoomEventId,
         type,
         roomId: event.roomId,
-        participantId: event.participantId,
+        actor,
         receivedAt: Date.now(),
+        ...(event.participantId
+          ? { participantId: event.participantId }
+          : {}),
+        ...(detail ? { detail } : {}),
       }
 
       setRoomActivity((current) =>
         [activity, ...current].slice(0, 20),
       )
     }
-
-    const instance = createLinkPTTRuntime({ endpoint })
 
     const syncRooms = () => {
       if (active) {
@@ -132,14 +152,111 @@ export function LinkPTTProvider({
     const unsubscribeParticipantJoined = instance.sessions.on(
       'room.participant.joined',
       (event) => {
-        appendRoomActivity('participant.joined', event)
+        appendRoomActivity(
+          'participant.joined',
+          event,
+          'participant',
+        )
       },
     )
 
     const unsubscribeParticipantLeft = instance.sessions.on(
       'room.participant.left',
       (event) => {
-        appendRoomActivity('participant.left', event)
+        appendRoomActivity(
+          'participant.left',
+          event,
+          'participant',
+        )
+      },
+    )
+
+    // Nosso terminal recebeu autorização para falar.
+    const unsubscribeFloorGranted = instance.floorControl.on(
+      'floor.granted',
+      (event) => {
+        appendRoomActivity('floor.granted', event, 'self')
+      },
+    )
+
+    // Nossa solicitação de fala foi negada.
+    const unsubscribeFloorDenied = instance.floorControl.on(
+      'floor.denied',
+      (event) => {
+        appendRoomActivity(
+          'floor.denied',
+          {
+            roomId: event.roomId,
+            participantId:
+              instance.sessions.getRoom(event.roomId)?.participantId,
+          },
+          'self',
+          `${event.code}: ${event.message}`,
+        )
+      },
+    )
+
+    // Nosso terminal liberou a autorização.
+    const unsubscribeFloorReleased = instance.floorControl.on(
+      'floor.released',
+      (event) => {
+        appendRoomActivity(
+          'floor.released',
+          event.lease,
+          'self',
+          event.confirmed
+            ? undefined
+            : 'Liberação não confirmada pelo servidor.',
+        )
+      },
+    )
+
+    // Nossa autorização expirou.
+    const unsubscribeFloorExpired = instance.floorControl.on(
+      'floor.expired',
+      (event) => {
+        appendRoomActivity('floor.expired', event, 'self')
+      },
+    )
+
+    // Perdemos a autorização, por exemplo, devido à desconexão.
+    const unsubscribeFloorLost = instance.floorControl.on(
+      'floor.lost',
+      (event) => {
+        appendRoomActivity(
+          'floor.lost',
+          {
+            roomId: event.roomId,
+            participantId:
+              event.lease?.participantId ??
+              instance.sessions.getRoom(event.roomId)?.participantId,
+          },
+          'self',
+        )
+      },
+    )
+
+    // Outro participante recebeu autorização.
+    const unsubscribeRemoteFloorGranted = instance.floorControl.on(
+      'floor.remote.granted',
+      (event) => {
+        appendRoomActivity('floor.granted', event, 'participant')
+      },
+    )
+
+    // Outro participante liberou a autorização.
+    const unsubscribeRemoteFloorReleased = instance.floorControl.on(
+      'floor.remote.released',
+      (event) => {
+        appendRoomActivity('floor.released', event, 'participant')
+      },
+    )
+
+    // A autorização de outro participante expirou.
+    const unsubscribeRemoteFloorExpired = instance.floorControl.on(
+      'floor.remote.expired',
+      (event) => {
+        appendRoomActivity('floor.expired', event, 'participant')
       },
     )
 
@@ -159,6 +276,16 @@ export function LinkPTTProvider({
       unsubscribeRoomLeft()
       unsubscribeParticipantJoined()
       unsubscribeParticipantLeft()
+
+      unsubscribeFloorGranted()
+      unsubscribeFloorDenied()
+      unsubscribeFloorReleased()
+      unsubscribeFloorExpired()
+      unsubscribeFloorLost()
+
+      unsubscribeRemoteFloorGranted()
+      unsubscribeRemoteFloorReleased()
+      unsubscribeRemoteFloorExpired()
 
       void instance.dispose().catch((cause: unknown) => {
         console.error('Erro ao descartar LinkPTT SDK:', cause)

@@ -8,6 +8,10 @@ import {
   WifiOff,
   Volume2,
   VolumeX,
+  Mic,
+  MicOff,
+  ShieldAlert,
+  Unplug,
   UserPlus,
   UserMinus,
   Activity,
@@ -28,6 +32,44 @@ const connectionLabels = {
   connected: 'Conectado',
   reconnecting: 'Reconectando',
   stopped: 'Desconectado',
+} as const
+
+const activityPresentation = {
+  'participant.joined': {
+    label: 'Participante entrou na sala',
+    Icon: UserPlus,
+    tone: 'success',
+  },
+  'participant.left': {
+    label: 'Participante saiu da sala',
+    Icon: UserMinus,
+    tone: 'muted',
+  },
+  'floor.granted': {
+    label: 'Direito de fala concedido',
+    Icon: Mic,
+    tone: 'success',
+  },
+  'floor.denied': {
+    label: 'Solicitação de fala negada',
+    Icon: ShieldAlert,
+    tone: 'warning',
+  },
+  'floor.released': {
+    label: 'Direito de fala liberado',
+    Icon: MicOff,
+    tone: 'muted',
+  },
+  'floor.expired': {
+    label: 'Concessão de fala expirada',
+    Icon: ShieldAlert,
+    tone: 'warning',
+  },
+  'floor.lost': {
+    label: 'Concessão de fala perdida',
+    Icon: Unplug,
+    tone: 'warning',
+  },
 } as const
 
 const roomLabels = {
@@ -404,7 +446,7 @@ function TerminalPage() {
               </h2>
 
               <p className="text-sm text-muted-foreground">
-                Eventos de participantes recebidos pelo WebSocket.
+                Entradas, saídas e movimentações do Push-to-Talk.
               </p>
             </div>
 
@@ -420,7 +462,14 @@ function TerminalPage() {
           ) : (
             <div className="flex flex-col divide-y rounded-xl border bg-card">
               {roomActivity.map((event) => {
-                const joined = event.type === 'participant.joined'
+                const presentation = activityPresentation[event.type]
+                const Icon = presentation.Icon
+
+                const toneClass = {
+                  success: 'bg-green-500/10 text-green-600',
+                  muted: 'bg-muted text-muted-foreground',
+                  warning: 'bg-amber-500/10 text-amber-600',
+                }[presentation.tone]
 
                 return (
                   <article
@@ -430,21 +479,15 @@ function TerminalPage() {
                     <div
                       className={[
                         'flex size-9 shrink-0 items-center justify-center rounded-full',
-                        joined
-                          ? 'bg-green-500/10 text-green-600'
-                          : 'bg-muted text-muted-foreground',
+                        toneClass,
                       ].join(' ')}
                     >
-                      {joined
-                        ? <UserPlus className="size-4" />
-                        : <UserMinus className="size-4" />}
+                      <Icon className="size-4" />
                     </div>
 
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium">
-                        {joined
-                          ? 'Participante entrou na sala'
-                          : 'Participante saiu da sala'}
+                        {presentation.label}
                       </p>
 
                       <p className="truncate text-xs text-muted-foreground">
@@ -452,8 +495,16 @@ function TerminalPage() {
                       </p>
 
                       <p className="truncate text-xs text-muted-foreground">
-                        Participante: {event.participantId}
+                        {event.actor === 'self'
+                          ? 'Você'
+                          : `Participante: ${event.participantId ?? 'não informado'}`}
                       </p>
+
+                      {event.detail && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {event.detail}
+                        </p>
+                      )}
                     </div>
 
                     <time
@@ -468,6 +519,7 @@ function TerminalPage() {
             </div>
           )}
         </section>
+
         {ptt.error && (
           <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
             {ptt.error.message}
