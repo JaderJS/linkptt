@@ -16,8 +16,9 @@ const SAMPLE_RATE = 48_000
 const FRAME_SAMPLES = 960
 const FRAME_DURATION_MS = 20
 
-const DEFAULT_PREBUFFER_FRAMES = 3
-const DEFAULT_CAPACITY_FRAMES = 12
+const DEFAULT_PREBUFFER_FRAMES = 5
+const DEFAULT_CAPACITY_FRAMES = 25
+const SCHEDULER_LOOKAHEAD_SECONDS = 0.1
 const PLAYBACK_LEAD_SECONDS = 0.025
 
 interface AudioFrameSource {
@@ -177,7 +178,16 @@ export class BrowserAudioPlayer {
     for (const stream of this.streams.values()) {
       this.ensureGain(stream)
 
-      if (stream.queue.length >= this.prebufferFrames) {
+      const hasTalkspurtEnd = stream.queue.some(
+        (item) =>
+          item !== null &&
+          (item.flags & OPUS_AUDIO_FLAG_TALKSPURT_END) !== 0,
+      )
+
+      if (
+        stream.queue.length >= this.prebufferFrames ||
+        hasTalkspurtEnd
+      ) {
         stream.primed = true
       }
 
@@ -274,6 +284,7 @@ export class BrowserAudioPlayer {
     if (
       this.status === 'playing' &&
       (
+        stream.primed ||
         stream.queue.length >= this.prebufferFrames ||
         (frame.flags & OPUS_AUDIO_FLAG_TALKSPURT_END) !== 0
       )
@@ -441,7 +452,11 @@ export class BrowserAudioPlayer {
 
     const membership = this.sessions.getRoom(stream.roomId)
 
-    if (!membership || !membership.desired || membership.status !== 'joined') {
+    if (
+      !membership ||
+      !membership.desired ||
+      membership.status !== 'joined'
+    ) {
       this.removeRoom(stream.roomId)
       return
     }
@@ -454,46 +469,82 @@ export class BrowserAudioPlayer {
       stream.primed = true
     }
 
-    const item = stream.queue.shift()
-
-    if (item === undefined) {
-      stream.primed = false
-      this.stopPump(stream)
-      this.publishState()
-      return
-    }
-
     stream.processing = true
 
     try {
-      this.ensureGain(stream)
-
-      if (item === null) {
-        this.scheduleSilence(stream)
-        return
-      }
-
-      if (!stream.decoder) {
-        stream.decoder = await createLibOpusDecoder()
-      } else if (
-        (item.flags & OPUS_AUDIO_FLAG_TALKSPURT_START) !== 0
+      // Em vez de processar apenas um frame por tick,
+      // preenchemos antecipadamente a linha temporal do áudio.
+      while (
+        this.status === 'playing' &&
+        this.context &&
+        this.streams.get(stream.roomId) === stream &&
+        stream.queue.length > 0
       ) {
-        await stream.decoder.reset()
-      }
+        const scheduleUntil =
+          this.context.currentTime + SCHEDULER_LOOKAHEAD_SECONDS
 
-      const pcm = stream.decoder.decodeFrame(item.payload)
+        // Já temos áudio suficiente agendado.
+        if (stream.nextPlaybackTime >= scheduleUntil) {
+          break
+        }
 
-      this.schedulePcm(stream, pcm)
-      this.playedFrames++
+        const item = stream.queue.shift()
 
-      if (
-        (item.flags & OPUS_AUDIO_FLAG_TALKSPURT_END) !== 0 &&
-        stream.queue.length === 0
-      ) {
-        stream.primed = false
+        if (item === undefined) {
+          break
+        }
+
+        // Frames de silêncio representam intervalos DTX ou perdas.
+        if (item === null) {
+          this.scheduleSilence(stream)
+          continue
+        }
+
+        // Inicializa o decoder apenas quando necessário.
+        if (!stream.decoder) {
+          const decoder = await createLibOpusDecoder()
+
+          // O stream pode ter sido removido durante a inicialização.
+          if (
+            this.disposed ||
+            this.status !== 'playing' ||
+            this.streams.get(stream.roomId) !== stream
+          ) {
+            decoder.dispose()
+            break
+          }
+
+          stream.decoder = decoder
+        } else if (
+          (item.flags & OPUS_AUDIO_FLAG_TALKSPURT_START) !== 0
+        ) {
+          // Reinicializa o estado Opus ao começar uma nova transmissão.
+          await stream.decoder.reset()
+
+          if (
+            this.status !== 'playing' ||
+            this.streams.get(stream.roomId) !== stream
+          ) {
+            break
+          }
+        }
+
+        const pcm = stream.decoder.decodeFrame(item.payload)
+
+        this.schedulePcm(stream, pcm)
+        this.playedFrames++
+
+        if (
+          (item.flags & OPUS_AUDIO_FLAG_TALKSPURT_END) !== 0 &&
+          stream.queue.length === 0
+        ) {
+          stream.primed = false
+          break
+        }
       }
     } catch (error) {
       this.droppedFrames++
+
       this.events.emit('error', {
         roomId: stream.roomId,
         error,
@@ -502,7 +553,9 @@ export class BrowserAudioPlayer {
       stream.processing = false
       this.publishState()
 
-      if (!stream.queue.length && !stream.primed) {
+      // Não precisamos manter o timer ativo quando a fila está vazia.
+      // Um novo frame recebido reiniciará o scheduler.
+      if (!stream.queue.length) {
         this.stopPump(stream)
       }
     }

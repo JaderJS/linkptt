@@ -38,8 +38,17 @@ export function useBrowserAudio() {
 
     playerRef.current = player
 
-    const unsubscribeState = player.on('state', (snapshot) => {
-      if (active) setState(snapshot)
+    let stateUpdateTimer: ReturnType<typeof setTimeout> | undefined
+    const unsubscribeState = player.on('state', () => {
+      if (!active || stateUpdateTimer !== undefined) return
+
+      stateUpdateTimer = setTimeout(() => {
+        stateUpdateTimer = undefined
+
+        if (active) {
+          setState(player.state)
+        }
+      }, 250)
     })
 
     const unsubscribeError = player.on('error', ({ error }) => {
@@ -56,6 +65,10 @@ export function useBrowserAudio() {
     return () => {
       active = false
       setReady(false)
+
+      if (stateUpdateTimer !== undefined) {
+        clearTimeout(stateUpdateTimer)
+      }
 
       unsubscribeState()
       unsubscribeError()
