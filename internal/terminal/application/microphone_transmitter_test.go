@@ -387,3 +387,284 @@ func TestMicrophoneTransmitterSendsShortDTXPackets(t *testing.T) {
 		t.Fatalf("second timestamp: got %d, want 960", second.Timestamp)
 	}
 }
+
+type fakeDelayedAudioProcessor struct {
+	pending [][]int16
+
+	resetCount int
+	flushCount int
+}
+
+func (f *fakeDelayedAudioProcessor) ProcessFrame(
+	input []int16,
+) ([]int16, bool, error) {
+	// Copia o PCM para não depender da memória do chamador.
+	current := append([]int16(nil), input...)
+
+	// Primeiro frame: fica retido.
+	if len(f.pending) == 0 {
+		f.pending = append(f.pending, current)
+		return nil, false, nil
+	}
+
+	// Devolve o frame anterior.
+	output := f.pending[0]
+	f.pending = f.pending[1:]
+
+	// Guarda o frame atual para a próxima chamada.
+	f.pending = append(f.pending, current)
+
+	return output, true, nil
+}
+
+func (f *fakeDelayedAudioProcessor) Flush() (
+	[]int16,
+	bool,
+	error,
+) {
+	f.flushCount++
+
+	if len(f.pending) == 0 {
+		return nil, false, nil
+	}
+
+	output := f.pending[0]
+	f.pending = f.pending[1:]
+
+	return output, true, nil
+}
+
+func (f *fakeDelayedAudioProcessor) Reset() {
+	f.resetCount++
+	f.pending = nil
+}
+
+func TestMicrophoneTransmitterProcessesDelayedFrames(t *testing.T) {
+	input := newFakeMicrophoneInput(
+		[]int16{100, 101},
+		[]int16{200, 201},
+		[]int16{300, 301},
+	)
+
+	lease := newFakeMicrophoneLease()
+	sender := &fakeMicrophoneSender{}
+	processor := &fakeDelayedAudioProcessor{}
+
+	transmitter, err := NewMicrophoneTransmitterWithProcessor(
+		input,
+		fakeMicrophoneEncoder{},
+		processor,
+		sender,
+		lease,
+		"room-test-001",
+		960,
+		0,
+		0,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	close(stop)
+
+	position, err := transmitter.Run(context.Background(), stop)
+	if err != nil {
+		t.Fatalf("Run returned error: %v", err)
+	}
+
+	// Os três frames devem ter sido transmitidos.
+	if position.Sequence != 3 {
+		t.Fatalf("sequence: got %d, want 3", position.Sequence)
+	}
+
+	if position.Timestamp != 2880 {
+		t.Fatalf("timestamp: got %d, want 2880", position.Timestamp)
+	}
+
+	if len(sender.packets) != 3 {
+		t.Fatalf("sent packets: got %d, want 3", len(sender.packets))
+	}
+
+	// Confirma que o filtro foi inicializado e finalizado.
+	if processor.resetCount != 1 {
+		t.Fatalf("reset calls: got %d, want 1", processor.resetCount)
+	}
+
+	if processor.flushCount != 1 {
+		t.Fatalf("flush calls: got %d, want 1", processor.flushCount)
+	}
+
+	// Confirma ordem, timestamp, sequência e conteúdo.
+	expectedSamples := []int16{100, 200, 300}
+
+	for i, packet := range sender.packets {
+		frame, err := protocol.DecodeAudioFrame(packet)
+		if err != nil {
+			t.Fatalf("decode packet %d: %v", i, err)
+		}
+
+		expectedSequence := uint32(i + 1)
+		expectedTimestamp := uint32(i * 960)
+
+		if frame.Sequence != expectedSequence {
+			t.Errorf(
+				"packet %d sequence: got %d, want %d",
+				i,
+				frame.Sequence,
+				expectedSequence,
+			)
+		}
+
+		if frame.Timestamp != expectedTimestamp {
+			t.Errorf(
+				"packet %d timestamp: got %d, want %d",
+				i,
+				frame.Timestamp,
+				expectedTimestamp,
+			)
+		}
+
+		gotSample := int16(binary.LittleEndian.Uint16(frame.Payload))
+
+		if gotSample != expectedSamples[i] {
+			t.Errorf(
+				"packet %d sample: got %d, want %d",
+				i,
+				gotSample,
+				expectedSamples[i],
+			)
+		}
+
+		// Somente o primeiro pacote inicia o talkspurt.
+		hasStart := frame.Flags&protocol.AudioFlagTalkspurtStart != 0
+		if hasStart != (i == 0) {
+			t.Errorf("packet %d: unexpected TalkspurtStart", i)
+		}
+
+		// Somente o último pacote encerra o talkspurt.
+		hasEnd := frame.Flags&protocol.AudioFlagTalkspurtEnd != 0
+		if hasEnd != (i == 2) {
+			t.Errorf("packet %d: unexpected TalkspurtEnd", i)
+		}
+	}
+}
+
+type fakeConfigurableAudioProcessor struct {
+	processOutput []int16
+	processReady  bool
+	processErr    error
+
+	flushOutput []int16
+	flushReady  bool
+	flushErr    error
+}
+
+func (f *fakeConfigurableAudioProcessor) ProcessFrame(
+	input []int16,
+) ([]int16, bool, error) {
+	output := append([]int16(nil), f.processOutput...)
+	return output, f.processReady, f.processErr
+}
+
+func (f *fakeConfigurableAudioProcessor) Flush() (
+	[]int16,
+	bool,
+	error,
+) {
+	output := append([]int16(nil), f.flushOutput...)
+	return output, f.flushReady, f.flushErr
+}
+
+func (f *fakeConfigurableAudioProcessor) Reset() {}
+
+func TestMicrophoneTransmitterHandlesProcessorFailures(t *testing.T) {
+	processErr := errors.New("processor failed")
+	flushErr := errors.New("processor flush failed")
+
+	tests := []struct {
+		name      string
+		processor *fakeConfigurableAudioProcessor
+		wantErr   error
+	}{
+		{
+			name: "process error",
+			processor: &fakeConfigurableAudioProcessor{
+				processErr: processErr,
+			},
+			wantErr: processErr,
+		},
+		{
+			name: "flush error",
+			processor: &fakeConfigurableAudioProcessor{
+				flushErr: flushErr,
+			},
+			wantErr: flushErr,
+		},
+		{
+			name: "output without ready",
+			processor: &fakeConfigurableAudioProcessor{
+				processOutput: []int16{100, 200},
+				processReady:  false,
+			},
+			wantErr: ErrAudioProcessorContract,
+		},
+		{
+			name: "empty output when ready",
+			processor: &fakeConfigurableAudioProcessor{
+				processReady: true,
+			},
+			wantErr: ErrAudioProcessorContract,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := newFakeMicrophoneInput(
+				[]int16{100, 200, 300},
+			)
+
+			lease := newFakeMicrophoneLease()
+			sender := &fakeMicrophoneSender{}
+
+			transmitter, err := NewMicrophoneTransmitterWithProcessor(
+				input,
+				fakeMicrophoneEncoder{},
+				tt.processor,
+				sender,
+				lease,
+				"room-test-001",
+				960,
+				0,
+				0,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			stop := make(chan struct{})
+			close(stop)
+
+			_, err = transmitter.Run(context.Background(), stop)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf(
+					"Run error: got %v, want %v",
+					err,
+					tt.wantErr,
+				)
+			}
+
+			if !input.closed {
+				t.Fatal("microphone was not closed")
+			}
+
+			if len(sender.packets) != 0 {
+				t.Fatalf(
+					"unexpected packets sent: got %d, want 0",
+					len(sender.packets),
+				)
+			}
+		})
+	}
+}

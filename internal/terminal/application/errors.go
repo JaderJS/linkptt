@@ -47,6 +47,9 @@ var (
 	ErrMissingSession = errors.New(
 		"terminal: session factory returned nil session",
 	)
+	ErrAudioProcessorContract = errors.New(
+		"audio processor violated frame ordering contract",
+	)
 )
 
 type RemoteError struct {

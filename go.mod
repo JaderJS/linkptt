@@ -3,6 +3,7 @@ module github.com/JaderJS/linkptt
 go 1.27.4
 
 require (
+	github.com/VoiceBlender/rnnoise-go v0.4.0
 	github.com/coder/websocket v1.8.15
 	github.com/ebitengine/oto/v3 v3.5.1
 	github.com/gen2brain/malgo v0.11.28

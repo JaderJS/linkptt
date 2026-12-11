@@ -6,7 +6,11 @@ import {
   RefreshCw,
   Wifi,
   WifiOff,
-  Volume2, VolumeX
+  Volume2,
+  VolumeX,
+  UserPlus,
+  UserMinus,
+  Activity,
 } from 'lucide-react'
 
 import { useBrowserAudio } from '#/lib/linkptt/use.browser.audio'
@@ -43,6 +47,7 @@ function TerminalPage() {
   const {
     connection,
     rooms,
+    roomActivity,
     error,
     joinRoom,
     leaveRoom,
@@ -387,6 +392,79 @@ function TerminalPage() {
                   </Button>
                 </article>
               ))}
+            </div>
+          )}
+        </section>
+
+        <section className="flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">
+                Atividade das salas
+              </h2>
+
+              <p className="text-sm text-muted-foreground">
+                Eventos de participantes recebidos pelo WebSocket.
+              </p>
+            </div>
+
+            <Activity className="size-5 text-muted-foreground" />
+          </div>
+
+          {roomActivity.length === 0 ? (
+            <div className="rounded-xl border border-dashed p-8 text-center">
+              <p className="text-sm text-muted-foreground">
+                Nenhuma atividade recebida até agora.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col divide-y rounded-xl border bg-card">
+              {roomActivity.map((event) => {
+                const joined = event.type === 'participant.joined'
+
+                return (
+                  <article
+                    key={event.id}
+                    className="flex items-center gap-3 p-4"
+                  >
+                    <div
+                      className={[
+                        'flex size-9 shrink-0 items-center justify-center rounded-full',
+                        joined
+                          ? 'bg-green-500/10 text-green-600'
+                          : 'bg-muted text-muted-foreground',
+                      ].join(' ')}
+                    >
+                      {joined
+                        ? <UserPlus className="size-4" />
+                        : <UserMinus className="size-4" />}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">
+                        {joined
+                          ? 'Participante entrou na sala'
+                          : 'Participante saiu da sala'}
+                      </p>
+
+                      <p className="truncate text-xs text-muted-foreground">
+                        Sala: {event.roomId}
+                      </p>
+
+                      <p className="truncate text-xs text-muted-foreground">
+                        Participante: {event.participantId}
+                      </p>
+                    </div>
+
+                    <time
+                      dateTime={new Date(event.receivedAt).toISOString()}
+                      className="shrink-0 text-xs text-muted-foreground"
+                    >
+                      {new Date(event.receivedAt).toLocaleTimeString('pt-BR')}
+                    </time>
+                  </article>
+                )
+              })}
             </div>
           )}
         </section>

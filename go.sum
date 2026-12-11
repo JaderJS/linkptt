@@ -1,3 +1,5 @@
+github.com/VoiceBlender/rnnoise-go v0.4.0 h1:8nL0aP11acbvGzjR4GHj3H65+v+Ah/jO2Wsg28KQUt8=
+github.com/VoiceBlender/rnnoise-go v0.4.0/go.mod h1:BUtrncDe1lkAL0Hu5bWCLWxztywbBaRVwm4QKju+oxM=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

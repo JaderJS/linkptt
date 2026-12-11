@@ -155,29 +155,80 @@ test('forwards participant events for rooms managed by this session', async () =
   const supervisor = supervisorFor(transport);
   const sessions = new SessionManager({ supervisor });
   const running = supervisor.start();
+
   await waitFor(() => supervisor.state.status === 'connected');
 
   const joining = sessions.joinRoom('room-a');
+
   await respond(transport, 'room.join', 'room.joined', {
     room_id: 'room-a',
     participant_id: 'self',
   });
+
   await joining;
 
-  const participants: string[] = [];
-  sessions.on('room.participant.joined', (event) => participants.push(event.participantId));
-  transport.emitMessage({
-    version: 1,
-    type: 'room.participant_joined',
-    payload: { room_id: 'room-a', participant_id: 'other' },
-  });
-  transport.emitMessage({
-    version: 1,
-    type: 'room.participant_joined',
-    payload: { room_id: 'different-room', participant_id: 'ignored' },
+  const joined: string[] = [];
+  const left: string[] = [];
+
+  sessions.on('room.participant.joined', (event) => {
+    joined.push(event.participantId);
   });
 
-  expect(participants).toEqual(['other']);
+  sessions.on('room.participant.left', (event) => {
+    left.push(event.participantId);
+  });
+
+  // Participante externo entrou.
+  transport.emitMessage({
+    version: 1,
+    type: 'room.participant_joined',
+    payload: {
+      room_id: 'room-a',
+      participant_id: 'other',
+    },
+  });
+
+  // Participante externo saiu.
+  transport.emitMessage({
+    version: 1,
+    type: 'room.participant_left',
+    payload: {
+      room_id: 'room-a',
+      participant_id: 'other',
+    },
+  });
+
+  // Evento de outra sala deve ser ignorado.
+  transport.emitMessage({
+    version: 1,
+    type: 'room.participant_joined',
+    payload: {
+      room_id: 'different-room',
+      participant_id: 'ignored',
+    },
+  });
+
+  // Evento da própria participação deve ser ignorado.
+  transport.emitMessage({
+    version: 1,
+    type: 'room.participant_joined',
+    payload: {
+      room_id: 'room-a',
+      participant_id: 'self',
+    },
+  });
+
+  // Payload inválido também deve ser ignorado.
+  transport.emitMessage({
+    version: 1,
+    type: 'room.participant_left',
+    payload: {
+      room_id: 'room-a',
+    },
+  });
+
+  expect(joined).toEqual(['other']);
+  expect(left).toEqual(['other']);
 
   sessions.dispose();
   await supervisor.stop();

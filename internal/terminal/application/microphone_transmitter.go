@@ -21,10 +21,11 @@ type AudioTransmitPosition struct {
 }
 
 type MicrophoneTransmitter struct {
-	input   ports.AudioInput
-	encoder ports.AudioEncoder
-	sender  ports.AudioFrameSender
-	lease   ports.AudioLeaseGuard
+	input     ports.AudioInput
+	encoder   ports.AudioEncoder
+	processor ports.AudioProcessor
+	sender    ports.AudioFrameSender
+	lease     ports.AudioLeaseGuard
 
 	roomID       string
 	frameSamples int
@@ -37,11 +38,37 @@ type MicrophoneTransmitter struct {
 	pendingTimestamp uint32
 	talkspurtOpen    bool
 	sentFrames       int
+
+	processingTimestamps []uint32
 }
 
 func NewMicrophoneTransmitter(
 	input ports.AudioInput,
 	encoder ports.AudioEncoder,
+	sender ports.AudioFrameSender,
+	lease ports.AudioLeaseGuard,
+	roomID string,
+	frameSamples int,
+	initialSequence uint32,
+	initialTimestamp uint32,
+) (*MicrophoneTransmitter, error) {
+	return NewMicrophoneTransmitterWithProcessor(
+		input,
+		encoder,
+		nil,
+		sender,
+		lease,
+		roomID,
+		frameSamples,
+		initialSequence,
+		initialTimestamp,
+	)
+}
+
+func NewMicrophoneTransmitterWithProcessor(
+	input ports.AudioInput,
+	encoder ports.AudioEncoder,
+	processor ports.AudioProcessor,
 	sender ports.AudioFrameSender,
 	lease ports.AudioLeaseGuard,
 	roomID string,
@@ -61,6 +88,7 @@ func NewMicrophoneTransmitter(
 	return &MicrophoneTransmitter{
 		input:        input,
 		encoder:      encoder,
+		processor:    processor,
 		sender:       sender,
 		lease:        lease,
 		roomID:       roomID,
@@ -94,6 +122,11 @@ func (t *MicrophoneTransmitter) Run(
 		return t.Position(), err
 	}
 
+	// Reinicializa o estado do filtro para esta transmissão.
+	if t.processor != nil {
+		t.processor.Reset()
+	}
+
 	if err := t.input.Start(); err != nil {
 		_ = t.input.Close()
 		return t.Position(), fmt.Errorf("start microphone: %w", err)
@@ -113,6 +146,8 @@ func (t *MicrophoneTransmitter) Run(
 
 	defer closeInput()
 
+	// Guarda o último pacote Opus para identificar corretamente
+	// qual será o último frame da transmissão.
 	sendPending := func(end bool) error {
 		if len(t.pendingPayload) == 0 {
 			return nil
@@ -155,36 +190,21 @@ func (t *MicrophoneTransmitter) Run(
 
 		t.sequence = nextSequence
 		t.sentFrames++
-
-		if end {
-			t.talkspurtOpen = false
-		} else {
-			t.talkspurtOpen = true
-		}
-
+		t.talkspurtOpen = !end
 		t.pendingPayload = nil
 
 		return nil
 	}
 
-	acceptFrame := func(pcm []int16) error {
-		if err := t.checkLease(); err != nil {
-			return err
-		}
-
-		// Capturamos o timestamp deste frame antes de avançar o relógio.
-		frameTimestamp := t.timestamp
-
-		// O relógio avança mesmo quando o Opus suprime o frame.
-		t.timestamp += uint32(t.frameSamples)
-
+	// Codifica um frame PCM que já está pronto para transmissão.
+	// Esta função não conhece nem precisa conhecer o filtro.
+	encodeFrame := func(pcm []int16, timestamp uint32) error {
 		payload, err := t.encoder.Encode(pcm)
 		if err != nil {
 			return fmt.Errorf("encode microphone PCM: %w", err)
 		}
 
-		// DTX: não existe pacote para transmitir.
-		// Finalizamos o talkspurt anterior, se houver.
+		// O Opus DTX pode suprimir completamente um frame.
 		if len(payload) == 0 {
 			t.suppressedFrames++
 
@@ -193,26 +213,128 @@ func (t *MicrophoneTransmitter) Run(
 			}
 
 			t.talkspurtOpen = false
-
 			return nil
 		}
 
-		// Mantemos um pacote pendente para poder identificar
-		// corretamente o final de cada talkspurt.
+		// O pacote anterior já pode ser enviado.
 		if len(t.pendingPayload) > 0 {
 			if err := sendPending(false); err != nil {
 				return err
 			}
 		}
 
-		// Pacotes Opus curtos, inclusive pacotes CNG de 1 ou 2 bytes,
-		// continuam válidos e devem ser transmitidos.
+		// Guarda o pacote atual até receber o próximo.
 		t.pendingPayload = payload
-		t.pendingTimestamp = frameTimestamp
+		t.pendingTimestamp = timestamp
 
 		return nil
 	}
 
+	// Timestamps dos frames que entraram no filtro,
+	// mas ainda não tiveram seu PCM processado devolvido.
+	var pendingTimestamps []uint32
+
+	takeTimestamp := func() (uint32, error) {
+		if len(pendingTimestamps) == 0 {
+			return 0, ErrAudioProcessorContract
+		}
+
+		timestamp := pendingTimestamps[0]
+
+		pendingTimestamps = pendingTimestamps[1:]
+
+		return timestamp, nil
+	}
+
+	// Recebe um frame capturado e encaminha para processamento.
+	acceptFrame := func(pcm []int16) error {
+		if err := t.checkLease(); err != nil {
+			return err
+		}
+
+		// O timestamp pertence ao áudio original capturado.
+		frameTimestamp := t.timestamp
+
+		// Avança o relógio mesmo quando houver DTX.
+		t.timestamp += uint32(t.frameSamples)
+
+		// Sem filtro, mantém exatamente o fluxo anterior.
+		if t.processor == nil {
+			return encodeFrame(pcm, frameTimestamp)
+		}
+
+		// Registra o timestamp antes de entregar o frame ao filtro.
+		pendingTimestamps = append(
+			pendingTimestamps,
+			frameTimestamp,
+		)
+
+		processed, ready, err := t.processor.ProcessFrame(pcm)
+		if err != nil {
+			return fmt.Errorf("process microphone PCM: %w", err)
+		}
+
+		// O filtro ainda está aguardando amostras para completar
+		// seu processamento. Não há nada para codificar agora.
+		if !ready {
+			if len(processed) != 0 {
+				return ErrAudioProcessorContract
+			}
+
+			return nil
+		}
+
+		// O PCM devolvido corresponde ao frame mais antigo pendente.
+		processedTimestamp, err := takeTimestamp()
+		if err != nil {
+			return err
+		}
+
+		if len(processed) == 0 {
+			return ErrAudioProcessorContract
+		}
+
+		return encodeFrame(processed, processedTimestamp)
+	}
+
+	// Recupera o último frame que ficou retido pela latência do filtro.
+	flushProcessor := func() error {
+		if t.processor == nil {
+			return nil
+		}
+
+		processed, ready, err := t.processor.Flush()
+		if err != nil {
+			return fmt.Errorf("flush audio processor: %w", err)
+		}
+
+		if !ready {
+			if len(processed) != 0 ||
+				len(pendingTimestamps) != 0 {
+				return ErrAudioProcessorContract
+			}
+
+			return nil
+		}
+
+		timestamp, err := takeTimestamp()
+		if err != nil {
+			return err
+		}
+
+		if len(processed) == 0 ||
+			len(pendingTimestamps) != 0 {
+			return ErrAudioProcessorContract
+		}
+
+		return encodeFrame(processed, timestamp)
+	}
+
+	// Encerramento normal:
+	// 1. Para o microfone.
+	// 2. Consome os frames que ainda estavam na fila.
+	// 3. Recupera o frame retido pelo filtro.
+	// 4. Envia o último pacote com TalkspurtEnd.
 	stopAndFlush := func() error {
 		closeErr := closeInput()
 
@@ -222,11 +344,16 @@ func (t *MicrophoneTransmitter) Run(
 			}
 		}
 
+		if err := flushProcessor(); err != nil {
+			return errors.Join(closeErr, err)
+		}
+
 		flushErr := sendPending(true)
 
 		return errors.Join(closeErr, flushErr)
 	}
 
+	// Loop principal da transmissão.
 	for {
 		select {
 		case <-ctx.Done():

@@ -18,6 +18,7 @@ import (
 	malgoaudio "github.com/JaderJS/linkptt/internal/terminal/adapters/audio/malgo"
 	opusaudio "github.com/JaderJS/linkptt/internal/terminal/adapters/audio/opus"
 	otoaudio "github.com/JaderJS/linkptt/internal/terminal/adapters/audio/oto"
+	processingaudio "github.com/JaderJS/linkptt/internal/terminal/adapters/audio/processing"
 	wsadapter "github.com/JaderJS/linkptt/internal/terminal/adapters/transport/websocket"
 	"github.com/JaderJS/linkptt/internal/terminal/application"
 	"github.com/JaderJS/linkptt/internal/terminal/ports"
@@ -64,6 +65,8 @@ type terminalState struct {
 
 	roomAudioBuffers  *application.RoomAudioJitterBuffers
 	roomAudioPlayback *application.RoomAudioPlayback
+
+	noiseSuppressionEnabled bool
 }
 
 type terminalInput struct {
@@ -192,6 +195,8 @@ func runConsole(
 		roomRegistry:      newTerminalRoomRegistry(),
 		roomAudioBuffers:  roomAudioBuffers,
 		roomAudioPlayback: roomAudioPlayback,
+
+		noiseSuppressionEnabled: true,
 	}
 
 	consoleCtx, cancelConsole := context.WithCancel(ctx)
@@ -552,6 +557,44 @@ func executeCommand(
 	switch fields[0] {
 	case "help":
 		printHelp()
+		return false, nil
+
+	case "noise":
+		if state == nil {
+			return false, errors.New("terminal state is unavailable")
+		}
+
+		if len(fields) != 2 {
+			return false, errors.New("usage: noise <on|off|status>")
+		}
+
+		switch strings.ToLower(fields[1]) {
+		case "on":
+			state.noiseSuppressionEnabled = true
+
+			fmt.Println(
+				"Noise suppression enabled for the next mic-start.",
+			)
+
+		case "off":
+			state.noiseSuppressionEnabled = false
+
+			fmt.Println(
+				"Noise suppression disabled for the next mic-start.",
+			)
+
+		case "status":
+			fmt.Printf(
+				"Noise suppression: %s (mic-start)\n",
+				noiseSuppressionMode(state.noiseSuppressionEnabled),
+			)
+
+		default:
+			return false, errors.New(
+				"usage: noise <on|off|status>",
+			)
+		}
+
 		return false, nil
 
 	case "join":
@@ -1087,6 +1130,11 @@ func executeCommand(
 		fmt.Printf("Room: %s\n", displayValue(roomID))
 		fmt.Printf("PTT lease: %s\n", displayValue(leaseID))
 
+		fmt.Printf(
+			"Noise suppression: %s (mic-start)\n",
+			noiseSuppressionMode(state.noiseSuppressionEnabled),
+		)
+
 		if state.roomAudioBuffers != nil {
 			roomStats := state.roomAudioBuffers.Stats()
 
@@ -1158,6 +1206,14 @@ func executeCommand(
 			fields[0],
 		)
 	}
+}
+
+func noiseSuppressionMode(enabled bool) string {
+	if enabled {
+		return "enabled"
+	}
+
+	return "disabled"
 }
 
 func sendSyntheticFrames(
@@ -1830,18 +1886,41 @@ func startMicrophone(
 
 	frameSamples := encoder.FrameSamples()
 
+	var processor ports.AudioProcessor
+	if state.noiseSuppressionEnabled {
+		processor, err = processingaudio.NewRNNoiseProcessor(
+			processingaudio.RNNoiseOptions{
+				GainFloorDB:    -20,
+				Aggressiveness: 1,
+			},
+		)
+		if err != nil {
+			return fmt.Errorf(
+				"create microphone noise suppressor: %w",
+				err,
+			)
+		}
+	}
+
 	input, err := malgoaudio.NewInput(
 		opusaudio.DefaultSampleRate,
 		opusaudio.DefaultChannels,
 		frameSamples,
 	)
 	if err != nil {
+		return fmt.Errorf(
+			"create microphone noise suppressor: %w",
+			err,
+		)
+	}
+	if err != nil {
 		return fmt.Errorf("initialize microphone: %w", err)
 	}
 
-	transmitter, err := application.NewMicrophoneTransmitter(
+	transmitter, err := application.NewMicrophoneTransmitterWithProcessor(
 		input,
 		encoder,
+		processor,
 		session,
 		room.leaseKeeper,
 		room.roomID,
@@ -2058,6 +2137,7 @@ func resetTerminalConnectionState(state *terminalState) {
 func printHelp() {
 	fmt.Println()
 	fmt.Println("Available commands:")
+	fmt.Println("  noise on|off|status   Configure microphone noise suppression")
 	fmt.Println("  join <room-id>       Join a room")
 	fmt.Println("  rooms                List joined rooms")
 	fmt.Println("  use <room-id>        Select active room")

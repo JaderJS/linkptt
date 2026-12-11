@@ -11,6 +11,7 @@ import {
 import type {
   ConnectionSupervisorSnapshot,
   RoomSessionSnapshot,
+  RoomParticipantEvent,
 } from '@linkptt/sdk'
 
 import {
@@ -18,14 +19,24 @@ import {
   type LinkPTTRuntime,
 } from './runtime'
 
+interface RoomActivityItem {
+  readonly id: number
+  readonly type: 'participant.joined' | 'participant.left'
+  readonly roomId: string
+  readonly participantId: string
+  readonly receivedAt: number
+}
+
 interface LinkPTTContextValue {
   runtime: LinkPTTRuntime | null
   connection: ConnectionSupervisorSnapshot
   rooms: readonly RoomSessionSnapshot[]
+  roomActivity: readonly RoomActivityItem[]
   error: Error | null
   joinRoom: (roomId: string) => Promise<RoomSessionSnapshot>
   leaveRoom: (roomId: string) => Promise<void>
 }
+
 
 const initialConnection: ConnectionSupervisorSnapshot = {
   status: 'idle',
@@ -50,6 +61,9 @@ export function LinkPTTProvider({
   const [connection, setConnection] =
     useState<ConnectionSupervisorSnapshot>(initialConnection)
   const [rooms, setRooms] = useState<readonly RoomSessionSnapshot[]>([])
+  const [roomActivity, setRoomActivity] = useState<
+    readonly RoomActivityItem[]
+  >([])
   const [error, setError] = useState<Error | null>(null)
 
   useEffect(() => {
@@ -61,6 +75,27 @@ export function LinkPTTProvider({
     }
 
     let active = true
+
+    let nextRoomEventId = 0
+
+    function appendRoomActivity(
+      type: RoomActivityItem['type'],
+      event: RoomParticipantEvent,
+    ) {
+      if (!active) return
+
+      const activity: RoomActivityItem = {
+        id: ++nextRoomEventId,
+        type,
+        roomId: event.roomId,
+        participantId: event.participantId,
+        receivedAt: Date.now(),
+      }
+
+      setRoomActivity((current) =>
+        [activity, ...current].slice(0, 20),
+      )
+    }
 
     const instance = createLinkPTTRuntime({ endpoint })
 
@@ -94,6 +129,20 @@ export function LinkPTTProvider({
     const unsubscribeRoomLeft =
       instance.sessions.on('room.left', syncRooms)
 
+    const unsubscribeParticipantJoined = instance.sessions.on(
+      'room.participant.joined',
+      (event) => {
+        appendRoomActivity('participant.joined', event)
+      },
+    )
+
+    const unsubscribeParticipantLeft = instance.sessions.on(
+      'room.participant.left',
+      (event) => {
+        appendRoomActivity('participant.left', event)
+      },
+    )
+
     setRuntime(instance)
     setConnection(instance.supervisor.state)
     syncRooms()
@@ -108,6 +157,8 @@ export function LinkPTTProvider({
       unsubscribeConnection()
       unsubscribeRoomState()
       unsubscribeRoomLeft()
+      unsubscribeParticipantJoined()
+      unsubscribeParticipantLeft()
 
       void instance.dispose().catch((cause: unknown) => {
         console.error('Erro ao descartar LinkPTT SDK:', cause)
@@ -142,11 +193,12 @@ export function LinkPTTProvider({
       runtime,
       connection,
       rooms,
+      roomActivity,
       error,
       joinRoom,
       leaveRoom,
     }),
-    [runtime, connection, rooms, error, joinRoom, leaveRoom],
+    [runtime, connection, rooms, roomActivity, error, joinRoom, leaveRoom],
   )
 
   return (
