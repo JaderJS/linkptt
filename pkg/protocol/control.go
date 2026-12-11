@@ -45,9 +45,21 @@ type RoomJoinRequest struct {
 	RoomID string `json:"room_id"`
 }
 
-type RoomJoined struct {
-	RoomID        string `json:"room_id"`
+type RoomJoinedParticipant struct {
 	ParticipantID string `json:"participant_id"`
+}
+
+type RoomJoinedFloor struct {
+	ParticipantID string    `json:"participant_id"`
+	LeaseID       string    `json:"lease_id"`
+	ExpiresAt     time.Time `json:"expires_at"`
+}
+
+type RoomJoined struct {
+	RoomID        string                  `json:"room_id"`
+	ParticipantID string                  `json:"participant_id"`
+	Participants  []RoomJoinedParticipant `json:"participants"`
+	Floor         *RoomJoinedFloor        `json:"floor"`
 }
 
 type RoomLeaveRequest struct {

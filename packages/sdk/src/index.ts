@@ -65,12 +65,16 @@ export {
 export type {
   JoinRoomOptions,
   LeaveRoomOptions,
+  RoomFloorSnapshot,
+  RoomFloorStatus,
+  RoomJoinedFloorPayload,
+  RoomJoinedParticipantPayload,
   RoomJoinedPayload,
   RoomLeftPayload,
   RoomParticipantPayload,
   RoomSessionSnapshot,
   RoomSessionStatus,
-} from './sessions/session-types.js';
+} from './sessions/session-types.js'
 export type {
   RoomErrorEvent,
   RoomLeftEvent,

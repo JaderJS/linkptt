@@ -4,6 +4,7 @@ import {
   ConnectionSupervisor,
   LinkPTTClient,
   SessionManager,
+  InvalidRoomResponseError
 } from '../src/index.js';
 import { FakeControlTransport } from './fake-control-transport.js';
 import { FakeTimerScheduler } from './fake-timer-scheduler.js';
@@ -84,6 +85,12 @@ test('joins and leaves a room using the Go control contract', async () => {
 
   expect(sessions.getRoom('room-a')).toBeUndefined();
 
+  expect(joined.floor).toEqual({
+    status: 'unknown',
+  })
+
+  expect(joined.participants).toBeUndefined()
+
   sessions.dispose();
   await supervisor.stop();
   await running;
@@ -151,32 +158,41 @@ test('restores desired rooms with a new participant ID after reconnect', async (
 });
 
 test('forwards participant events for rooms managed by this session', async () => {
-  const transport = new FakeControlTransport();
-  const supervisor = supervisorFor(transport);
-  const sessions = new SessionManager({ supervisor });
-  const running = supervisor.start();
+  const transport = new FakeControlTransport()
+  const supervisor = supervisorFor(transport)
+  const sessions = new SessionManager({ supervisor })
+  const running = supervisor.start()
 
-  await waitFor(() => supervisor.state.status === 'connected');
+  await waitFor(() => supervisor.state.status === 'connected')
 
-  const joining = sessions.joinRoom('room-a');
+  const joining = sessions.joinRoom('room-a')
 
   await respond(transport, 'room.join', 'room.joined', {
     room_id: 'room-a',
     participant_id: 'self',
-  });
+    participants: [
+      { participant_id: 'self' },
+    ],
+    floor: null,
+  })
 
-  await joining;
+  await joining
 
-  const joined: string[] = [];
-  const left: string[] = [];
+  const joined: string[] = []
+  const left: string[] = []
 
   sessions.on('room.participant.joined', (event) => {
-    joined.push(event.participantId);
-  });
+    joined.push(event.participantId)
+  })
 
   sessions.on('room.participant.left', (event) => {
-    left.push(event.participantId);
-  });
+    left.push(event.participantId)
+  })
+
+  // Estado inicial recebido pelo snapshot.
+  expect(sessions.getRoom('room-a')?.participants).toEqual([
+    'self',
+  ])
 
   // Participante externo entrou.
   transport.emitMessage({
@@ -186,7 +202,12 @@ test('forwards participant events for rooms managed by this session', async () =
       room_id: 'room-a',
       participant_id: 'other',
     },
-  });
+  })
+
+  expect(sessions.getRoom('room-a')?.participants).toEqual([
+    'other',
+    'self',
+  ])
 
   // Participante externo saiu.
   transport.emitMessage({
@@ -196,7 +217,11 @@ test('forwards participant events for rooms managed by this session', async () =
       room_id: 'room-a',
       participant_id: 'other',
     },
-  });
+  })
+
+  expect(sessions.getRoom('room-a')?.participants).toEqual([
+    'self',
+  ])
 
   // Evento de outra sala deve ser ignorado.
   transport.emitMessage({
@@ -206,7 +231,7 @@ test('forwards participant events for rooms managed by this session', async () =
       room_id: 'different-room',
       participant_id: 'ignored',
     },
-  });
+  })
 
   // Evento da própria participação deve ser ignorado.
   transport.emitMessage({
@@ -216,7 +241,7 @@ test('forwards participant events for rooms managed by this session', async () =
       room_id: 'room-a',
       participant_id: 'self',
     },
-  });
+  })
 
   // Payload inválido também deve ser ignorado.
   transport.emitMessage({
@@ -225,15 +250,15 @@ test('forwards participant events for rooms managed by this session', async () =
     payload: {
       room_id: 'room-a',
     },
-  });
+  })
 
-  expect(joined).toEqual(['other']);
-  expect(left).toEqual(['other']);
+  expect(joined).toEqual(['other'])
+  expect(left).toEqual(['other'])
 
-  sessions.dispose();
-  await supervisor.stop();
-  await running;
-});
+  sessions.dispose()
+  await supervisor.stop()
+  await running
+})
 
 test('allows removing a desired room while disconnected without restoring it', async () => {
   const scheduler = new FakeTimerScheduler();
@@ -306,3 +331,85 @@ test('aborts pending room operations when the session manager is disposed', asyn
   await supervisor.stop();
   await running;
 });
+
+test('captures participants and active floor from room.joined snapshot', async () => {
+  const transport = new FakeControlTransport()
+  const supervisor = supervisorFor(transport)
+  const sessions = new SessionManager({ supervisor })
+  const running = supervisor.start()
+
+  await waitFor(() => supervisor.state.status === 'connected')
+
+  const joining = sessions.joinRoom('room-a')
+
+  const expiresAt = '2026-12-11T14:30:00Z'
+
+  await respond(transport, 'room.join', 'room.joined', {
+    room_id: 'room-a',
+    participant_id: 'self',
+    participants: [
+      { participant_id: 'other' },
+      { participant_id: 'self' },
+    ],
+    floor: {
+      participant_id: 'other',
+      lease_id: 'lease-other',
+      expires_at: expiresAt,
+    },
+  })
+
+  const joined = await joining
+
+  expect(joined).toMatchObject({
+    status: 'joined',
+    participantId: 'self',
+    participants: ['other', 'self'],
+    floor: {
+      status: 'held',
+      participantId: 'other',
+      leaseId: 'lease-other',
+      expiresAt,
+    },
+  })
+
+  expect(sessions.getRoom('room-a')).toEqual(joined)
+
+  sessions.dispose()
+  await supervisor.stop()
+  await running
+})
+
+test('rejects incomplete room.joined snapshots', async () => {
+  const transport = new FakeControlTransport()
+  const supervisor = supervisorFor(transport)
+  const sessions = new SessionManager({ supervisor })
+  const running = supervisor.start()
+
+  await waitFor(() => supervisor.state.status === 'connected')
+
+  const joining = sessions.joinRoom('room-a')
+
+  await respond(transport, 'room.join', 'room.joined', {
+    room_id: 'room-a',
+    participant_id: 'self',
+    participants: [
+      { participant_id: 'self' },
+    ],
+    // floor ausente: snapshot incompleto.
+  })
+
+  await expect(joining).rejects.toBeInstanceOf(
+    InvalidRoomResponseError,
+  )
+
+  expect(sessions.getRoom('room-a')).toMatchObject({
+    status: 'failed',
+    floor: {
+      status: 'unknown',
+    },
+  })
+
+  sessions.dispose()
+  await supervisor.stop()
+  await running
+})

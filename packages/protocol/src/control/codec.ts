@@ -157,6 +157,62 @@ function assertStringFields(
   }
 }
 
+function assertRoomJoinedPayload(
+  payload: unknown,
+): asserts payload is Record<string, unknown> {
+  assertStringFields(payload, ['room_id', 'participant_id'])
+
+  if (!isObject(payload)) return
+
+  if (payload.participants !== undefined) {
+    if (!Array.isArray(payload.participants)) {
+      throw new ProtocolError(
+        'INVALID_CONTROL_MESSAGE',
+        'Room joined participants must be an array.',
+      )
+    }
+
+    for (const [index, participant] of payload.participants.entries()) {
+      if (
+        !isObject(participant) ||
+        typeof participant.participant_id !== 'string' ||
+        participant.participant_id.trim().length === 0
+      ) {
+        throw new ProtocolError(
+          'INVALID_CONTROL_MESSAGE',
+          `Room joined participant at index ${index} is invalid.`,
+        )
+      }
+    }
+  }
+
+  if (payload.floor !== undefined && payload.floor !== null) {
+    assertStringFields(payload.floor, [
+      'participant_id',
+      'lease_id',
+      'expires_at',
+    ])
+  }
+}
+
+function assertNonEmptyStringFields(
+  payload: unknown,
+  fields: readonly string[],
+): asserts payload is Record<string, unknown> {
+  assertStringFields(payload, fields)
+
+  for (const field of fields) {
+    const value = payload[field]
+
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      throw new ProtocolError(
+        'INVALID_CONTROL_MESSAGE',
+        `Control payload field "${field}" must be a non-empty string.`,
+      )
+    }
+  }
+}
+
 /**
  * Validates and narrows a payload for a known message type. Unknown message
  * types remain valid at the envelope level and are intentionally not handled
@@ -174,7 +230,58 @@ export function parseControlPayload<TType extends KnownControlMessageType>(
       assertStringFields(payload, ['room_id'])
       break
 
-    case 'room.joined':
+    case 'room.joined': {
+      assertNonEmptyStringFields(payload, [
+        'room_id',
+        'participant_id',
+      ])
+
+      const hasParticipants = Object.prototype.hasOwnProperty.call(
+        payload,
+        'participants',
+      )
+
+      const hasFloor = Object.prototype.hasOwnProperty.call(
+        payload,
+        'floor',
+      )
+
+      // O snapshot deve estar completo ou ausente (payload legado).
+      if (hasParticipants !== hasFloor) {
+        throw new ProtocolError(
+          'INVALID_CONTROL_MESSAGE',
+          'Room joined snapshot must include both participants and floor.',
+        )
+      }
+
+      // Compatibilidade com servidores antigos.
+      if (!hasParticipants) {
+        break
+      }
+
+      if (!Array.isArray(payload.participants)) {
+        throw new ProtocolError(
+          'INVALID_CONTROL_MESSAGE',
+          'Room joined participants must be an array.',
+        )
+      }
+
+      for (const participant of payload.participants) {
+        assertNonEmptyStringFields(participant, ['participant_id'])
+      }
+
+      // Floor pode ser null quando ninguém está falando.
+      if (payload.floor !== null) {
+        assertNonEmptyStringFields(payload.floor, [
+          'participant_id',
+          'lease_id',
+          'expires_at',
+        ])
+      }
+
+      break
+    }
+
     case 'room.participant_joined':
     case 'room.participant_left':
     case 'ptt.released':

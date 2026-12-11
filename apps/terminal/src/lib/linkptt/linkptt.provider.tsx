@@ -136,6 +136,55 @@ export function LinkPTTProvider({
       })
     }
 
+    function syncRoomFloorFromSnapshot(room: RoomSessionSnapshot) {
+      if (!active) return
+
+      let nextState: RoomFloorState = {
+        roomId: room.roomId,
+        status: 'unknown',
+      }
+
+      if (room.status === 'joined' && room.floor.status === 'free') {
+        nextState = {
+          roomId: room.roomId,
+          status: 'free',
+        }
+      }
+
+      if (room.status === 'joined' && room.floor.status === 'held') {
+        const participantId = room.floor.participantId
+        const leaseId = room.floor.leaseId
+        const expiresAt = room.floor.expiresAt
+
+        // Um estado held precisa ter todos os dados da concessão.
+        if (participantId && leaseId && expiresAt) {
+          nextState = {
+            roomId: room.roomId,
+            status: 'held',
+            owner:
+              participantId === room.participantId
+                ? 'self'
+                : 'participant',
+            participantId,
+            leaseId,
+            expiresAt,
+          }
+        }
+      }
+
+      setFloorStates((current) => {
+        const exists = current.some(
+          (state) => state.roomId === room.roomId,
+        )
+
+        return exists
+          ? current.map((state) =>
+            state.roomId === room.roomId ? nextState : state,
+          )
+          : [...current, nextState]
+      })
+    }
+
     function markRoomFloorHeld(
       event: RoomFloorLeaseEvent,
       owner: RoomFloorOwner,
@@ -158,11 +207,20 @@ export function LinkPTTProvider({
           (state) => state.roomId === event.roomId,
         )
 
-        return exists
+        const next = exists
           ? current.map((state) =>
             state.roomId === event.roomId ? nextState : state,
           )
           : [...current, nextState]
+
+        console.info('[LinkPTT] FLOOR HELD', {
+          owner,
+          event,
+          previous: current,
+          next,
+        })
+
+        return next
       })
     }
 
@@ -176,11 +234,10 @@ export function LinkPTTProvider({
     ) {
       if (!active) return
 
-      setFloorStates((current) =>
-        current.map((state) => {
+      setFloorStates((current) => {
+        const next = current.map((state) => {
           if (state.roomId !== event.roomId) return state
 
-          // Impede um evento antigo de apagar uma concessão mais recente.
           if (
             event.leaseId &&
             state.leaseId &&
@@ -201,8 +258,17 @@ export function LinkPTTProvider({
             roomId: event.roomId,
             status,
           }
-        }),
-      )
+        })
+
+        console.info('[LinkPTT] FLOOR ENDED', {
+          event,
+          status,
+          previous: current,
+          next,
+        })
+
+        return next
+      })
     }
 
     function markAllRoomFloorsUnknown() {
@@ -277,6 +343,14 @@ export function LinkPTTProvider({
 
     const unsubscribeRoomState =
       instance.sessions.on('room.state', syncRooms)
+
+    const unsubscribeRoomJoined = instance.sessions.on(
+      'room.joined',
+      (room) => {
+        syncRooms()
+        syncRoomFloorFromSnapshot(room)
+      },
+    )
 
     const unsubscribeRoomLeft =
       instance.sessions.on('room.left', syncRooms)
@@ -427,6 +501,7 @@ export function LinkPTTProvider({
 
       unsubscribeConnection()
       unsubscribeRoomState()
+      unsubscribeRoomJoined()
       unsubscribeRoomLeft()
       unsubscribeParticipantJoined()
       unsubscribeParticipantLeft()
@@ -435,10 +510,6 @@ export function LinkPTTProvider({
       unsubscribeFloorReleased()
       unsubscribeFloorExpired()
       unsubscribeFloorLost()
-
-      unsubscribeRemoteFloorGranted()
-      unsubscribeRemoteFloorReleased()
-      unsubscribeRemoteFloorExpired()
 
       unsubscribeFloorGranted()
       unsubscribeFloorRenewed()

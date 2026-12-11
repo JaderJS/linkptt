@@ -725,3 +725,83 @@ func TestRenewFloorRejectsDifferentLease(t *testing.T) {
 		)
 	}
 }
+
+func TestJoinRoomReturnsRoomSnapshot(t *testing.T) {
+	room, repository, clock := newApplicationFixture(
+		t,
+		"terminal-a",
+	)
+
+	// Simula uma concessão existente antes da entrada.
+	_, granted, _, err := room.RequestFloor(
+		"terminal-a",
+		"lease-a",
+		clock.Now(),
+		10*time.Second,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !granted {
+		t.Fatal("expected initial floor grant")
+	}
+
+	uc, err := NewJoinRoom(repository, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := uc.Execute(
+		context.Background(),
+		JoinRoomCommand{
+			RoomID:        "room-001",
+			ParticipantID: "terminal-b",
+		},
+	)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+
+	snapshot := result.Snapshot
+
+	if snapshot.RoomID != "room-001" {
+		t.Fatalf(
+			"Snapshot RoomID = %s, want room-001",
+			snapshot.RoomID,
+		)
+	}
+
+	if len(snapshot.Participants) != 2 {
+		t.Fatalf(
+			"Snapshot participants = %d, want 2",
+			len(snapshot.Participants),
+		)
+	}
+
+	if snapshot.Participants[0].ID != "terminal-a" ||
+		snapshot.Participants[1].ID != "terminal-b" {
+		t.Fatalf(
+			"unexpected snapshot participants: %+v",
+			snapshot.Participants,
+		)
+	}
+
+	if snapshot.Floor == nil {
+		t.Fatal("expected active floor in snapshot")
+	}
+
+	if snapshot.Floor.ParticipantID != "terminal-a" {
+		t.Fatalf(
+			"Floor owner = %s, want terminal-a",
+			snapshot.Floor.ParticipantID,
+		)
+	}
+
+	if snapshot.Floor.ID != "lease-a" {
+		t.Fatalf(
+			"Floor ID = %s, want lease-a",
+			snapshot.Floor.ID,
+		)
+	}
+}

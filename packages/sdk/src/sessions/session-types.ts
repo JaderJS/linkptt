@@ -5,17 +5,38 @@ export type RoomSessionStatus =
   | 'leaving'
   | 'failed';
 
+export type RoomFloorStatus = 'unknown' | 'free' | 'held'
+
+export interface RoomFloorSnapshot {
+  readonly status: RoomFloorStatus
+  readonly participantId?: string
+  readonly leaseId?: string
+  readonly expiresAt?: string
+}
+
+export interface RoomJoinedParticipantPayload {
+  readonly participant_id: string
+}
+
+export interface RoomJoinedFloorPayload {
+  readonly participant_id: string
+  readonly lease_id: string
+  readonly expires_at: string
+}
+
 /**
  * Client-side view of one desired room membership.
  * participantId is scoped to the current WebSocket session and is cleared
  * whenever that connection is replaced.
  */
 export interface RoomSessionSnapshot {
-  readonly roomId: string;
-  readonly desired: boolean;
-  readonly status: RoomSessionStatus;
-  readonly participantId?: string;
-  readonly error?: unknown;
+  readonly roomId: string
+  readonly desired: boolean
+  readonly status: RoomSessionStatus
+  readonly participantId?: string
+  readonly participants?: readonly string[]
+  readonly floor: RoomFloorSnapshot
+  readonly error?: unknown
 }
 
 export interface JoinRoomOptions {
@@ -29,8 +50,10 @@ export interface LeaveRoomOptions {
 }
 
 export interface RoomJoinedPayload {
-  readonly room_id: string;
-  readonly participant_id: string;
+  readonly room_id: string
+  readonly participant_id: string
+  readonly participants?: readonly RoomJoinedParticipantPayload[]
+  readonly floor?: RoomJoinedFloorPayload | null
 }
 
 export interface RoomLeftPayload {

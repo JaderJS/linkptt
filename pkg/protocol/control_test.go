@@ -2,7 +2,9 @@ package protocol
 
 import (
 	"errors"
+	"reflect"
 	"testing"
+	"time"
 )
 
 func TestControlMessageRoundTrip(t *testing.T) {
@@ -246,6 +248,22 @@ func TestRoomJoinedControlMessageRoundTrip(t *testing.T) {
 	wantPayload := RoomJoined{
 		RoomID:        "room-001",
 		ParticipantID: "terminal-001",
+		Participants: []RoomJoinedParticipant{
+			{
+				ParticipantID: "terminal-001",
+			},
+			{
+				ParticipantID: "terminal-002",
+			},
+		},
+		Floor: &RoomJoinedFloor{
+			ParticipantID: "terminal-002",
+			LeaseID:       "lease-001",
+			ExpiresAt: time.Date(
+				2026, time.December, 11,
+				14, 30, 0, 0, time.UTC,
+			),
+		},
 	}
 
 	message, err := NewControlMessage(
@@ -273,7 +291,11 @@ func TestRoomJoinedControlMessageRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if gotPayload != wantPayload {
-		t.Fatalf("payload = %+v, want %+v", gotPayload, wantPayload)
+	if !reflect.DeepEqual(gotPayload, wantPayload) {
+		t.Fatalf(
+			"payload = %+v, want %+v",
+			gotPayload,
+			wantPayload,
+		)
 	}
 }

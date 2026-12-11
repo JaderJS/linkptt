@@ -41,9 +41,21 @@ export interface RoomJoinRequest {
   room_id: string
 }
 
+export interface RoomJoinedParticipant {
+  participant_id: string
+}
+
+export interface RoomJoinedFloor {
+  participant_id: string
+  lease_id: string
+  expires_at: string
+}
+
 export interface RoomJoined {
   room_id: string
   participant_id: string
+  participants?: readonly RoomJoinedParticipant[]
+  floor?: RoomJoinedFloor | null
 }
 
 export interface RoomLeaveRequest {

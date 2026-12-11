@@ -379,6 +379,33 @@ function TerminalPage() {
                         </p>
                       )}
 
+                      {room.participants !== undefined && (
+                        <div className="mt-3 rounded-lg border p-3">
+                          <div className="mb-2 flex items-center justify-between">
+                            <p className="text-sm font-medium">
+                              Participantes
+                            </p>
+
+                            <span className="text-xs text-muted-foreground">
+                              {room.participants.length}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            {room.participants.map((participantId) => (
+                              <span
+                                key={participantId}
+                                className="rounded-md bg-muted px-2 py-1 text-xs"
+                              >
+                                {participantId === room.participantId
+                                  ? 'Você'
+                                  : participantId}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       <div className="mt-3 flex items-start gap-3 rounded-lg border p-3">
                         <span
                           className={[

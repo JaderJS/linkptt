@@ -366,6 +366,22 @@ func TestControlHandlerJoinsAndLeavesRoom(t *testing.T) {
 	if participants := room.Participants(); len(participants) != 0 {
 		t.Fatalf("participants = %d, want 0", len(participants))
 	}
+
+	if len(joinedPayload.Participants) != 1 {
+		t.Fatalf(
+			"participants = %d, want 1",
+			len(joinedPayload.Participants),
+		)
+	}
+
+	if joinedPayload.Participants[0].ParticipantID !=
+		joinedPayload.ParticipantID {
+		t.Fatal("snapshot must include the joining participant")
+	}
+
+	if joinedPayload.Floor != nil {
+		t.Fatal("expected empty floor in a new room")
+	}
 }
 
 func assertControlEvent(
@@ -1501,5 +1517,101 @@ func TestControlHandlerFinishesRecordingOnDisconnect(t *testing.T) {
 			finishes[0].Reason,
 			domain.RecordingEndDisconnected,
 		)
+	}
+}
+
+func TestControlHandlerRoomJoinedIncludesExistingFloor(t *testing.T) {
+	clientA, _, _, _, server := newControlTestClient(t)
+	clientB := dialControlTestClient(t, server)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	// A entra na sala.
+	sendTestControl(
+		t, ctx, clientA,
+		protocol.ControlTypeRoomJoin,
+		"join-a",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	joinedA := readTestControl(t, ctx, clientA)
+	if joinedA.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joinedA.Type)
+	}
+
+	var payloadA protocol.RoomJoined
+	if err := joinedA.DecodePayload(&payloadA); err != nil {
+		t.Fatal(err)
+	}
+
+	// A conquista o direito de fala.
+	sendTestControl(
+		t, ctx, clientA,
+		protocol.ControlTypePTTRequest,
+		"ptt-a",
+		protocol.PTTRequest{RoomID: "room-test-001"},
+	)
+
+	granted := readTestControl(t, ctx, clientA)
+	if granted.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf("expected ptt.granted, got %s", granted.Type)
+	}
+
+	var lease protocol.PTTGranted
+	if err := granted.DecodePayload(&lease); err != nil {
+		t.Fatal(err)
+	}
+
+	// B entra enquanto A ainda possui o direito de fala.
+	sendTestControl(
+		t, ctx, clientB,
+		protocol.ControlTypeRoomJoin,
+		"join-b",
+		protocol.RoomJoinRequest{RoomID: "room-test-001"},
+	)
+
+	joinedB := readTestControl(t, ctx, clientB)
+	if joinedB.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf("expected room.joined, got %s", joinedB.Type)
+	}
+
+	var payloadB protocol.RoomJoined
+	if err := joinedB.DecodePayload(&payloadB); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(payloadB.Participants) != 2 {
+		t.Fatalf(
+			"participants = %d, want 2",
+			len(payloadB.Participants),
+		)
+	}
+
+	if payloadB.Floor == nil {
+		t.Fatal("expected active floor in room snapshot")
+	}
+
+	if payloadB.Floor.ParticipantID != payloadA.ParticipantID {
+		t.Fatalf(
+			"floor owner = %s, want %s",
+			payloadB.Floor.ParticipantID,
+			payloadA.ParticipantID,
+		)
+	}
+
+	if payloadB.Floor.LeaseID != lease.LeaseID {
+		t.Fatalf(
+			"floor lease = %s, want %s",
+			payloadB.Floor.LeaseID,
+			lease.LeaseID,
+		)
+	}
+
+	if !payloadB.Floor.ExpiresAt.Equal(lease.ExpiresAt) {
+		t.Fatal("snapshot floor expiration does not match granted lease")
 	}
 }

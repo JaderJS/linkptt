@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/JaderJS/linkptt/internal/server/domain"
@@ -15,6 +16,7 @@ type JoinRoomCommand struct {
 type JoinRoomResult struct {
 	Participant domain.Participant
 	Events      []Event
+	Snapshot    domain.RoomSnapshot
 }
 
 type JoinRoom struct {
@@ -74,6 +76,16 @@ func (uc *JoinRoom) Execute(
 		return JoinRoomResult{}, err
 	}
 
+	snapshot, err := room.Snapshot(now)
+	if err != nil {
+		_, _, rollbackErr := room.RemoveParticipant(participantID)
+		if rollbackErr != nil {
+			return JoinRoomResult{}, errors.Join(err, rollbackErr)
+		}
+
+		return JoinRoomResult{}, err
+	}
+
 	event := ParticipantJoined{
 		EventBase: EventBase{
 			Room: room.ID(),
@@ -84,6 +96,7 @@ func (uc *JoinRoom) Execute(
 
 	return JoinRoomResult{
 		Participant: participant,
+		Snapshot:    snapshot,
 		Events: []Event{
 			event,
 		},

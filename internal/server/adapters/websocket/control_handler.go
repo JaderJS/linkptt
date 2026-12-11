@@ -551,10 +551,39 @@ func (h *ControlHandler) handleJoin(
 		connection,
 		protocol.ControlTypeRoomJoined,
 		message.RequestID,
-		protocol.RoomJoined{
-			RoomID:        roomID,
-			ParticipantID: result.Participant.ID,
-		},
+		func() protocol.RoomJoined {
+			participants := make(
+				[]protocol.RoomJoinedParticipant,
+				0,
+				len(result.Snapshot.Participants),
+			)
+
+			for _, participant := range result.Snapshot.Participants {
+				participants = append(
+					participants,
+					protocol.RoomJoinedParticipant{
+						ParticipantID: participant.ID,
+					},
+				)
+			}
+
+			var floor *protocol.RoomJoinedFloor
+
+			if result.Snapshot.Floor != nil {
+				floor = &protocol.RoomJoinedFloor{
+					ParticipantID: result.Snapshot.Floor.ParticipantID,
+					LeaseID:       result.Snapshot.Floor.ID,
+					ExpiresAt:     result.Snapshot.Floor.ExpiresAt,
+				}
+			}
+
+			return protocol.RoomJoined{
+				RoomID:        roomID,
+				ParticipantID: result.Participant.ID,
+				Participants:  participants,
+				Floor:         floor,
+			}
+		}(),
 	); err != nil {
 		return err
 	}

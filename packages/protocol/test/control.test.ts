@@ -76,4 +76,78 @@ describe('control message codec', () => {
     } as const
     expect(() => encodeControlMessage(oversized)).toThrow(ProtocolError)
   })
+
+  test('validates the room.joined snapshot', () => {
+    const payload = parseControlPayload('room.joined', {
+      room_id: 'room-001',
+      participant_id: 'terminal-b',
+      participants: [
+        { participant_id: 'terminal-a' },
+        { participant_id: 'terminal-b' },
+      ],
+      floor: {
+        participant_id: 'terminal-a',
+        lease_id: 'lease-001',
+        expires_at: '2026-12-11T14:30:00Z',
+      },
+    })
+
+    expect(payload.participants).toHaveLength(2)
+    expect(payload.floor?.participant_id).toBe('terminal-a')
+
+    const freeRoom = parseControlPayload('room.joined', {
+      room_id: 'room-002',
+      participant_id: 'terminal-c',
+      participants: [
+        { participant_id: 'terminal-c' },
+      ],
+      floor: null,
+    })
+
+    expect(freeRoom.floor).toBeNull()
+  })
+
+  test('accepts legacy room.joined payloads without snapshots', () => {
+    const payload = parseControlPayload('room.joined', {
+      room_id: 'room-001',
+      participant_id: 'terminal-a',
+    })
+
+    expect(payload.room_id).toBe('room-001')
+    expect(payload.participants).toBeUndefined()
+    expect(payload.floor).toBeUndefined()
+  })
+
+  test('rejects invalid room.joined snapshots', () => {
+    expect(() =>
+      parseControlPayload('room.joined', {
+        room_id: 'room-001',
+        participant_id: 'terminal-a',
+        participants: 'invalid',
+        floor: null,
+      }),
+    ).toThrow(ProtocolError)
+
+    expect(() =>
+      parseControlPayload('room.joined', {
+        room_id: 'room-001',
+        participant_id: 'terminal-a',
+        participants: [{ participant_id: '' }],
+        floor: null,
+      }),
+    ).toThrow(ProtocolError)
+
+    expect(() =>
+      parseControlPayload('room.joined', {
+        room_id: 'room-001',
+        participant_id: 'terminal-a',
+        participants: [],
+        floor: {
+          participant_id: 'terminal-a',
+          lease_id: '',
+          expires_at: '2026-12-11T14:30:00Z',
+        },
+      }),
+    ).toThrow(ProtocolError)
+  })
 })
