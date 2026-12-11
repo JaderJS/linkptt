@@ -11,7 +11,6 @@ import {
 import type {
   ConnectionSupervisorSnapshot,
   RoomSessionSnapshot,
-  RoomParticipantEvent,
 } from '@linkptt/sdk'
 
 import {
@@ -39,11 +38,33 @@ interface RoomActivityItem {
   readonly detail?: string
   readonly receivedAt: number
 }
+
+type RoomFloorStatus = 'unknown' | 'free' | 'held'
+type RoomFloorOwner = 'self' | 'participant'
+
+interface RoomFloorState {
+  readonly roomId: string
+  readonly status: RoomFloorStatus
+  readonly owner?: RoomFloorOwner
+  readonly participantId?: string
+  readonly leaseId?: string
+  readonly expiresAt?: string
+}
+
+interface RoomFloorLeaseEvent {
+  readonly roomId: string
+  readonly participantId: string
+  readonly leaseId: string
+  readonly expiresAt?: string
+}
+
+
 interface LinkPTTContextValue {
   runtime: LinkPTTRuntime | null
   connection: ConnectionSupervisorSnapshot
   rooms: readonly RoomSessionSnapshot[]
   roomActivity: readonly RoomActivityItem[]
+  floorStates: readonly RoomFloorState[]
   error: Error | null
   joinRoom: (roomId: string) => Promise<RoomSessionSnapshot>
   leaveRoom: (roomId: string) => Promise<void>
@@ -76,6 +97,9 @@ export function LinkPTTProvider({
   const [roomActivity, setRoomActivity] = useState<
     readonly RoomActivityItem[]
   >([])
+  const [floorStates, setFloorStates] = useState<
+    readonly RoomFloorState[]
+  >([])
   const [error, setError] = useState<Error | null>(null)
 
   useEffect(() => {
@@ -90,6 +114,107 @@ export function LinkPTTProvider({
     let nextRoomEventId = 0
 
     const instance = createLinkPTTRuntime({ endpoint })
+
+    function syncRoomFloorStates(
+      nextRooms: readonly RoomSessionSnapshot[],
+    ) {
+      if (!active) return
+
+      setFloorStates((current) => {
+        const existing = new Map<string, RoomFloorState>()
+
+        for (const state of current) {
+          existing.set(state.roomId, state)
+        }
+
+        return nextRooms.map((room) =>
+          existing.get(room.roomId) ?? {
+            roomId: room.roomId,
+            status: 'unknown' as const,
+          },
+        )
+      })
+    }
+
+    function markRoomFloorHeld(
+      event: RoomFloorLeaseEvent,
+      owner: RoomFloorOwner,
+    ) {
+      if (!active) return
+
+      const nextState: RoomFloorState = {
+        roomId: event.roomId,
+        status: 'held',
+        owner,
+        participantId: event.participantId,
+        leaseId: event.leaseId,
+        ...(event.expiresAt
+          ? { expiresAt: event.expiresAt }
+          : {}),
+      }
+
+      setFloorStates((current) => {
+        const exists = current.some(
+          (state) => state.roomId === event.roomId,
+        )
+
+        return exists
+          ? current.map((state) =>
+            state.roomId === event.roomId ? nextState : state,
+          )
+          : [...current, nextState]
+      })
+    }
+
+    function markRoomFloorEnded(
+      event: {
+        readonly roomId: string
+        readonly leaseId?: string
+      },
+      status: 'free' | 'unknown',
+      onlySelf = false,
+    ) {
+      if (!active) return
+
+      setFloorStates((current) =>
+        current.map((state) => {
+          if (state.roomId !== event.roomId) return state
+
+          // Impede um evento antigo de apagar uma concessão mais recente.
+          if (
+            event.leaseId &&
+            state.leaseId &&
+            event.leaseId !== state.leaseId
+          ) {
+            return state
+          }
+
+          if (
+            onlySelf &&
+            state.status === 'held' &&
+            state.owner !== 'self'
+          ) {
+            return state
+          }
+
+          return {
+            roomId: event.roomId,
+            status,
+          }
+        }),
+      )
+    }
+
+    function markAllRoomFloorsUnknown() {
+      if (!active) return
+
+      setFloorStates((current) =>
+        current.map((state) => ({
+          roomId: state.roomId,
+          status: 'unknown',
+        })),
+      )
+    }
 
     function appendRoomActivity(
       type: RoomActivityType,
@@ -120,9 +245,12 @@ export function LinkPTTProvider({
     }
 
     const syncRooms = () => {
-      if (active) {
-        setRooms(instance.sessions.getRooms())
-      }
+      if (!active) return
+
+      const currentRooms = instance.sessions.getRooms()
+
+      setRooms(currentRooms)
+      syncRoomFloorStates(currentRooms)
     }
 
     const unsubscribeConnection = instance.supervisor.on(
@@ -131,6 +259,10 @@ export function LinkPTTProvider({
         if (!active) return
 
         setConnection(snapshot)
+
+        if (snapshot.status !== 'connected') {
+          markAllRoomFloorsUnknown()
+        }
 
         if (snapshot.status === 'connected') {
           setError(null)
@@ -171,15 +303,6 @@ export function LinkPTTProvider({
       },
     )
 
-    // Nosso terminal recebeu autorização para falar.
-    const unsubscribeFloorGranted = instance.floorControl.on(
-      'floor.granted',
-      (event) => {
-        appendRoomActivity('floor.granted', event, 'self')
-      },
-    )
-
-    // Nossa solicitação de fala foi negada.
     const unsubscribeFloorDenied = instance.floorControl.on(
       'floor.denied',
       (event) => {
@@ -196,10 +319,44 @@ export function LinkPTTProvider({
       },
     )
 
-    // Nosso terminal liberou a autorização.
+    const unsubscribeFloorGranted = instance.floorControl.on(
+      'floor.granted',
+      (event) => {
+        markRoomFloorHeld(event, 'self')
+        appendRoomActivity('floor.granted', event, 'self')
+      },
+    )
+
+    const unsubscribeFloorRenewed = instance.floorControl.on(
+      'floor.renewed',
+      (event) => {
+        markRoomFloorHeld(event, 'self')
+      },
+    )
+
+    const unsubscribeRemoteFloorGranted = instance.floorControl.on(
+      'floor.remote.granted',
+      (event) => {
+        markRoomFloorHeld(event, 'participant')
+        appendRoomActivity('floor.granted', event, 'participant')
+      },
+    )
+
+    const unsubscribeRemoteFloorRenewed = instance.floorControl.on(
+      'floor.remote.renewed',
+      (event) => {
+        markRoomFloorHeld(event, 'participant')
+      },
+    )
+
     const unsubscribeFloorReleased = instance.floorControl.on(
       'floor.released',
       (event) => {
+        markRoomFloorEnded(
+          event.lease,
+          event.confirmed ? 'free' : 'unknown',
+        )
+
         appendRoomActivity(
           'floor.released',
           event.lease,
@@ -211,55 +368,52 @@ export function LinkPTTProvider({
       },
     )
 
-    // Nossa autorização expirou.
     const unsubscribeFloorExpired = instance.floorControl.on(
       'floor.expired',
       (event) => {
+        markRoomFloorEnded(event, 'free')
         appendRoomActivity('floor.expired', event, 'self')
       },
     )
 
-    // Perdemos a autorização, por exemplo, devido à desconexão.
     const unsubscribeFloorLost = instance.floorControl.on(
       'floor.lost',
       (event) => {
+        markRoomFloorEnded(
+          {
+            roomId: event.roomId,
+            leaseId: event.lease?.leaseId,
+          },
+          'unknown',
+          true,
+        )
+
         appendRoomActivity(
           'floor.lost',
           {
             roomId: event.roomId,
-            participantId:
-              event.lease?.participantId ??
-              instance.sessions.getRoom(event.roomId)?.participantId,
+            participantId: event.lease?.participantId,
           },
           'self',
         )
       },
     )
 
-    // Outro participante recebeu autorização.
-    const unsubscribeRemoteFloorGranted = instance.floorControl.on(
-      'floor.remote.granted',
-      (event) => {
-        appendRoomActivity('floor.granted', event, 'participant')
-      },
-    )
-
-    // Outro participante liberou a autorização.
     const unsubscribeRemoteFloorReleased = instance.floorControl.on(
       'floor.remote.released',
       (event) => {
+        markRoomFloorEnded(event, 'free')
         appendRoomActivity('floor.released', event, 'participant')
       },
     )
 
-    // A autorização de outro participante expirou.
     const unsubscribeRemoteFloorExpired = instance.floorControl.on(
       'floor.remote.expired',
       (event) => {
+        markRoomFloorEnded(event, 'free')
         appendRoomActivity('floor.expired', event, 'participant')
       },
     )
-
     setRuntime(instance)
     setConnection(instance.supervisor.state)
     syncRooms()
@@ -277,13 +431,19 @@ export function LinkPTTProvider({
       unsubscribeParticipantJoined()
       unsubscribeParticipantLeft()
 
-      unsubscribeFloorGranted()
       unsubscribeFloorDenied()
       unsubscribeFloorReleased()
       unsubscribeFloorExpired()
       unsubscribeFloorLost()
 
       unsubscribeRemoteFloorGranted()
+      unsubscribeRemoteFloorReleased()
+      unsubscribeRemoteFloorExpired()
+
+      unsubscribeFloorGranted()
+      unsubscribeFloorRenewed()
+      unsubscribeRemoteFloorGranted()
+      unsubscribeRemoteFloorRenewed()
       unsubscribeRemoteFloorReleased()
       unsubscribeRemoteFloorExpired()
 
@@ -321,11 +481,12 @@ export function LinkPTTProvider({
       connection,
       rooms,
       roomActivity,
+      floorStates,
       error,
       joinRoom,
       leaveRoom,
     }),
-    [runtime, connection, rooms, roomActivity, error, joinRoom, leaveRoom],
+    [runtime, connection, rooms, roomActivity, floorStates, error, joinRoom, leaveRoom],
   )
 
   return (

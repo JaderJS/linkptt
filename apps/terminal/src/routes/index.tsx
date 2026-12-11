@@ -90,6 +90,7 @@ function TerminalPage() {
     connection,
     rooms,
     roomActivity,
+    floorStates,
     error,
     joinRoom,
     leaveRoom,
@@ -100,6 +101,10 @@ function TerminalPage() {
   const [actionError, setActionError] = useState<string | null>(null)
 
   const connected = connection.status === 'connected'
+
+  const floorStateByRoom = new Map(
+    floorStates.map((state) => [state.roomId, state]),
+  )
 
   async function handleJoin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -327,113 +332,176 @@ function TerminalPage() {
             </div>
           ) : (
             <div className="grid gap-3">
-              {rooms.map((room) => (
-                <article
-                  key={room.roomId}
-                  className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">
-                      Sala {room.roomId}
-                    </p>
+              {rooms.map((room) => {
+                const floorState = floorStateByRoom.get(room.roomId)
 
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {roomLabels[room.status]}
-                    </p>
+                const floorStatusText =
+                  floorState?.status === 'held'
+                    ? floorState.owner === 'self'
+                      ? 'Você está com o direito de fala'
+                      : 'Outro participante está falando'
+                    : floorState?.status === 'free'
+                      ? 'Canal livre'
+                      : 'Estado do direito de fala desconhecido'
 
-                    {room.participantId && (
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        Participante: {room.participantId}
+                const floorStatusTone =
+                  floorState?.status === 'held'
+                    ? floorState.owner === 'self'
+                      ? 'bg-green-500'
+                      : 'bg-amber-500'
+                    : floorState?.status === 'free'
+                      ? 'bg-muted-foreground'
+                      : 'bg-muted-foreground/50'
+
+                const floorTextTone =
+                  floorState?.status === 'held'
+                    ? floorState.owner === 'self'
+                      ? 'text-green-600 dark:text-green-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                    : 'text-muted-foreground'
+                return (
+                  <article
+                    key={room.roomId}
+                    className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">
+                        Sala {room.roomId}
                       </p>
-                    )}
 
-                    {room.error instanceof Error && (
-                      <p className="mt-2 text-sm text-destructive">
-                        {room.error.message}
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {roomLabels[room.status]}
                       </p>
-                    )}
-                  </div>
-                  <Button
-                    type="button"
-                    size="lg"
-                    variant={
-                      ptt.activeRoomId === room.roomId &&
-                        ptt.status === 'transmitting'
-                        ? 'destructive'
-                        : 'secondary'
-                    }
-                    className="touch-none select-none"
-                    disabled={
-                      !connected ||
-                      room.status !== 'joined' ||
-                      (ptt.activeRoomId !== null &&
-                        ptt.activeRoomId !== room.roomId) ||
-                      ptt.status === 'releasing'
-                    }
-                    onPointerDown={(event) => {
-                      if (event.button !== 0) return
 
-                      event.currentTarget.setPointerCapture(event.pointerId)
+                      {room.participantId && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Participante: {room.participantId}
+                        </p>
+                      )}
 
-                      void ptt.press(room.roomId)
-                    }}
-                    onPointerUp={() => {
-                      void ptt.release(room.roomId)
-                    }}
-                    onPointerCancel={() => {
-                      void ptt.release(room.roomId)
-                    }}
-                    onLostPointerCapture={() => {
-                      void ptt.release(room.roomId)
-                    }}
-                    onKeyDown={(event) => {
-                      if (
-                        (event.key === ' ' || event.key === 'Enter') &&
-                        !event.repeat
-                      ) {
-                        event.preventDefault()
+                      <div className="mt-3 flex items-start gap-3 rounded-lg border p-3">
+                        <span
+                          className={[
+                            'mt-1.5 size-2 shrink-0 rounded-full',
+                            floorStatusTone,
+                            floorState?.status === 'held' ? 'animate-pulse' : '',
+                          ].join(' ')}
+                        />
+
+                        <div className="min-w-0">
+                          <p className={`text-sm font-medium ${floorTextTone}`}>
+                            {floorStatusText}
+                          </p>
+
+                          {floorState?.status === 'held' && (
+                            <>
+                              <p className="mt-1 truncate text-xs text-muted-foreground">
+                                Titular:{' '}
+                                {floorState.owner === 'self'
+                                  ? 'Você'
+                                  : floorState.participantId ?? 'Não identificado'}
+                              </p>
+
+                              {floorState.expiresAt &&
+                                Number.isFinite(Date.parse(floorState.expiresAt)) && (
+                                  <p className="mt-1 text-xs text-muted-foreground">
+                                    Expira às{' '}
+                                    {new Date(floorState.expiresAt).toLocaleTimeString('pt-BR')}
+                                  </p>
+                                )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {room.error instanceof Error && (
+                        <p className="mt-2 text-sm text-destructive">
+                          {room.error.message}
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      size="lg"
+                      variant={
+                        ptt.activeRoomId === room.roomId &&
+                          ptt.status === 'transmitting'
+                          ? 'destructive'
+                          : 'secondary'
+                      }
+                      className="touch-none select-none"
+                      disabled={
+                        !connected ||
+                        room.status !== 'joined' ||
+                        (ptt.activeRoomId !== null &&
+                          ptt.activeRoomId !== room.roomId) ||
+                        ptt.status === 'releasing'
+                      }
+                      onPointerDown={(event) => {
+                        if (event.button !== 0) return
+
+                        event.currentTarget.setPointerCapture(event.pointerId)
+
                         void ptt.press(room.roomId)
-                      }
-                    }}
-                    onKeyUp={(event) => {
-                      if (event.key === ' ' || event.key === 'Enter') {
-                        event.preventDefault()
+                      }}
+                      onPointerUp={() => {
                         void ptt.release(room.roomId)
-                      }
-                    }}
-                    onBlur={() => {
-                      void ptt.release(room.roomId)
-                    }}
-                    onContextMenu={(event) => event.preventDefault()}
-                  >
-                    <Radio className="size-5" />
+                      }}
+                      onPointerCancel={() => {
+                        void ptt.release(room.roomId)
+                      }}
+                      onLostPointerCapture={() => {
+                        void ptt.release(room.roomId)
+                      }}
+                      onKeyDown={(event) => {
+                        if (
+                          (event.key === ' ' || event.key === 'Enter') &&
+                          !event.repeat
+                        ) {
+                          event.preventDefault()
+                          void ptt.press(room.roomId)
+                        }
+                      }}
+                      onKeyUp={(event) => {
+                        if (event.key === ' ' || event.key === 'Enter') {
+                          event.preventDefault()
+                          void ptt.release(room.roomId)
+                        }
+                      }}
+                      onBlur={() => {
+                        void ptt.release(room.roomId)
+                      }}
+                      onContextMenu={(event) => event.preventDefault()}
+                    >
+                      <Radio className="size-5" />
 
-                    {ptt.activeRoomId === room.roomId
-                      ? {
-                        requesting: 'Solicitando transmissão...',
-                        starting: 'Abrindo microfone...',
-                        transmitting: 'Transmitindo — solte para encerrar',
-                        releasing: 'Liberando transmissão...',
-                        failed: 'Falha na transmissão',
-                        idle: 'Segure para falar',
-                      }[ptt.status]
-                      : 'Segure para falar'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={
-                      busyRoomId !== null ||
-                      room.status === 'leaving'
-                    }
-                    onClick={() => void handleLeave(room.roomId)}
-                  >
-                    <LogOut />
-                    Sair
-                  </Button>
-                </article>
-              ))}
+                      {ptt.activeRoomId === room.roomId
+                        ? {
+                          requesting: 'Solicitando transmissão...',
+                          starting: 'Abrindo microfone...',
+                          transmitting: 'Transmitindo — solte para encerrar',
+                          releasing: 'Liberando transmissão...',
+                          failed: 'Falha na transmissão',
+                          idle: 'Segure para falar',
+                        }[ptt.status]
+                        : 'Segure para falar'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        busyRoomId !== null ||
+                        room.status === 'leaving'
+                      }
+                      onClick={() => void handleLeave(room.roomId)}
+                    >
+                      <LogOut />
+                      Sair
+                    </Button>
+                  </article>
+                )
+              })}
             </div>
           )}
         </section>
