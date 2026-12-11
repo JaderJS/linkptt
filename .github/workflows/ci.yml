@@ -1,0 +1,117 @@
+name: LinkPTT CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  
+  workflow_dispatch: 
+
+permissions: 
+  contents: read
+
+concurrency: 
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go - Testes e compilação
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v7
+
+      - name: Configurar Go
+        uses: actions/checkout@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+        
+      - name: Verificar gofmt
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l $(git ls-files '*.go'))"
+
+          if [[ -n "$unformatted" ]]; then
+            echo "Os seguintes arquivos precisam de gofmt:"
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+        
+      - name: Testes Go com race detector
+        run: go test -race ./...
+
+      - name: Go vet
+        run: go vet ./...
+
+       # Compila o servidor.
+      - name: Build do servidor
+        run: go build -o /tmp/linkptt-server ./cmd/server
+
+      # Compila o terminal Go.
+      - name: Build do terminal Go
+        run: go build -o /tmp/linkptt-terminal ./cmd/terminal
+    
+  typescript:
+    name: TypeScript - Testes e compilação
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v7
+
+      # Instala a mesma versão utilizada localmente.
+      - name: Configurar Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      # Instala as dependências respeitando o bun.lock.
+      - name: Instalar dependências
+        run: bun install --frozen-lockfile
+
+      # ----------------------------------------
+      # PROTOCOL
+      # ----------------------------------------
+      - name: Protocol - Typecheck
+        run: bun --filter @linkptt/protocol typecheck
+
+      - name: Protocol - Testes
+        working-directory: packages/protocol
+        run: bun test ./test
+
+      - name: Protocol - Build
+        run: bun --filter @linkptt/protocol build
+
+      # ----------------------------------------
+      # SDK
+      # ----------------------------------------
+      - name: SDK - Typecheck
+        run: bun --filter @linkptt/sdk typecheck
+
+      - name: SDK - Testes
+        working-directory: packages/sdk
+        run: bun test ./test
+
+      - name: SDK - Build
+        run: bun --filter @linkptt/sdk build
+
+      # ----------------------------------------
+      # SDK WEB
+      # ----------------------------------------
+      - name: SDK Web - Typecheck
+        run: bun --filter @linkptt/sdk-web typecheck
+
+      - name: SDK Web - Testes
+        working-directory: packages/sdk-web
+        run: bun test ./test
+
+      - name: SDK Web - Build
+        run: bun --filter @linkptt/sdk-web build
+
