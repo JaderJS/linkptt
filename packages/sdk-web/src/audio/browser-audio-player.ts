@@ -432,6 +432,9 @@ export class BrowserAudioPlayer {
       () => void this.playTick(stream),
       FRAME_DURATION_MS,
     )
+
+    // Não esperar os primeiros 20 ms para começar a processar.
+    void this.playTick(stream)
   }
 
   private stopPump(stream: RoomStream): void {
@@ -553,9 +556,10 @@ export class BrowserAudioPlayer {
       stream.processing = false
       this.publishState()
 
-      // Não precisamos manter o timer ativo quando a fila está vazia.
-      // Um novo frame recebido reiniciará o scheduler.
-      if (!stream.queue.length) {
+      // Durante um talkspurt, mantenha o scheduler ativo,
+      // mesmo quando a fila estiver momentaneamente vazia.
+      // Ele só deve parar quando a transmissão terminar.
+      if (!stream.queue.length && !stream.primed) {
         this.stopPump(stream)
       }
     }
