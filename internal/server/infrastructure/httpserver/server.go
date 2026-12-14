@@ -75,8 +75,11 @@ func newRouterWithWebSocket(
 
 	mux.Handle("/api/", apiHandler)
 
-	// WebSocket será protegido em uma etapa própria.
 	if websocketHandler != nil {
+		if authentication != nil {
+			websocketHandler = authentication(websocketHandler)
+		}
+
 		mux.Handle("GET /ws", websocketHandler)
 	}
 

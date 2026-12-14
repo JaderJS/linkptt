@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -21,6 +22,10 @@ const (
 	MessageBinary = terminalports.MessageAudio
 )
 
+type DialOptions struct {
+	AccessToken string
+}
+
 type Message = terminalports.Message
 
 type Client struct {
@@ -35,6 +40,18 @@ func Dial(
 	ctx context.Context,
 	endpoint string,
 ) (*Client, error) {
+	return DialWithOptions(
+		ctx,
+		endpoint,
+		DialOptions{},
+	)
+}
+
+func DialWithOptions(
+	ctx context.Context,
+	endpoint string,
+	options DialOptions,
+) (*Client, error) {
 	if ctx == nil {
 		return nil, ErrInvalidContext
 	}
@@ -44,11 +61,36 @@ func Dial(
 	}
 
 	endpoint = strings.TrimSpace(endpoint)
+
 	if endpoint == "" {
 		return nil, ErrInvalidEndpoint
 	}
 
-	conn, response, err := coderws.Dial(ctx, endpoint, nil)
+	headers := make(http.Header)
+
+	accessToken := strings.TrimSpace(options.AccessToken)
+
+	if accessToken != "" {
+		if strings.ContainsAny(accessToken, " \t\r\n") {
+			return nil, fmt.Errorf(
+				"invalid access token: whitespace is not allowed",
+			)
+		}
+
+		headers.Set(
+			"Authorization",
+			"Bearer "+accessToken,
+		)
+	}
+
+	conn, response, err := coderws.Dial(
+		ctx,
+		endpoint,
+		&coderws.DialOptions{
+			HTTPHeader: headers,
+		},
+	)
+
 	if err != nil {
 		if response != nil && response.Body != nil {
 			_ = response.Body.Close()

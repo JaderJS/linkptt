@@ -266,3 +266,62 @@ func TestClientPing(t *testing.T) {
 		t.Fatal("reader did not stop after connection closed")
 	}
 }
+
+func TestDialWithOptionsSendsBearerToken(t *testing.T) {
+	const expectedAuthorization = "Bearer test-access-token"
+
+	receivedAuthorization := make(chan string, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			receivedAuthorization <- r.Header.Get("Authorization")
+
+			conn, err := coderws.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+
+			for {
+				if _, _, err := conn.Read(r.Context()); err != nil {
+					return
+				}
+			}
+		},
+	))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	endpoint := "ws" + strings.TrimPrefix(server.URL, "http")
+
+	client, err := DialWithOptions(
+		ctx,
+		endpoint,
+		DialOptions{
+			AccessToken: "test-access-token",
+		},
+	)
+	if err != nil {
+		t.Fatalf("DialWithOptions() error = %v", err)
+	}
+	defer client.CloseNow()
+
+	select {
+	case got := <-receivedAuthorization:
+		if got != expectedAuthorization {
+			t.Fatalf(
+				"Authorization = %q, want %q",
+				got,
+				expectedAuthorization,
+			)
+		}
+
+	case <-ctx.Done():
+		t.Fatal("server did not receive WebSocket handshake")
+	}
+}

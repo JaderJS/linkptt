@@ -113,7 +113,14 @@ func (g *Gateway) ServeHTTP(
 
 	conn.SetReadLimit(g.maxMessageSize)
 
-	sessionCtx, cancelSession := context.WithCancel(g.ctx)
+	sessionCtx, cancelSession := context.WithCancel(r.Context())
+
+	stopGatewayCancellation := context.AfterFunc(
+		g.ctx,
+		cancelSession,
+	)
+
+	defer stopGatewayCancellation()
 	defer cancelSession()
 
 	connection := newConnection(conn)

@@ -90,6 +90,16 @@ func run() error {
 	)
 	flag.Parse()
 
+	accessToken := strings.TrimSpace(
+		os.Getenv("LINKPTT_ACCESS_TOKEN"),
+	)
+
+	if accessToken == "" {
+		return fmt.Errorf(
+			"LINKPTT_ACCESS_TOKEN não foi configurado",
+		)
+	}
+
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
@@ -102,7 +112,13 @@ func run() error {
 	sessionFactory := func(
 		dialCtx context.Context,
 	) (*application.Session, error) {
-		transport, err := wsadapter.Dial(dialCtx, *endpoint)
+		transport, err := wsadapter.DialWithOptions(
+			dialCtx,
+			*endpoint,
+			wsadapter.DialOptions{
+				AccessToken: accessToken,
+			},
+		)
 		if err != nil {
 			return nil, fmt.Errorf("connect to server: %w", err)
 		}
