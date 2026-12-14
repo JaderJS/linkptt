@@ -8,7 +8,7 @@ import (
 const (
 	readHeaderTimeout = 5 * time.Second
 	idleTimeout       = 60 * time.Second
-	maxHeaderBytes    = 1 << 20 // 1 MiB
+	maxHeaderBytes    = 1 << 20
 )
 
 func NewRouterWithWebSocket(
@@ -16,20 +16,66 @@ func NewRouterWithWebSocket(
 	websocketHandler http.Handler,
 	recordingHandlers ...*RecordingHandler,
 ) http.Handler {
+	return newRouterWithWebSocket(
+		roomHandler,
+		websocketHandler,
+		nil,
+		recordingHandlers...,
+	)
+}
+
+func NewAuthenticatedRouterWithWebSocket(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	authentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	return newRouterWithWebSocket(
+		roomHandler,
+		websocketHandler,
+		authentication,
+		recordingHandlers...,
+	), nil
+}
+
+func newRouterWithWebSocket(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	authentication func(http.Handler) http.Handler,
+	recordingHandlers ...*RecordingHandler,
+) http.Handler {
 	mux := http.NewServeMux()
 
+	// Health check permanece público.
 	mux.HandleFunc("GET /health", healthHandler)
 
+	// Todas as rotas /api são registradas no submux.
+	apiMux := http.NewServeMux()
+
 	if roomHandler != nil {
-		roomHandler.RegisterRoutes(mux)
+		roomHandler.RegisterRoutes(apiMux)
 	}
 
 	for _, recordingHandler := range recordingHandlers {
 		if recordingHandler != nil {
-			recordingHandler.RegisterRoutes(mux)
+			recordingHandler.RegisterRoutes(apiMux)
 		}
 	}
 
+	var apiHandler http.Handler = apiMux
+
+	if authentication != nil {
+		apiHandler = authentication(apiHandler)
+	}
+
+	mux.Handle("/api/", apiHandler)
+
+	// WebSocket será protegido em uma etapa própria.
 	if websocketHandler != nil {
 		mux.Handle("GET /ws", websocketHandler)
 	}
@@ -41,12 +87,10 @@ func NewRouter(roomHandler *RoomHandler) http.Handler {
 	return NewRouterWithWebSocket(roomHandler, nil)
 }
 
-// NewHandler creates the HTTP request handler.
 func NewHandler() http.Handler {
 	return NewRouter(nil)
 }
 
-// NewServer creates the HTTP server.
 func NewServer(addr string, handler http.Handler) *http.Server {
 	if handler == nil {
 		handler = NewHandler()

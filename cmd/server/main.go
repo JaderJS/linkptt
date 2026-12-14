@@ -144,11 +144,26 @@ func run() error {
 		)
 	}
 
-	handler := httpserver.NewRouterWithWebSocket(
+	accessTokenVerifier, err := newAccessTokenVerifier()
+	if err != nil {
+		return fmt.Errorf(
+			"initialize access token verifier: %w",
+			err,
+		)
+	}
+
+	handler, err := httpserver.NewAuthenticatedRouterWithWebSocket(
 		roomHandler,
 		websocketGateway,
+		accessTokenVerifier,
 		recordingHandler,
 	)
+	if err != nil {
+		return fmt.Errorf(
+			"initialize authenticated HTTP router: %w",
+			err,
+		)
+	}
 
 	server := httpserver.NewServer(addr, handler)
 

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	maxJWKSResponseBytes = 1 << 29
+	maxJWKSResponseBytes = 1 << 20
 	jwksRefreshCooldown  = 10 * time.Second
 )
 
