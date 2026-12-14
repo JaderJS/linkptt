@@ -16,13 +16,14 @@ import (
 	postgresinfra "github.com/JaderJS/linkptt/internal/server/infrastructure/postgres"
 	recordinginfra "github.com/JaderJS/linkptt/internal/server/infrastructure/recording"
 	"github.com/jackc/pgx/v5/pgxpool"
-	// "github.com/JaderJS/linkptt/internal/server/infrastructure/memory"
 )
 
 const defaultFloorLeaseTTL = 30 * time.Second
 
 type serverDependencies struct {
-	rooms *postgresinfra.RoomRepository
+	rooms         *postgresinfra.RoomRepository
+	organizations *postgresinfra.OrganizationRepository
+
 	pool  *pgxpool.Pool
 	ids   *identity.UUIDGenerator
 	clock clockinfra.SystemClock
@@ -44,6 +45,10 @@ type serverDependencies struct {
 	listRoomRecordings *application.ListRoomRecordings
 	getRecording       *application.GetRecording
 	openRecordingAudio *application.OpenRecordingAudio
+
+	createOrganization  *application.CreateOrganization
+	listMyOrganizations *application.ListMyOrganizations
+	getOrganization     *application.GetOrganization
 }
 
 func newServerDependencies() (serverDependencies, error) {
@@ -83,8 +88,56 @@ func newServerDependencies() (serverDependencies, error) {
 		)
 	}
 
+	organizations, err := postgresinfra.NewOrganizationRepository(pool)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"create postgres organization repository: %w",
+			err,
+		)
+	}
+
 	ids := identity.NewUUIDGenerator()
 	systemClock := clockinfra.NewSystemClock()
+
+	createOrganization, err := application.NewCreateOrganization(
+		organizations,
+		ids,
+		systemClock,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize create organization: %w",
+			err,
+		)
+	}
+
+	listMyOrganizations, err := application.NewListMyOrganizations(
+		organizations,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize list my organizations: %w",
+			err,
+		)
+	}
+
+	getOrganization, err := application.NewGetOrganization(
+		organizations,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize get organization: %w",
+			err,
+		)
+	}
 
 	// PostgreSQL: metadados das gravações.
 	recordingRepository, err := postgresinfra.NewTransmissionRecordingRepository(pool)
@@ -263,7 +316,9 @@ func newServerDependencies() (serverDependencies, error) {
 	events := eventbus.NewEventBus()
 
 	return serverDependencies{
-		rooms:    rooms,
+		rooms:         rooms,
+		organizations: organizations,
+
 		pool:     pool,
 		ids:      ids,
 		clock:    systemClock,
@@ -284,5 +339,9 @@ func newServerDependencies() (serverDependencies, error) {
 		listRoomRecordings: listRoomRecordings,
 		getRecording:       getRecording,
 		openRecordingAudio: openRecordingAudio,
+
+		createOrganization:  createOrganization,
+		listMyOrganizations: listMyOrganizations,
+		getOrganization:     getOrganization,
 	}, nil
 }

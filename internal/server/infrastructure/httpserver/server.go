@@ -18,6 +18,7 @@ func NewRouterWithWebSocket(
 ) http.Handler {
 	return newRouterWithWebSocket(
 		roomHandler,
+		nil,
 		websocketHandler,
 		nil,
 		recordingHandlers...,
@@ -37,6 +38,28 @@ func NewAuthenticatedRouterWithWebSocket(
 
 	return newRouterWithWebSocket(
 		roomHandler,
+		nil,
+		websocketHandler,
+		authentication,
+		recordingHandlers...,
+	), nil
+}
+
+func NewAuthenticatedRouterWithWebSocketAndOrganizations(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	organizationHandler *OrganizationHandler,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	authentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	return newRouterWithWebSocket(
+		roomHandler,
+		organizationHandler,
 		websocketHandler,
 		authentication,
 		recordingHandlers...,
@@ -45,6 +68,7 @@ func NewAuthenticatedRouterWithWebSocket(
 
 func newRouterWithWebSocket(
 	roomHandler *RoomHandler,
+	organizationHandler *OrganizationHandler,
 	websocketHandler http.Handler,
 	authentication func(http.Handler) http.Handler,
 	recordingHandlers ...*RecordingHandler,
@@ -59,6 +83,10 @@ func newRouterWithWebSocket(
 
 	if roomHandler != nil {
 		roomHandler.RegisterRoutes(apiMux)
+	}
+
+	if organizationHandler != nil {
+		organizationHandler.RegisterRoutes(apiMux)
 	}
 
 	for _, recordingHandler := range recordingHandlers {
