@@ -6,55 +6,82 @@ var (
 	ErrInvalidRoomID = errors.New(
 		"Invalid room ID",
 	)
-
 	ErrInvalidParticipantID = errors.New(
 		"Invalid participant ID",
 	)
-
 	ErrParticipantAlreadyJoined = errors.New(
 		"Participant already joined",
 	)
-
 	ErrParticipantNotFound = errors.New(
 		"Participant not found",
 	)
-
 	ErrInvalidLeaseID = errors.New(
 		"Invalid floor lease ID",
 	)
-
 	ErrInvalidLeaseTTL = errors.New(
 		"Invalid floor lease TTL",
 	)
-
 	ErrInvalidTime = errors.New(
 		"Invalid time",
 	)
-
 	ErrFloorBusy = errors.New(
 		"Floor is already occupied",
 	)
-
 	ErrFloorNotActive = errors.New(
 		"No active floor lease",
 	)
-
 	ErrFloorNotOwned = errors.New(
 		"Floor lease does not belong to participant",
 	)
-
 	ErrFloorLeaseExpired = errors.New(
 		"Floor lease has expired",
 	)
-
 	ErrRoomClosed = errors.New(
 		"Room is closed",
 	)
-
 	ErrRoomNotEmpty = errors.New(
 		"Room has active participants or transmission lease",
 	)
 	ErrInvalidUserID = errors.New(
 		"Invalid user ID",
+	)
+
+	ErrInvalidOrganizationID = errors.New(
+		"Invalid organization ID",
+	)
+
+	ErrInvalidOrganizationName = errors.New(
+		"Invalid organization name",
+	)
+
+	ErrInvalidOrganizationRole = errors.New(
+		"Invalid organization role",
+	)
+
+	ErrInvalidOrganizationMemberStatus = errors.New(
+		"Invalid organization member status",
+	)
+
+	ErrOrganizationMemberAlreadyExists = errors.New(
+		"Organization member already exists",
+	)
+
+	ErrOrganizationMemberNotFound = errors.New(
+		"Organization member not found",
+	)
+
+	ErrOrganizationOwnerProtected = errors.New(
+		"Organization owner cannot be removed, suspended or demoted",
+	)
+
+	ErrOrganizationMemberSuspended = errors.New(
+		"Organization member is suspended",
+	)
+
+	ErrOrganizationSuspended = errors.New(
+		"Organization is suspended",
+	)
+	ErrInvalidOrganizationStatus = errors.New(
+		"Invalid organization status",
 	)
 )

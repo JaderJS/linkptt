@@ -234,6 +234,7 @@ func startTestRecording(
 		StartRecordingCommand{
 			RoomID:        "room-001",
 			ParticipantID: "participant-001",
+			UserID:        "user-test-001",
 			LeaseID:       "lease-001",
 			StartedAt: time.Date(
 				2026,
@@ -463,6 +464,7 @@ func TestRecordingServiceRejectsDuplicateLease(t *testing.T) {
 		StartRecordingCommand{
 			RoomID:        "room-001",
 			ParticipantID: "participant-001",
+			UserID:        "user-test-001",
 			LeaseID:       "lease-001",
 			StartedAt:     time.Now().UTC(),
 		},

@@ -117,8 +117,8 @@ func TestTransmissionRecordingRepositoryCreate(t *testing.T) {
 		t.Fatalf("unexpected SQL: %s", db.lastSQL)
 	}
 
-	if len(db.lastArgs) != 8 {
-		t.Fatalf("SQL arguments = %d, want 8", len(db.lastArgs))
+	if len(db.lastArgs) != 9 {
+		t.Fatalf("SQL arguments = %d, want 9", len(db.lastArgs))
 	}
 
 	if got := db.lastArgs[0]; got != recording.ID {
@@ -129,11 +129,23 @@ func TestTransmissionRecordingRepositoryCreate(t *testing.T) {
 		t.Errorf("room ID argument = %v, want %s", got, recording.RoomID)
 	}
 
-	if got := db.lastArgs[3]; got != recording.LeaseID {
+	if got := db.lastArgs[2]; got != recording.ParticipantID {
+		t.Errorf(
+			"participant ID argument = %v, want %s",
+			got,
+			recording.ParticipantID,
+		)
+	}
+
+	if got := db.lastArgs[3]; got != recording.UserID {
+		t.Errorf("user ID argument = %v, want %s", got, recording.UserID)
+	}
+
+	if got := db.lastArgs[4]; got != recording.LeaseID {
 		t.Errorf("lease ID argument = %v, want %s", got, recording.LeaseID)
 	}
 
-	if got := db.lastArgs[5]; got != string(domain.RecordingStatusRecording) {
+	if got := db.lastArgs[6]; got != string(domain.RecordingStatusRecording) {
 		t.Errorf("status argument = %v, want recording", got)
 	}
 }
