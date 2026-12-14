@@ -108,7 +108,7 @@ func newApplicationFixture(
 	}
 
 	for _, id := range participantIDs {
-		participant, err := domain.NewParticipant(id, now)
+		participant, err := domain.NewParticipant(id, "user-test-001", now)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -52,4 +52,5 @@ var (
 	ErrAudioRoomMismatch = errors.New(
 		"websocket: audio packet room does not match routing room",
 	)
+	ErrMissingIdentity = errors.New("missing identity")
 )

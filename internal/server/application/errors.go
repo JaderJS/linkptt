@@ -36,4 +36,7 @@ var (
 	ErrRecordingAudioUnavailable = errors.New(
 		"recording audio unavailable",
 	)
+	ErrMissingIdentity = errors.New(
+		"authenticated application identity is required",
+	)
 )

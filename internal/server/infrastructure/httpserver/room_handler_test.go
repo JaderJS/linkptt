@@ -246,6 +246,7 @@ func TestRoomAPIDeleteRejectsNonEmptyRoom(t *testing.T) {
 
 	participant, err := domain.NewParticipant(
 		"terminal-001",
+		"user-test-001",
 		clock.Now(),
 	)
 	if err != nil {

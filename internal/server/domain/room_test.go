@@ -39,7 +39,7 @@ func addTestParticipant(
 ) {
 	t.Helper()
 
-	participant, err := NewParticipant(id, now)
+	participant, err := NewParticipant(id, "user-test-001", now)
 	if err != nil {
 		t.Fatalf("NewParticipant() error = %v", err)
 	}
@@ -544,7 +544,7 @@ func TestRoomRejectsParticipantAfterClose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	participant, err := NewParticipant("terminal-a", now)
+	participant, err := NewParticipant("terminal-a", "user-test-001", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +591,7 @@ func TestRoomCloseConcurrentWithJoin(t *testing.T) {
 	go func() {
 		defer wg.Done()
 
-		participant, err := NewParticipant("terminal-a", now)
+		participant, err := NewParticipant("terminal-a", "user-test-001", now)
 		if err != nil {
 			t.Error(err)
 			return

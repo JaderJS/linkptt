@@ -11,6 +11,7 @@ import (
 type JoinRoomCommand struct {
 	RoomID        string
 	ParticipantID string
+	UserID        string
 }
 
 type JoinRoomResult struct {
@@ -48,8 +49,9 @@ func (uc *JoinRoom) Execute(
 
 	roomID := strings.TrimSpace(command.RoomID)
 	participantID := strings.TrimSpace(command.ParticipantID)
+	userID := strings.TrimSpace(command.UserID)
 
-	if roomID == "" || participantID == "" {
+	if roomID == "" || participantID == "" || userID == "" {
 		return JoinRoomResult{}, ErrInvalidCommand
 	}
 
@@ -66,6 +68,7 @@ func (uc *JoinRoom) Execute(
 
 	participant, err := domain.NewParticipant(
 		participantID,
+		userID,
 		now,
 	)
 	if err != nil {

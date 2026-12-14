@@ -47,6 +47,7 @@ func (r *Room) AddParticipant(
 ) error {
 	normalized, err := NewParticipant(
 		participant.ID,
+		participant.UserID,
 		participant.joinedAt,
 	)
 	if err != nil {

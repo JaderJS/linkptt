@@ -54,4 +54,7 @@ var (
 	ErrRoomNotEmpty = errors.New(
 		"Room has active participants or transmission lease",
 	)
+	ErrInvalidUserID = errors.New(
+		"Invalid user ID",
+	)
 )

@@ -53,6 +53,7 @@ func newAudioHandlerFixture(
 
 	participant, err := domain.NewParticipant(
 		"participant-a",
+		"user-test-001",
 		clock.Now(),
 	)
 	if err != nil {

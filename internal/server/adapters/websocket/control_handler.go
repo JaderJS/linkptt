@@ -106,6 +106,8 @@ type sessionState struct {
 	connection         *Connection
 	rooms              map[string]*roomSessionState
 	transmittingRoomID string
+
+	userID string
 }
 
 type roomSessionState struct {
@@ -190,9 +192,15 @@ func (h *ControlHandler) Serve(
 	sessionCtx, cancelSession := context.WithCancel(ctx)
 	defer cancelSession()
 
+	identity, ok := application.IdentityFromContext(ctx)
+	if !ok {
+		return application.ErrMissingIdentity
+	}
+
 	state := sessionState{
 		connection: connection,
 		rooms:      make(map[string]*roomSessionState),
+		userID:     identity.UserID,
 	}
 	defer h.cleanup(&state)
 
@@ -494,6 +502,7 @@ func (h *ControlHandler) handleJoin(
 		application.JoinRoomCommand{
 			RoomID:        roomID,
 			ParticipantID: participantID,
+			UserID:        state.userID,
 		},
 	)
 	if err != nil {

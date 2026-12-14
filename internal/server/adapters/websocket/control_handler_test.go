@@ -167,9 +167,28 @@ func newControlTestClient(
 		t.Fatal(err)
 	}
 
+	testSessionHandler := SessionHandlerFunc(
+		func(
+			sessionCtx context.Context,
+			connection *Connection,
+		) error {
+			identityCtx := application.WithIdentity(
+				sessionCtx,
+				application.Identity{
+					UserID: "user-test-001",
+				},
+			)
+
+			return controlHandler.Serve(
+				identityCtx,
+				connection,
+			)
+		},
+	)
+
 	gateway, err := NewGateway(
 		ctx,
-		controlHandler,
+		testSessionHandler,
 		GatewayOptions{},
 	)
 	if err != nil {
