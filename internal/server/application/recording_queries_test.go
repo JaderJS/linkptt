@@ -70,6 +70,7 @@ func newQueryTestRecording(
 		id,
 		roomID,
 		"participant-001",
+		"user-test-001",
 		"lease-"+id,
 		time.Date(
 			2026,

@@ -144,6 +144,7 @@ func TestJoinRoom(t *testing.T) {
 		JoinRoomCommand{
 			RoomID:        "room-001",
 			ParticipantID: "terminal-a",
+			UserID:        "user-test-001",
 		},
 	)
 
@@ -181,6 +182,7 @@ func TestJoinRoomNotFound(t *testing.T) {
 		JoinRoomCommand{
 			RoomID:        "unknown-room",
 			ParticipantID: "terminal-a",
+			UserID:        "user-test-001",
 		},
 	)
 
@@ -757,6 +759,7 @@ func TestJoinRoomReturnsRoomSnapshot(t *testing.T) {
 		JoinRoomCommand{
 			RoomID:        "room-001",
 			ParticipantID: "terminal-b",
+			UserID:        "user-test-001",
 		},
 	)
 	if err != nil {

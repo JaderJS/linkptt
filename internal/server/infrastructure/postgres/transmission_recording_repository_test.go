@@ -64,11 +64,19 @@ func newTestTransmissionRecording(
 		"recording-001",
 		"room-001",
 		"participant-001",
+		"user-test-001",
 		"lease-001",
 		time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC),
 	)
 	if err != nil {
 		t.Fatalf("NewTransmissionRecording() error = %v", err)
+	}
+
+	if recording.UserID != "user-test-001" {
+		t.Fatalf(
+			"UserID = %q, want user-test-001",
+			recording.UserID,
+		)
 	}
 
 	return recording

@@ -42,6 +42,7 @@ type TransmissionRecording struct {
 	ID            string
 	RoomID        string
 	ParticipantID string
+	UserID        string
 	LeaseID       string
 
 	StartedAt time.Time
@@ -62,17 +63,20 @@ func NewTransmissionRecording(
 	id string,
 	roomID string,
 	participantID string,
+	userID string,
 	leaseID string,
 	startedAt time.Time,
 ) (*TransmissionRecording, error) {
 	id = strings.TrimSpace(id)
 	roomID = strings.TrimSpace(roomID)
 	participantID = strings.TrimSpace(participantID)
+	userID = strings.TrimSpace(userID)
 	leaseID = strings.TrimSpace(leaseID)
 
 	if id == "" ||
 		roomID == "" ||
 		participantID == "" ||
+		userID == "" ||
 		leaseID == "" ||
 		startedAt.IsZero() {
 		return nil, ErrInvalidTransmissionRecording
@@ -82,6 +86,7 @@ func NewTransmissionRecording(
 		ID:            id,
 		RoomID:        roomID,
 		ParticipantID: participantID,
+		UserID:        userID,
 		LeaseID:       leaseID,
 		StartedAt:     startedAt.UTC(),
 		Status:        RecordingStatusRecording,

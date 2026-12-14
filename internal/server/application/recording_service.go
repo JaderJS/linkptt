@@ -32,6 +32,7 @@ const (
 type StartRecordingCommand struct {
 	RoomID        string
 	ParticipantID string
+	UserID        string
 	LeaseID       string
 	StartedAt     time.Time
 }
@@ -102,10 +103,12 @@ func (s *RecordingService) Start(
 
 	command.RoomID = strings.TrimSpace(command.RoomID)
 	command.ParticipantID = strings.TrimSpace(command.ParticipantID)
+	command.UserID = strings.TrimSpace(command.UserID)
 	command.LeaseID = strings.TrimSpace(command.LeaseID)
 
 	if command.RoomID == "" ||
 		command.ParticipantID == "" ||
+		command.UserID == "" ||
 		command.LeaseID == "" ||
 		command.StartedAt.IsZero() {
 		return ErrInvalidCommand
@@ -127,6 +130,7 @@ func (s *RecordingService) Start(
 		recordingID,
 		command.RoomID,
 		command.ParticipantID,
+		command.UserID,
 		command.LeaseID,
 		command.StartedAt,
 	)

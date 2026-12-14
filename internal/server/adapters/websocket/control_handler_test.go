@@ -1352,6 +1352,13 @@ func TestControlHandlerRecordingLifecycle(t *testing.T) {
 		t.Fatalf("unexpected recording start command: %+v", starts[0])
 	}
 
+	if starts[0].UserID != "user-test-001" {
+		t.Fatalf(
+			"recording UserID = %q, want user-test-001",
+			starts[0].UserID,
+		)
+	}
+
 	if starts[0].StartedAt.IsZero() {
 		t.Fatal("recording start time must not be zero")
 	}

@@ -13,6 +13,7 @@ func newTestTransmissionRecording(t *testing.T) *TransmissionRecording {
 		"recording-1",
 		"room-1",
 		"participant-1",
+		"user-test-001",
 		"lease-1",
 		time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC),
 	)

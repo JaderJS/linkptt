@@ -811,6 +811,7 @@ func (h *ControlHandler) handlePTTRequest(
 			application.StartRecordingCommand{
 				RoomID:        roomState.roomID,
 				ParticipantID: roomState.participantID,
+				UserID:        state.userID,
 				LeaseID:       result.Lease.ID,
 				StartedAt:     result.Lease.GrantedAt,
 			},

@@ -73,17 +73,19 @@ func (r *TransmissionRecordingRepository) Create(
 			id,
 			room_id,
 			participant_id,
+			user_id,
 			lease_id,
 			started_at,
 			status,
 			audio_samples,
 			file_size_bytes
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		`,
 		recording.ID,
 		recording.RoomID,
 		recording.ParticipantID,
+		recording.UserID,
 		recording.LeaseID,
 		recording.StartedAt,
 		string(recording.Status),
@@ -192,6 +194,7 @@ func validateNewTransmissionRecording(
 	if strings.TrimSpace(recording.ID) == "" ||
 		strings.TrimSpace(recording.RoomID) == "" ||
 		strings.TrimSpace(recording.ParticipantID) == "" ||
+		strings.TrimSpace(recording.UserID) == "" ||
 		strings.TrimSpace(recording.LeaseID) == "" ||
 		recording.StartedAt.IsZero() ||
 		recording.Status != domain.RecordingStatusRecording ||
@@ -282,6 +285,7 @@ func (r *TransmissionRecordingRepository) FindByID(
 			id,
 			room_id,
 			participant_id,
+			user_id,
 			lease_id,
 			started_at,
 			ended_at,
@@ -361,6 +365,7 @@ func (r *TransmissionRecordingRepository) ListByRoom(
 			id,
 			room_id,
 			participant_id,
+			user_id,
 			lease_id,
 			started_at,
 			ended_at,
@@ -427,6 +432,7 @@ func scanTransmissionRecording(
 	var (
 		recording domain.TransmissionRecording
 
+		userID      sql.NullString
 		status      string
 		endedAt     sql.NullTime
 		durationMS  sql.NullInt64
@@ -439,6 +445,7 @@ func scanTransmissionRecording(
 		&recording.ID,
 		&recording.RoomID,
 		&recording.ParticipantID,
+		&userID,
 		&recording.LeaseID,
 		&recording.StartedAt,
 		&endedAt,
@@ -452,6 +459,10 @@ func scanTransmissionRecording(
 	)
 	if err != nil {
 		return nil, err
+	}
+
+	if userID.Valid {
+		recording.UserID = userID.String
 	}
 
 	recording.StartedAt = recording.StartedAt.UTC()

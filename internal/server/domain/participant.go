@@ -30,6 +30,7 @@ func NewParticipant(
 	}
 	return Participant{
 		ID:       id,
+		UserID:   userID,
 		joinedAt: joinedAt.UTC(),
 	}, nil
 }
