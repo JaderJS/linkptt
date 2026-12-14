@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/JaderJS/linkptt/internal/server/application"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/authn"
 )
 
@@ -70,6 +71,10 @@ func RequireAuthentication(
 					r.Context(),
 					principal,
 				)
+
+				ctx = application.WithIdentity(ctx, application.Identity{
+					UserID: principal.Subject,
+				})
 
 				next.ServeHTTP(
 					w,

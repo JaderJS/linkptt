@@ -5,9 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	wsadapter "github.com/JaderJS/linkptt/internal/server/adapters/websocket"
+	"github.com/JaderJS/linkptt/internal/server/application"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/authn"
+	coderws "github.com/coder/websocket"
 )
 
 type fakeAccessTokenVerifier struct {
@@ -128,5 +133,128 @@ func TestRequireAuthenticationRejectsNilVerifier(
 
 	if err == nil {
 		t.Fatal("expected error for nil verifier")
+	}
+}
+
+func TestAuthenticatedRouterProtectsWebSocketAndPropagatesPrincipal(
+	t *testing.T,
+) {
+	principal := &authn.Principal{
+		Subject:  "user-123",
+		ClientID: "native-client",
+	}
+
+	sessionHandler := wsadapter.SessionHandlerFunc(
+		func(
+			ctx context.Context,
+			connection *wsadapter.Connection,
+		) error {
+
+			identity, ok := application.IdentityFromContext(ctx)
+
+			if !ok || identity.UserID != "user-123" {
+				t.Errorf("authenticated application identity was not propagated")
+			}
+
+			authenticated, ok := authn.PrincipalFromContext(ctx)
+			if !ok {
+				return errors.New("authenticated principal missing")
+			}
+
+			return connection.Write(
+				ctx,
+				wsadapter.Message{
+					Type:    coderws.MessageText,
+					Payload: []byte(authenticated.Subject),
+				},
+			)
+		},
+	)
+
+	gateway, err := wsadapter.NewGateway(
+		context.Background(),
+		sessionHandler,
+		wsadapter.GatewayOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	router, err := NewAuthenticatedRouterWithWebSocket(
+		nil,
+		gateway,
+		fakeAccessTokenVerifier{
+			principal: principal,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	endpoint := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws"
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	// Primeiro: conexão sem autenticação.
+	_, response, err := coderws.Dial(ctx, endpoint, nil)
+
+	if err == nil {
+		t.Fatal("expected unauthenticated WebSocket connection to fail")
+	}
+
+	if response == nil {
+		t.Fatal("expected HTTP response from rejected handshake")
+	}
+
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf(
+			"status = %d, want %d",
+			response.StatusCode,
+			http.StatusUnauthorized,
+		)
+	}
+
+	if response.Body != nil {
+		_ = response.Body.Close()
+	}
+
+	// Segundo: conexão autenticada.
+	headers := make(http.Header)
+	headers.Set("Authorization", "Bearer valid-token")
+
+	conn, _, err := coderws.Dial(
+		ctx,
+		endpoint,
+		&coderws.DialOptions{
+			HTTPHeader: headers,
+		},
+	)
+	if err != nil {
+		t.Fatalf("authenticated WebSocket dial: %v", err)
+	}
+	defer conn.CloseNow()
+
+	messageType, payload, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read authenticated response: %v", err)
+	}
+
+	if messageType != coderws.MessageText {
+		t.Fatalf("message type = %v, want text", messageType)
+	}
+
+	if string(payload) != principal.Subject {
+		t.Fatalf(
+			"subject = %q, want %q",
+			payload,
+			principal.Subject,
+		)
 	}
 }
