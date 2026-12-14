@@ -402,11 +402,7 @@ func (r *OrganizationRepository) FindByID(
 	}
 
 	if !found {
-		return nil, fmt.Errorf(
-			"%w: %s",
-			ErrOrganizationNotFound,
-			organizationID,
-		)
+		return nil, nil
 	}
 
 	var ownerUserID string
@@ -537,4 +533,93 @@ func (r *OrganizationRepository) Update(
 	committed = true
 
 	return nil
+}
+
+func (r *OrganizationRepository) FindByUserID(
+	ctx context.Context,
+	userID string,
+) ([]*domain.Organization, error) {
+	if r == nil || r.db == nil {
+		return nil, ErrNilDatabase
+	}
+
+	if err := validateRoomRepositoryContext(ctx); err != nil {
+		return nil, err
+	}
+
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return nil, ErrInvalidOrganization
+	}
+
+	rows, err := r.db.Query(
+		ctx,
+		`
+        SELECT o.id
+        FROM organizations o
+        INNER JOIN organization_members m
+            ON m.organization_id = o.id
+        WHERE m.user_id = $1
+          AND m.status = 'active'
+        ORDER BY o.created_at DESC, o.id
+        `,
+		userID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"postgres: list organizations for user %q: %w",
+			userID,
+			err,
+		)
+	}
+
+	var organizationIDs []string
+
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+
+		var organizationID string
+
+		if err := rows.Scan(&organizationID); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf(
+				"postgres: scan organization ID: %w",
+				err,
+			)
+		}
+
+		organizationIDs = append(organizationIDs, organizationID)
+	}
+
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf(
+			"postgres: iterate organization IDs: %w",
+			err,
+		)
+	}
+
+	rows.Close()
+
+	organizations := make(
+		[]*domain.Organization,
+		0,
+		len(organizationIDs),
+	)
+
+	for _, organizationID := range organizationIDs {
+		organization, err := r.FindByID(ctx, organizationID)
+		if err != nil {
+			return nil, err
+		}
+
+		if organization != nil {
+			organizations = append(organizations, organization)
+		}
+	}
+
+	return organizations, nil
 }

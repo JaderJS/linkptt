@@ -17,6 +17,11 @@ type OrganizationRepository interface {
 		organizationID string,
 	) (*domain.Organization, error)
 
+	FindByUserID(
+		ctx context.Context,
+		userID string,
+	) ([]*domain.Organization, error)
+
 	Update(
 		ctx context.Context,
 		organization *domain.Organization,

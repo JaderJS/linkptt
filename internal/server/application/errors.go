@@ -6,19 +6,15 @@ var (
 	ErrRoomNotFound = errors.New(
 		"room not found",
 	)
-
 	ErrInvalidCommand = errors.New(
 		"invalid application command",
 	)
-
 	ErrMissingDependency = errors.New(
 		"missing application dependency",
 	)
-
 	ErrIDGeneration = errors.New(
 		"failed to generate identifier",
 	)
-
 	ErrInvalidContext = errors.New(
 		"invalid context",
 	)
@@ -28,15 +24,19 @@ var (
 	ErrRecordingAudioNotFound = errors.New(
 		"recording audio file not found",
 	)
-
 	ErrRecordingStorageFailure = errors.New(
 		"recording storage failure",
 	)
-
 	ErrRecordingAudioUnavailable = errors.New(
 		"recording audio unavailable",
 	)
 	ErrMissingIdentity = errors.New(
 		"authenticated application identity is required",
+	)
+	ErrOrganizationNotFound = errors.New(
+		"organization not found",
+	)
+	ErrOrganizationForbidden = errors.New(
+		"organization operation forbidden",
 	)
 )

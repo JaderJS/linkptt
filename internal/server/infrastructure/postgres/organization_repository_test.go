@@ -45,8 +45,13 @@ func (tx *organizationTestTx) Rollback(context.Context) error {
 }
 
 type organizationTestDB struct {
-	tx       *organizationTestTx
-	rowsData [][]any
+	tx *organizationTestTx
+
+	rowsData     [][]any
+	queryResults [][][]any
+	queryCalls   int
+	querySQL     []string
+	queryArgs    [][]any
 }
 
 func (db *organizationTestDB) Begin(
@@ -72,12 +77,25 @@ func (db *organizationTestDB) QueryRow(
 }
 
 func (db *organizationTestDB) Query(
-	context.Context,
-	string,
-	...any,
+	_ context.Context,
+	query string,
+	args ...any,
 ) (pgx.Rows, error) {
+	db.querySQL = append(db.querySQL, query)
+	db.queryArgs = append(db.queryArgs, append([]any(nil), args...))
+
+	var data [][]any
+
+	if db.queryCalls < len(db.queryResults) {
+		data = db.queryResults[db.queryCalls]
+	} else {
+		data = db.rowsData
+	}
+
+	db.queryCalls++
+
 	return &organizationTestRows{
-		data: db.rowsData,
+		data: data,
 	}, nil
 }
 
@@ -299,12 +317,90 @@ func TestOrganizationRepositoryFindByIDReturnsNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = repository.FindByID(
+	organization, err := repository.FindByID(
 		context.Background(),
 		"missing-organization",
 	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	if !errors.Is(err, ErrOrganizationNotFound) {
-		t.Fatalf("error = %v, want ErrOrganizationNotFound", err)
+	if organization != nil {
+		t.Fatal("expected nil organization")
+	}
+}
+
+func TestOrganizationRepositoryFindByUserID(t *testing.T) {
+	createdAt := time.Date(
+		2026, 12, 14, 12, 0, 0, 0, time.UTC,
+	)
+
+	db := &organizationTestDB{
+		queryResults: [][][]any{
+			{
+				{"organization-001"},
+			},
+			{
+				{
+					"organization-001",
+					"Fieldlink Norte",
+					"active",
+					createdAt,
+					"user-current",
+					"owner",
+					"active",
+					createdAt,
+				},
+				{
+					"organization-001",
+					"Fieldlink Norte",
+					"active",
+					createdAt,
+					"user-member",
+					"viewer",
+					"active",
+					createdAt.Add(time.Minute),
+				},
+			},
+		},
+	}
+
+	repository, err := NewOrganizationRepository(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	organizations, err := repository.FindByUserID(
+		context.Background(),
+		"user-current",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(organizations) != 1 {
+		t.Fatalf("organizations = %d, want 1", len(organizations))
+	}
+
+	organization := organizations[0]
+
+	if organization.ID() != "organization-001" {
+		t.Fatalf("organization ID = %s", organization.ID())
+	}
+
+	if organization.OwnerUserID() != "user-current" {
+		t.Fatalf("owner = %s, want user-current", organization.OwnerUserID())
+	}
+
+	if len(organization.Members()) != 2 {
+		t.Fatalf("members = %d, want 2", len(organization.Members()))
+	}
+
+	if db.queryCalls != 2 {
+		t.Fatalf("queries = %d, want 2", db.queryCalls)
+	}
+
+	if len(db.queryArgs[0]) != 1 || db.queryArgs[0][0] != "user-current" {
+		t.Fatalf("unexpected user query arguments: %#v", db.queryArgs[0])
 	}
 }
