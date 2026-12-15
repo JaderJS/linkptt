@@ -49,6 +49,14 @@ type serverDependencies struct {
 	createOrganization  *application.CreateOrganization
 	listMyOrganizations *application.ListMyOrganizations
 	getOrganization     *application.GetOrganization
+
+	addOrganizationMember         *application.AddOrganizationMember
+	changeOrganizationMemberRole  *application.ChangeOrganizationMemberRole
+	setOrganizationMemberStatus   *application.SetOrganizationMemberStatus
+	removeOrganizationMember      *application.RemoveOrganizationMember
+	transferOrganizationOwnership *application.TransferOrganizationOwnership
+	suspendOrganization           *application.SuspendOrganization
+	reactivateOrganization        *application.ReactivateOrganization
 }
 
 func newServerDependencies() (serverDependencies, error) {
@@ -135,6 +143,84 @@ func newServerDependencies() (serverDependencies, error) {
 
 		return serverDependencies{}, fmt.Errorf(
 			"initialize get organization: %w",
+			err,
+		)
+	}
+
+	addOrganizationMember, err := application.NewAddOrganizationMember(
+		organizations,
+		systemClock,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize add organization member: %w",
+			err,
+		)
+	}
+
+	changeOrganizationMemberRole, err := application.NewChangeOrganizationMemberRole(
+		organizations,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize change organization member role: %w",
+			err,
+		)
+	}
+
+	setOrganizationMemberStatus, err := application.NewSetOrganizationMemberStatus(
+		organizations,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize set organization member status: %w",
+			err,
+		)
+	}
+
+	removeOrganizationMember, err := application.NewRemoveOrganizationMember(
+		organizations,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize remove organization member: %w",
+			err,
+		)
+	}
+
+	transferOrganizationOwnership, err := application.NewTransferOrganizationOwnership(
+		organizations,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize transfer organization ownership: %w",
+			err,
+		)
+	}
+
+	suspendOrganization, err := application.NewSuspendOrganization(
+		organizations,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize suspend organization: %w",
+			err,
+		)
+	}
+
+	reactivateOrganization, err := application.NewReactivateOrganization(
+		organizations,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize reactivate organization: %w",
 			err,
 		)
 	}
@@ -343,5 +429,13 @@ func newServerDependencies() (serverDependencies, error) {
 		createOrganization:  createOrganization,
 		listMyOrganizations: listMyOrganizations,
 		getOrganization:     getOrganization,
+
+		addOrganizationMember:         addOrganizationMember,
+		changeOrganizationMemberRole:  changeOrganizationMemberRole,
+		setOrganizationMemberStatus:   setOrganizationMemberStatus,
+		removeOrganizationMember:      removeOrganizationMember,
+		transferOrganizationOwnership: transferOrganizationOwnership,
+		suspendOrganization:           suspendOrganization,
+		reactivateOrganization:        reactivateOrganization,
 	}, nil
 }

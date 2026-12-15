@@ -348,6 +348,13 @@ func writeOrganizationError(
 			"organization_not_found",
 		)
 
+	case errors.Is(err, domain.ErrOrganizationMemberNotFound):
+		writeAPIError(
+			w,
+			http.StatusNotFound,
+			"organization_member_not_found",
+		)
+
 	case errors.Is(err, application.ErrOrganizationForbidden):
 		writeAPIError(
 			w,

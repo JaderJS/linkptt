@@ -87,6 +87,16 @@ func run() error {
 		)
 	}
 
+	organizationManagementHandler := httpserver.NewOrganizationManagementHandler(
+		deps.addOrganizationMember,
+		deps.changeOrganizationMemberRole,
+		deps.setOrganizationMemberStatus,
+		deps.removeOrganizationMember,
+		deps.transferOrganizationOwnership,
+		deps.suspendOrganization,
+		deps.reactivateOrganization,
+	)
+
 	subscribeRoom := func(
 		roomID string,
 		bufferSize int,
@@ -164,11 +174,12 @@ func run() error {
 		)
 	}
 
-	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizations(
+	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagement(
 		roomHandler,
 		websocketGateway,
 		accessTokenVerifier,
 		organizationHandler,
+		organizationManagementHandler,
 		recordingHandler,
 	)
 	if err != nil {

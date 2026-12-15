@@ -42,3 +42,8 @@ bun-install: ## Install JavaScript dependencies
 
 clean: ## Remove generated artifacts
 	rm -rf bin dist build coverage.out coverage.html
+
+load-env:
+	set -a
+	source .env
+	set +a

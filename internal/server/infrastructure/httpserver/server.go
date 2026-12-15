@@ -11,6 +11,7 @@ const (
 	maxHeaderBytes    = 1 << 20
 )
 
+// NewRouterWithWebSocket preserva a inicialização pública sem autenticação.
 func NewRouterWithWebSocket(
 	roomHandler *RoomHandler,
 	websocketHandler http.Handler,
@@ -19,12 +20,15 @@ func NewRouterWithWebSocket(
 	return newRouterWithWebSocket(
 		roomHandler,
 		nil,
+		nil,
 		websocketHandler,
 		nil,
 		recordingHandlers...,
 	)
 }
 
+// NewAuthenticatedRouterWithWebSocket registra as rotas protegidas
+// de salas, gravações e WebSocket.
 func NewAuthenticatedRouterWithWebSocket(
 	roomHandler *RoomHandler,
 	websocketHandler http.Handler,
@@ -39,12 +43,15 @@ func NewAuthenticatedRouterWithWebSocket(
 	return newRouterWithWebSocket(
 		roomHandler,
 		nil,
+		nil,
 		websocketHandler,
 		authentication,
 		recordingHandlers...,
 	), nil
 }
 
+// NewAuthenticatedRouterWithWebSocketAndOrganizations registra
+// as rotas de organizações junto às demais rotas protegidas.
 func NewAuthenticatedRouterWithWebSocketAndOrganizations(
 	roomHandler *RoomHandler,
 	websocketHandler http.Handler,
@@ -60,6 +67,32 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizations(
 	return newRouterWithWebSocket(
 		roomHandler,
 		organizationHandler,
+		nil,
+		websocketHandler,
+		authentication,
+		recordingHandlers...,
+	), nil
+}
+
+// NewAuthenticatedRouterWithWebSocketAndOrganizationManagement
+// registra as rotas de consulta e administração de organizações.
+func NewAuthenticatedRouterWithWebSocketAndOrganizationManagement(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	organizationHandler *OrganizationHandler,
+	managementHandler *OrganizationManagementHandler,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	authentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	return newRouterWithWebSocket(
+		roomHandler,
+		organizationHandler,
+		managementHandler,
 		websocketHandler,
 		authentication,
 		recordingHandlers...,
@@ -69,6 +102,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizations(
 func newRouterWithWebSocket(
 	roomHandler *RoomHandler,
 	organizationHandler *OrganizationHandler,
+	organizationManagementHandler *OrganizationManagementHandler,
 	websocketHandler http.Handler,
 	authentication func(http.Handler) http.Handler,
 	recordingHandlers ...*RecordingHandler,
@@ -78,7 +112,7 @@ func newRouterWithWebSocket(
 	// Health check permanece público.
 	mux.HandleFunc("GET /health", healthHandler)
 
-	// Todas as rotas /api são registradas no submux.
+	// Todas as rotas /api são registradas no submux protegido.
 	apiMux := http.NewServeMux()
 
 	if roomHandler != nil {
@@ -87,6 +121,10 @@ func newRouterWithWebSocket(
 
 	if organizationHandler != nil {
 		organizationHandler.RegisterRoutes(apiMux)
+	}
+
+	if organizationManagementHandler != nil {
+		organizationManagementHandler.RegisterRoutes(apiMux)
 	}
 
 	for _, recordingHandler := range recordingHandlers {
@@ -103,6 +141,7 @@ func newRouterWithWebSocket(
 
 	mux.Handle("/api/", apiHandler)
 
+	// WebSocket também exige autenticação quando configurada.
 	if websocketHandler != nil {
 		if authentication != nil {
 			websocketHandler = authentication(websocketHandler)

@@ -520,3 +520,94 @@ func (r *organizationRepositoryStub) FindByUserID(
 
 	return organizations, nil
 }
+
+func TestSetOrganizationMemberStatusAuthorization(t *testing.T) {
+	repository := newOrganizationRepositoryStub()
+	createStoredTestOrganization(t, repository)
+
+	useCase, err := NewSetOrganizationMemberStatus(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Admin pode suspender um operador.
+	err = useCase.Execute(
+		organizationTestContext("user-admin"),
+		SetOrganizationMemberStatusCommand{
+			OrganizationID: "organization-001",
+			UserID:         "user-operator",
+			Status:         domain.OrganizationMemberStatus("suspended"),
+		},
+	)
+	if err != nil {
+		t.Fatalf("admin could not suspend operator: %v", err)
+	}
+
+	organization, err := repository.FindByID(
+		context.Background(),
+		"organization-001",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	member, exists := organization.Member("user-operator")
+	if !exists {
+		t.Fatal("operator was not found")
+	}
+
+	if member.Status != domain.OrganizationMemberStatus("suspended") {
+		t.Fatalf("member status = %s, want suspended", member.Status)
+	}
+
+	if organization.CanAccess("user-operator") {
+		t.Fatal("suspended member must not have organization access")
+	}
+
+	// Um operador não pode administrar membros.
+	err = useCase.Execute(
+		organizationTestContext("user-operator"),
+		SetOrganizationMemberStatusCommand{
+			OrganizationID: "organization-001",
+			UserID:         "user-admin",
+			Status:         domain.OrganizationMemberStatus("suspended"),
+		},
+	)
+	if !errors.Is(err, ErrOrganizationForbidden) {
+		t.Fatalf("error = %v, want ErrOrganizationForbidden", err)
+	}
+
+	// Owner pode reativar o operador.
+	err = useCase.Execute(
+		organizationTestContext("user-owner"),
+		SetOrganizationMemberStatusCommand{
+			OrganizationID: "organization-001",
+			UserID:         "user-operator",
+			Status:         domain.OrganizationMemberStatus("active"),
+		},
+	)
+	if err != nil {
+		t.Fatalf("owner could not reactivate operator: %v", err)
+	}
+
+	organization, err = repository.FindByID(
+		context.Background(),
+		"organization-001",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	member, exists = organization.Member("user-operator")
+	if !exists {
+		t.Fatal("operator was not found after reactivation")
+	}
+
+	if member.Status != domain.OrganizationMemberStatus("active") {
+		t.Fatalf("member status = %s, want active", member.Status)
+	}
+
+	if !organization.CanAccess("user-operator") {
+		t.Fatal("reactivated member should have organization access")
+	}
+}

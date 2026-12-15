@@ -16,6 +16,7 @@ type organizationTestTx struct {
 
 	calls      int
 	failAt     int
+	zeroRowsAt int
 	committed  bool
 	rolledBack bool
 }
@@ -29,6 +30,10 @@ func (tx *organizationTestTx) Exec(
 
 	if tx.failAt > 0 && tx.calls == tx.failAt {
 		return pgconn.CommandTag{}, errors.New("simulated database failure")
+	}
+
+	if tx.zeroRowsAt > 0 && tx.calls == tx.zeroRowsAt {
+		return pgconn.NewCommandTag("UPDATE 0"), nil
 	}
 
 	return pgconn.NewCommandTag("INSERT 0 1"), nil
@@ -402,5 +407,145 @@ func TestOrganizationRepositoryFindByUserID(t *testing.T) {
 
 	if len(db.queryArgs[0]) != 1 || db.queryArgs[0][0] != "user-current" {
 		t.Fatalf("unexpected user query arguments: %#v", db.queryArgs[0])
+	}
+}
+
+func TestOrganizationRepositoryUpdateIsTransactional(t *testing.T) {
+	tx := &organizationTestTx{}
+	db := &organizationTestDB{tx: tx}
+
+	repository, err := NewOrganizationRepository(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	organization := newOrganizationTestAggregate(t)
+
+	if err := organization.AddMember(
+		"user-viewer",
+		domain.OrganizationRoleViewer,
+		time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repository.Update(
+		context.Background(),
+		organization,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// UPDATE organization + DELETE members + 3 INSERTs.
+	if tx.calls != 5 {
+		t.Fatalf("transaction operations = %d, want 5", tx.calls)
+	}
+
+	if !tx.committed {
+		t.Fatal("transaction was not committed")
+	}
+
+	if tx.rolledBack {
+		t.Fatal("transaction unexpectedly rolled back")
+	}
+}
+
+func TestOrganizationRepositoryUpdateRollsBackOnFailure(t *testing.T) {
+	tests := []struct {
+		name   string
+		failAt int
+	}{
+		{name: "organization_update", failAt: 1},
+		{name: "member_deletion", failAt: 2},
+		{name: "first_member_insert", failAt: 3},
+		{name: "second_member_insert", failAt: 4},
+		{name: "third_member_insert", failAt: 5},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			tx := &organizationTestTx{
+				failAt: test.failAt,
+			}
+			db := &organizationTestDB{tx: tx}
+
+			repository, err := NewOrganizationRepository(db)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			organization := newOrganizationTestAggregate(t)
+
+			if err := organization.AddMember(
+				"user-viewer",
+				domain.OrganizationRoleViewer,
+				time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC),
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			err = repository.Update(
+				context.Background(),
+				organization,
+			)
+
+			if err == nil {
+				t.Fatal("expected database failure")
+			}
+
+			if tx.committed {
+				t.Fatal("transaction must not commit after failure")
+			}
+
+			if !tx.rolledBack {
+				t.Fatal("transaction was not rolled back")
+			}
+
+			if tx.calls != test.failAt {
+				t.Fatalf(
+					"transaction operations = %d, want %d",
+					tx.calls,
+					test.failAt,
+				)
+			}
+		})
+	}
+}
+
+func TestOrganizationRepositoryUpdateReturnsNotFound(t *testing.T) {
+	tx := &organizationTestTx{
+		zeroRowsAt: 1,
+	}
+	db := &organizationTestDB{tx: tx}
+
+	repository, err := NewOrganizationRepository(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	organization := newOrganizationTestAggregate(t)
+
+	err = repository.Update(
+		context.Background(),
+		organization,
+	)
+
+	if !errors.Is(err, ErrOrganizationNotFound) {
+		t.Fatalf(
+			"error = %v, want ErrOrganizationNotFound",
+			err,
+		)
+	}
+
+	if tx.committed {
+		t.Fatal("transaction must not commit when organization does not exist")
+	}
+
+	if !tx.rolledBack {
+		t.Fatal("transaction was not rolled back")
+	}
+
+	if tx.calls != 1 {
+		t.Fatalf("transaction operations = %d, want 1", tx.calls)
 	}
 }
