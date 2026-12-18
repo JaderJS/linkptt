@@ -55,6 +55,26 @@ func newControlTestClient(
 	*eventbus.Subscription,
 	*httptest.Server,
 ) {
+	return newControlTestClientWithIdentity(
+		t,
+		application.Identity{
+			UserID: "user-test-001",
+		},
+		recordingServices...,
+	)
+}
+
+func newControlTestClientWithIdentity(
+	t *testing.T,
+	sessionIdentity application.Identity,
+	recordingServices ...RecordingLifecycle,
+) (
+	*coderws.Conn,
+	*memory.RoomRepository,
+	*eventbus.EventBus,
+	*eventbus.Subscription,
+	*httptest.Server,
+) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -174,9 +194,7 @@ func newControlTestClient(
 		) error {
 			identityCtx := application.WithIdentity(
 				sessionCtx,
-				application.Identity{
-					UserID: "user-test-001",
-				},
+				sessionIdentity,
 			)
 
 			return controlHandler.Serve(
@@ -1639,5 +1657,77 @@ func TestControlHandlerRoomJoinedIncludesExistingFloor(t *testing.T) {
 
 	if !payloadB.Floor.ExpiresAt.Equal(lease.ExpiresAt) {
 		t.Fatal("snapshot floor expiration does not match granted lease")
+	}
+}
+
+func TestControlHandlerRejectsJoinOutsideCredentialScope(
+	t *testing.T,
+) {
+	client, repository, _, _, _ := newControlTestClientWithIdentity(
+		t,
+		application.Identity{
+			UserID: "terminal-user-001",
+			AccessTokenIDs: []string{
+				"access-token-001",
+			},
+			AllowedRoomIDs: []string{
+				"another-room",
+			},
+			RoomAccessRestricted: true,
+		},
+	)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomJoin,
+		"request-denied",
+		protocol.RoomJoinRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	response := readTestControl(t, ctx, client)
+
+	if response.Type != protocol.ControlTypeError {
+		t.Fatalf(
+			"response type = %s, want error",
+			response.Type,
+		)
+	}
+
+	var payload protocol.ErrorPayload
+
+	if err := response.DecodePayload(&payload); err != nil {
+		t.Fatal(err)
+	}
+
+	if payload.Code != "room_access_denied" {
+		t.Fatalf(
+			"error code = %q, want room_access_denied",
+			payload.Code,
+		)
+	}
+
+	room, err := repository.FindByID(
+		context.Background(),
+		"room-test-001",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if participants := room.Participants(); len(participants) != 0 {
+		t.Fatalf(
+			"participants = %d, want 0",
+			len(participants),
+		)
 	}
 }

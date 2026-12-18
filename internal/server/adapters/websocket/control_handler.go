@@ -107,7 +107,8 @@ type sessionState struct {
 	rooms              map[string]*roomSessionState
 	transmittingRoomID string
 
-	userID string
+	identity application.Identity
+	userID   string
 }
 
 type roomSessionState struct {
@@ -200,6 +201,7 @@ func (h *ControlHandler) Serve(
 	state := sessionState{
 		connection: connection,
 		rooms:      make(map[string]*roomSessionState),
+		identity:   identity,
 		userID:     identity.UserID,
 	}
 	defer h.cleanup(&state)
@@ -237,6 +239,11 @@ func (h *ControlHandler) Serve(
 			}
 
 			if roomID == "" || roomID != transmittingRoomID {
+				continue
+			}
+
+			if !state.identity.AllowsRoom(roomID) {
+				// Um frame fora do escopo nunca pode ser retransmitido.
 				continue
 			}
 
@@ -457,6 +464,16 @@ func (h *ControlHandler) handleJoin(
 			message.RequestID,
 			"invalid_room_id",
 			"Room ID is required",
+		)
+	}
+
+	if !state.identity.AllowsRoom(roomID) {
+		return h.writeError(
+			ctx,
+			connection,
+			message.RequestID,
+			"room_access_denied",
+			"Credential is not authorized for this room",
 		)
 	}
 
@@ -1166,6 +1183,16 @@ func (h *ControlHandler) validateRoomSession(
 			requestID,
 			"not_joined",
 			"Connection is not joined to the requested room",
+		)
+	}
+
+	if !state.identity.AllowsRoom(requestedRoomID) {
+		return nil, h.writeError(
+			ctx,
+			connection,
+			requestID,
+			"room_access_denied",
+			"Credential is not authorized for this room",
 		)
 	}
 
