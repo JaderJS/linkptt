@@ -414,7 +414,15 @@ func newAccessTokenHandlerFullFixture(
 		},
 	}
 
-	handler, err := NewAccessTokenHandler(executor, lister, revoker, sessionRegistry)
+	// Registro compartilhado pelas sessões simuladas neste teste.
+	sessionRegistry := NewAccessTokenSessionRegistry()
+
+	handler, err := NewAccessTokenHandler(
+		executor,
+		lister,
+		revoker,
+		sessionRegistry,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
