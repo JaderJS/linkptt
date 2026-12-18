@@ -164,6 +164,8 @@ func run() error {
 		return fmt.Errorf("parse WebSocket origin patterns: %w", err)
 	}
 
+	sessionRegistry := httpserver.NewAccessTokenSessionRegistry()
+
 	websocketGateway, err := wsadapter.NewGateway(
 		ctx,
 		controlHandler,
@@ -202,6 +204,7 @@ func run() error {
 		accessTokenVerifier,
 		deps.authenticateAccessToken,
 		deps.listAccessTokens,
+		sessionRegistry,
 		organizationHandler,
 		organizationManagementHandler,
 		accessTokenHandler,

@@ -29,35 +29,77 @@ func (f websocketAuthVerifierFake) Verify(
 }
 
 type websocketDeviceAuthenticatorFake struct {
-	result  application.AuthenticateAccessTokenResult
-	err     error
-	command application.AuthenticateAccessTokenCommand
-	calls   int
+	result    application.AuthenticateAccessTokenResult
+	results   []application.AuthenticateAccessTokenResult
+	err       error
+	command   application.AuthenticateAccessTokenCommand
+	calls     int
+	onExecute func(int, context.Context)
 }
 
 func (f *websocketDeviceAuthenticatorFake) Execute(
-	_ context.Context,
+	ctx context.Context,
 	command application.AuthenticateAccessTokenCommand,
 ) (application.AuthenticateAccessTokenResult, error) {
 	f.calls++
 	f.command = command
-	return f.result, f.err
+
+	if f.onExecute != nil {
+		f.onExecute(f.calls, ctx)
+	}
+
+	if f.err != nil {
+		return application.AuthenticateAccessTokenResult{}, f.err
+	}
+
+	if len(f.results) > 0 {
+		index := f.calls - 1
+		if index >= len(f.results) {
+			index = len(f.results) - 1
+		}
+		return f.results[index], nil
+	}
+
+	return f.result, nil
 }
 
 type websocketUserTokenListerFake struct {
-	result  application.ListAccessTokensResult
-	err     error
-	command application.ListAccessTokensCommand
-	calls   int
+	result    application.ListAccessTokensResult
+	results   []application.ListAccessTokensResult
+	err       error
+	command   application.ListAccessTokensCommand
+	calls     int
+	onExecute func(int, context.Context)
 }
 
 func (f *websocketUserTokenListerFake) Execute(
-	_ context.Context,
+	ctx context.Context,
 	command application.ListAccessTokensCommand,
 ) (application.ListAccessTokensResult, error) {
 	f.calls++
 	f.command = command
-	return f.result, f.err
+
+	if f.onExecute != nil {
+		f.onExecute(f.calls, ctx)
+	}
+
+	if f.err != nil {
+		return application.ListAccessTokensResult{}, f.err
+	}
+
+	// Permite simular resultados diferentes em chamadas sucessivas.
+	// É usado para testar a revogação durante a autenticação.
+	if len(f.results) > 0 {
+		index := f.calls - 1
+
+		if index >= len(f.results) {
+			index = len(f.results) - 1
+		}
+
+		return f.results[index], nil
+	}
+
+	return f.result, nil
 }
 
 func TestRequireWebSocketAuthenticationDeviceToken(t *testing.T) {
@@ -132,9 +174,9 @@ func TestRequireWebSocketAuthenticationDeviceToken(t *testing.T) {
 		t.Fatalf("status = %d; body = %s", response.Code, response.Body.String())
 	}
 
-	if deviceAuthenticator.calls != 1 ||
+	if deviceAuthenticator.calls != 2 ||
 		deviceAuthenticator.command.Token != "lptt_device-secret" {
-		t.Fatal("device authenticator was not called with the expected token")
+		t.Fatal("device authenticator must validate the token twice")
 	}
 
 	if tokenLister.calls != 0 {
@@ -241,8 +283,9 @@ func TestRequireWebSocketAuthenticationJWTBuildsRestrictedScope(t *testing.T) {
 		t.Fatal("active access tokens were not loaded for the JWT subject")
 	}
 
-	if deviceAuthenticator.calls != 0 {
-		t.Fatal("device authenticator must not be called for a JWT")
+	if tokenLister.calls != 2 ||
+		tokenLister.command.UserID != "user-123" {
+		t.Fatal("active access tokens must be checked twice for the JWT subject")
 	}
 }
 
@@ -347,5 +390,186 @@ func TestRequireWebSocketAuthenticationRejectsMissingDependencies(t *testing.T) 
 	)
 	if err == nil {
 		t.Fatal("expected missing dependency error")
+	}
+}
+
+func TestDeviceSessionIsCanceledWhenTokenIsRevokedDuringAuthentication(
+	t *testing.T,
+) {
+	registry := NewAccessTokenSessionRegistry()
+
+	deviceAuthenticator := &websocketDeviceAuthenticatorFake{
+		result: application.AuthenticateAccessTokenResult{
+			TokenID: "device-token-001",
+			UserID:  "terminal-user-001",
+			RoomIDs: []string{"room-001"},
+		},
+	}
+
+	// Simula uma revogação depois que o primeiro teste de credencial
+	// aconteceu e a sessão já foi registrada.
+	deviceAuthenticator.onExecute = func(
+		call int,
+		_ context.Context,
+	) {
+		if call == 2 {
+			registry.CancelSessions("device-token-001")
+		}
+	}
+
+	middleware, err := RequireWebSocketAuthentication(
+		websocketAuthVerifierFake{},
+		deviceAuthenticator,
+		&websocketUserTokenListerFake{},
+		registry,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nextCalled := false
+
+	request := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	request.Header.Set(
+		"Authorization",
+		"Bearer lptt_device-secret",
+	)
+
+	response := httptest.NewRecorder()
+
+	middleware(http.HandlerFunc(func(
+		http.ResponseWriter,
+		*http.Request,
+	) {
+		nextCalled = true
+	})).ServeHTTP(response, request)
+
+	if nextCalled {
+		t.Fatal("revoked device session must not reach the WebSocket gateway")
+	}
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf(
+			"status = %d, want %d; body = %s",
+			response.Code,
+			http.StatusUnauthorized,
+			response.Body.String(),
+		)
+	}
+
+	if deviceAuthenticator.calls != 2 {
+		t.Fatalf(
+			"authentication calls = %d, want 2",
+			deviceAuthenticator.calls,
+		)
+	}
+}
+
+func TestRequireWebSocketAuthenticationRejectsNilSessionRegistry(
+	t *testing.T,
+) {
+	_, err := RequireWebSocketAuthentication(
+		websocketAuthVerifierFake{},
+		&websocketDeviceAuthenticatorFake{},
+		&websocketUserTokenListerFake{},
+		nil,
+	)
+
+	if err == nil {
+		t.Fatal("expected nil session registry error")
+	}
+}
+
+func TestJWTSessionRejectsTokenRevokedDuringRegistration(
+	t *testing.T,
+) {
+	registry := NewAccessTokenSessionRegistry()
+
+	expiresAt := time.Now().UTC().Add(time.Hour)
+
+	activeResult := application.ListAccessTokensResult{
+		UserID: "user-123",
+		Tokens: []application.AccessTokenListItem{
+			{
+				ID:        "token-a",
+				Active:    true,
+				RoomIDs:   []string{"room-a"},
+				ExpiresAt: &expiresAt,
+			},
+		},
+	}
+
+	revokedResult := application.ListAccessTokensResult{
+		UserID: "user-123",
+		Tokens: []application.AccessTokenListItem{
+			{
+				ID:      "token-a",
+				Active:  false,
+				RoomIDs: []string{"room-a"},
+			},
+		},
+	}
+
+	tokenLister := &websocketUserTokenListerFake{
+		results: []application.ListAccessTokensResult{
+			activeResult,
+			revokedResult,
+		},
+	}
+
+	middleware, err := RequireWebSocketAuthentication(
+		websocketAuthVerifierFake{
+			principal: &authn.Principal{
+				Subject:  "user-123",
+				ClientID: "dashboard",
+			},
+		},
+		&websocketDeviceAuthenticatorFake{},
+		tokenLister,
+		registry,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nextCalled := false
+
+	request := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	request.Header.Set("Authorization", "Bearer jwt-valid")
+
+	response := httptest.NewRecorder()
+
+	middleware(http.HandlerFunc(func(
+		http.ResponseWriter,
+		*http.Request,
+	) {
+		nextCalled = true
+	})).ServeHTTP(response, request)
+
+	if nextCalled {
+		t.Fatal("JWT session must not continue with a revoked token")
+	}
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf(
+			"status = %d, want %d; body = %s",
+			response.Code,
+			http.StatusUnauthorized,
+			response.Body.String(),
+		)
+	}
+
+	if tokenLister.calls != 2 {
+		t.Fatalf("token list calls = %d, want 2", tokenLister.calls)
+	}
+
+	registry.mu.Lock()
+	defer registry.mu.Unlock()
+
+	if len(registry.sessions) != 0 {
+		t.Fatalf(
+			"revoked session remained registered: %v",
+			registry.sessions,
+		)
 	}
 }

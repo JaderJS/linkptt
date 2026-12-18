@@ -22,10 +22,14 @@ type AuthenticateAccessTokenExecutor interface {
 // RequireWebSocketAuthentication aceita JWT do Identity ou um token
 // de dispositivo LinkPTT. A identidade resultante sempre possui
 // escopo restrito de salas.
+//
+// O registry deve ser compartilhado com o AccessTokenHandler para
+// permitir o cancelamento das sessões durante uma revogação.
 func RequireWebSocketAuthentication(
 	jwtVerifier AccessTokenVerifier,
 	deviceAuthenticator AuthenticateAccessTokenExecutor,
 	userAccessTokenLister ListAccessTokensExecutor,
+	registries ...*AccessTokenSessionRegistry,
 ) (func(http.Handler) http.Handler, error) {
 	if jwtVerifier == nil ||
 		deviceAuthenticator == nil ||
@@ -33,6 +37,24 @@ func RequireWebSocketAuthentication(
 		return nil, errors.New(
 			"websocket authentication dependencies are required",
 		)
+	}
+
+	if len(registries) > 1 {
+		return nil, errors.New(
+			"only one access token session registry may be provided",
+		)
+	}
+
+	registry := NewAccessTokenSessionRegistry()
+
+	if len(registries) == 1 {
+		if registries[0] == nil {
+			return nil, errors.New(
+				"access token session registry is required",
+			)
+		}
+
+		registry = registries[0]
 	}
 
 	return func(next http.Handler) http.Handler {
@@ -52,7 +74,6 @@ func RequireWebSocketAuthentication(
 
 			rawToken := parts[1]
 
-			// Tokens de dispositivo possuem prefixo próprio.
 			if strings.HasPrefix(rawToken, "lptt_") {
 				authenticateDeviceWebSocket(
 					w,
@@ -60,6 +81,7 @@ func RequireWebSocketAuthentication(
 					next,
 					rawToken,
 					deviceAuthenticator,
+					registry,
 				)
 				return
 			}
@@ -71,6 +93,7 @@ func RequireWebSocketAuthentication(
 				rawToken,
 				jwtVerifier,
 				userAccessTokenLister,
+				registry,
 			)
 		})
 	}, nil
@@ -82,27 +105,16 @@ func authenticateDeviceWebSocket(
 	next http.Handler,
 	rawToken string,
 	authenticator AuthenticateAccessTokenExecutor,
+	registry *AccessTokenSessionRegistry,
 ) {
-	result, err := authenticator.Execute(
-		r.Context(),
-		application.AuthenticateAccessTokenCommand{
-			Token: rawToken,
-		},
-	)
-	if err != nil {
-		if errors.Is(
-			err,
-			application.ErrInvalidAccessTokenCredential,
-		) {
-			rejectWebSocketAuthentication(w)
-			return
-		}
+	command := application.AuthenticateAccessTokenCommand{
+		Token: rawToken,
+	}
 
-		writeAPIError(
-			w,
-			http.StatusServiceUnavailable,
-			"authentication_unavailable",
-		)
+	// Primeira autenticação: identifica o token e suas permissões.
+	result, err := authenticator.Execute(r.Context(), command)
+	if err != nil {
+		writeWebSocketAuthenticationError(w, err, r.Context())
 		return
 	}
 
@@ -118,24 +130,61 @@ func authenticateDeviceWebSocket(
 		return
 	}
 
-	identity := application.Identity{
-		UserID:               userID,
-		AccessTokenIDs:       []string{tokenID},
-		AllowedRoomIDs:       result.RoomIDs,
-		RoomAccessRestricted: true,
-	}
-
-	ctx, cancel := contextWithExpiration(
+	sessionCtx, cancel := contextWithExpiration(
 		r.Context(),
 		result.ExpiresAt,
 	)
-	defer cancel()
 
-	ctx = application.WithIdentity(ctx, identity)
+	unregister, err := registry.Register(
+		[]string{tokenID},
+		cancel,
+	)
+	if err != nil {
+		cancel()
+		writeAPIError(
+			w,
+			http.StatusServiceUnavailable,
+			"authentication_unavailable",
+		)
+		return
+	}
+
+	defer func() {
+		unregister()
+		cancel()
+	}()
+
+	// Segunda autenticação: como a sessão já está registrada,
+	// qualquer revogação concorrente poderá cancelar seu contexto.
+	confirmed, err := authenticator.Execute(sessionCtx, command)
+	if err != nil {
+		writeWebSocketAuthenticationError(w, err, sessionCtx)
+		return
+	}
+
+	if sessionCtx.Err() != nil {
+		rejectWebSocketAuthentication(w)
+		return
+	}
+
+	if strings.TrimSpace(confirmed.TokenID) != tokenID ||
+		strings.TrimSpace(confirmed.UserID) != userID {
+		rejectWebSocketAuthentication(w)
+		return
+	}
+
+	identity := application.Identity{
+		UserID:               userID,
+		AccessTokenIDs:       []string{tokenID},
+		AllowedRoomIDs:       confirmed.RoomIDs,
+		RoomAccessRestricted: true,
+	}
+
+	sessionCtx = application.WithIdentity(sessionCtx, identity)
 
 	next.ServeHTTP(
 		w,
-		r.WithContext(ctx),
+		r.WithContext(sessionCtx),
 	)
 }
 
@@ -146,6 +195,7 @@ func authenticateUserWebSocket(
 	rawToken string,
 	verifier AccessTokenVerifier,
 	tokenLister ListAccessTokensExecutor,
+	registry *AccessTokenSessionRegistry,
 ) {
 	principal, err := verifier.Verify(
 		r.Context(),
@@ -158,12 +208,12 @@ func authenticateUserWebSocket(
 		return
 	}
 
-	result, err := tokenLister.Execute(
-		r.Context(),
-		application.ListAccessTokensCommand{
-			UserID: principal.Subject,
-		},
-	)
+	command := application.ListAccessTokensCommand{
+		UserID: principal.Subject,
+	}
+
+	// Primeira consulta: constrói o escopo inicial do usuário.
+	result, err := tokenLister.Execute(r.Context(), command)
 	if err != nil {
 		writeAPIError(
 			w,
@@ -186,19 +236,84 @@ func authenticateUserWebSocket(
 		return
 	}
 
-	ctx, cancel := contextWithExpiration(
+	sessionCtx, cancel := contextWithExpiration(
 		r.Context(),
 		expiresAt,
 	)
-	defer cancel()
 
-	ctx = authn.WithPrincipal(ctx, principal)
-	ctx = application.WithIdentity(ctx, identity)
+	unregister, err := registry.Register(
+		identity.AccessTokenIDs,
+		cancel,
+	)
+	if err != nil {
+		cancel()
+		writeAPIError(
+			w,
+			http.StatusServiceUnavailable,
+			"authentication_unavailable",
+		)
+		return
+	}
+
+	defer func() {
+		unregister()
+		cancel()
+	}()
+
+	// Segunda consulta: confirma que todos os tokens que concederam
+	// o escopo inicial continuam ativos depois do registro da sessão.
+	confirmed, err := tokenLister.Execute(sessionCtx, command)
+	if err != nil {
+		writeWebSocketAuthenticationError(w, err, sessionCtx)
+		return
+	}
+
+	if sessionCtx.Err() != nil {
+		rejectWebSocketAuthentication(w)
+		return
+	}
+
+	if !allAccessTokensRemainActive(
+		identity.AccessTokenIDs,
+		confirmed.Tokens,
+	) {
+		rejectWebSocketAuthentication(w)
+		return
+	}
+
+	sessionCtx = authn.WithPrincipal(sessionCtx, principal)
+	sessionCtx = application.WithIdentity(sessionCtx, identity)
 
 	next.ServeHTTP(
 		w,
-		r.WithContext(ctx),
+		r.WithContext(sessionCtx),
 	)
+}
+
+func allAccessTokensRemainActive(
+	expectedTokenIDs []string,
+	tokens []application.AccessTokenListItem,
+) bool {
+	active := make(map[string]struct{}, len(tokens))
+
+	for _, token := range tokens {
+		if !token.Active {
+			continue
+		}
+
+		tokenID := strings.TrimSpace(token.ID)
+		if tokenID != "" {
+			active[tokenID] = struct{}{}
+		}
+	}
+
+	for _, tokenID := range expectedTokenIDs {
+		if _, exists := active[tokenID]; !exists {
+			return false
+		}
+	}
+
+	return true
 }
 
 func buildUserWebSocketIdentity(
@@ -218,7 +333,6 @@ func buildUserWebSocketIdentity(
 	var earliestExpiration *time.Time
 
 	for _, token := range tokens {
-		// Tokens revogados ou expirados não concedem escopo.
 		if !token.Active {
 			continue
 		}
@@ -239,9 +353,6 @@ func buildUserWebSocketIdentity(
 			}
 		}
 
-		// Encerramos a sessão na primeira expiração de qualquer
-		// concessão ativa. O cliente poderá reconectar e receber
-		// o escopo atualizado.
 		if token.ExpiresAt != nil {
 			expiration := token.ExpiresAt.UTC()
 
@@ -277,13 +388,47 @@ func contextWithExpiration(
 	parent context.Context,
 	expiresAt *time.Time,
 ) (context.Context, context.CancelFunc) {
+	baseCtx, cancelBase := context.WithCancel(parent)
+
 	if expiresAt == nil {
-		return parent, func() {}
+		return baseCtx, cancelBase
 	}
 
-	return context.WithDeadline(
-		parent,
+	deadlineCtx, cancelDeadline := context.WithDeadline(
+		baseCtx,
 		expiresAt.UTC(),
+	)
+
+	cancel := func() {
+		cancelDeadline()
+		cancelBase()
+	}
+
+	return deadlineCtx, cancel
+}
+
+func writeWebSocketAuthenticationError(
+	w http.ResponseWriter,
+	err error,
+	ctx context.Context,
+) {
+	if ctx != nil && ctx.Err() != nil {
+		rejectWebSocketAuthentication(w)
+		return
+	}
+
+	if errors.Is(
+		err,
+		application.ErrInvalidAccessTokenCredential,
+	) {
+		rejectWebSocketAuthentication(w)
+		return
+	}
+
+	writeAPIError(
+		w,
+		http.StatusServiceUnavailable,
+		"authentication_unavailable",
 	)
 }
 

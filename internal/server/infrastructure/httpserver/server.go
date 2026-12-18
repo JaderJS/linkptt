@@ -286,6 +286,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenA
 	verifier AccessTokenVerifier,
 	deviceAuthenticator AuthenticateAccessTokenExecutor,
 	userAccessTokenLister ListAccessTokensExecutor,
+	sessionRegistry *AccessTokenSessionRegistry,
 	organizationHandler *OrganizationHandler,
 	managementHandler *OrganizationManagementHandler,
 	accessTokenHandler *AccessTokenHandler,
@@ -301,6 +302,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenA
 		verifier,
 		deviceAuthenticator,
 		userAccessTokenLister,
+		sessionRegistry,
 	)
 	if err != nil {
 		return nil, err
