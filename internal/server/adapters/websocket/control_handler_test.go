@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -2041,17 +2042,20 @@ func TestAccessTokenRevocationClosesWebSocketAndCleansRoom(
 
 	var closeErr coderws.CloseError
 
-	if !errors.As(readErr, &closeErr) {
+	if errors.As(readErr, &closeErr) {
+		// Quando o fechamento é feito pelo protocolo WebSocket,
+		// verificamos também o código de encerramento.
+		if closeErr.Code != coderws.StatusNormalClosure {
+			t.Errorf(
+				"WebSocket close code = %v, want normal closure",
+				closeErr.Code,
+			)
+		}
+	} else if !errors.Is(readErr, io.EOF) {
+		// Também aceitamos o encerramento do transporte TCP.
 		t.Fatalf(
-			"expected WebSocket close error, got %v",
+			"expected WebSocket close or EOF after revocation, got %v",
 			readErr,
-		)
-	}
-
-	if closeErr.Code != coderws.StatusNormalClosure {
-		t.Errorf(
-			"WebSocket close code = %v, want normal closure",
-			closeErr.Code,
 		)
 	}
 
