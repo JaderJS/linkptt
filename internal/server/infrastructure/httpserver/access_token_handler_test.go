@@ -359,7 +359,7 @@ func TestAccessTokenHandlerCreatePropagatesApplicationError(t *testing.T) {
 }
 
 func TestNewAccessTokenHandlerRejectsMissingDependencies(t *testing.T) {
-	_, err := NewAccessTokenHandler(nil, nil, nil)
+	_, err := NewAccessTokenHandler(nil, nil, nil, nil)
 
 	if !errors.Is(err, application.ErrMissingDependency) {
 		t.Fatalf(
@@ -414,7 +414,7 @@ func newAccessTokenHandlerFullFixture(
 		},
 	}
 
-	handler, err := NewAccessTokenHandler(executor, lister, revoker)
+	handler, err := NewAccessTokenHandler(executor, lister, revoker, sessionRegistry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,6 +514,18 @@ func TestAccessTokenHandlerListByUserRejectsNonAdministrator(t *testing.T) {
 func TestAccessTokenHandlerRevoke(t *testing.T) {
 	handler, _, _, revoker := newAccessTokenHandlerFullFixture(t)
 
+	sessionCtx, cancelSession := context.WithCancel(context.Background())
+	defer cancelSession()
+
+	unregister, err := handler.sessionRegistry.Register(
+		[]string{"access-token-001"},
+		cancelSession,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unregister()
+
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux, []string{"admin-001"})
 
@@ -535,11 +547,27 @@ func TestAccessTokenHandlerRevoke(t *testing.T) {
 		revoker.command.TokenID != "access-token-001" {
 		t.Fatal("unexpected revoke executor invocation")
 	}
+
+	if !errors.Is(sessionCtx.Err(), context.Canceled) {
+		t.Fatal("revoked access token session was not canceled")
+	}
 }
 
 func TestAccessTokenHandlerRevokeReturnsNotFound(t *testing.T) {
 	handler, _, _, revoker := newAccessTokenHandlerFullFixture(t)
 	revoker.err = application.ErrAccessTokenNotFound
+
+	sessionCtx, cancelSession := context.WithCancel(context.Background())
+	defer cancelSession()
+
+	unregister, err := handler.sessionRegistry.Register(
+		[]string{"unknown-token"},
+		cancelSession,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unregister()
 
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux, []string{"admin-001"})
@@ -556,6 +584,9 @@ func TestAccessTokenHandlerRevokeReturnsNotFound(t *testing.T) {
 
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", response.Code)
+	}
+	if sessionCtx.Err() != nil {
+		t.Fatal("session must not be canceled when revocation fails")
 	}
 }
 

@@ -278,11 +278,6 @@ func TestRequireWebSocketAuthenticationJWTBuildsRestrictedScope(t *testing.T) {
 		t.Fatalf("status = %d; body = %s", response.Code, response.Body.String())
 	}
 
-	if tokenLister.calls != 1 ||
-		tokenLister.command.UserID != "user-123" {
-		t.Fatal("active access tokens were not loaded for the JWT subject")
-	}
-
 	if tokenLister.calls != 2 ||
 		tokenLister.command.UserID != "user-123" {
 		t.Fatal("active access tokens must be checked twice for the JWT subject")

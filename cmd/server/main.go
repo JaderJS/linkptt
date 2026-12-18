@@ -97,10 +97,13 @@ func run() error {
 		deps.reactivateOrganization,
 	)
 
+	sessionRegistry := httpserver.NewAccessTokenSessionRegistry()
+
 	accessTokenHandler, err := httpserver.NewAccessTokenHandler(
 		deps.createAccessToken,
 		deps.listAccessTokens,
 		deps.revokeAccessToken,
+		sessionRegistry,
 	)
 	if err != nil {
 		return fmt.Errorf(
@@ -163,8 +166,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("parse WebSocket origin patterns: %w", err)
 	}
-
-	sessionRegistry := httpserver.NewAccessTokenSessionRegistry()
 
 	websocketGateway, err := wsadapter.NewGateway(
 		ctx,

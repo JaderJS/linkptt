@@ -38,16 +38,19 @@ type AccessTokenHandler struct {
 	createAccessToken CreateAccessTokenExecutor
 	listAccessTokens  ListAccessTokensExecutor
 	revokeAccessToken RevokeAccessTokenExecutor
+	sessionRegistry   *AccessTokenSessionRegistry
 }
 
 func NewAccessTokenHandler(
 	createAccessToken CreateAccessTokenExecutor,
 	listAccessTokens ListAccessTokensExecutor,
 	revokeAccessToken RevokeAccessTokenExecutor,
+	sessionRegistry *AccessTokenSessionRegistry,
 ) (*AccessTokenHandler, error) {
 	if createAccessToken == nil ||
 		listAccessTokens == nil ||
-		revokeAccessToken == nil {
+		revokeAccessToken == nil ||
+		sessionRegistry == nil {
 		return nil, application.ErrMissingDependency
 	}
 
@@ -55,6 +58,7 @@ func NewAccessTokenHandler(
 		createAccessToken: createAccessToken,
 		listAccessTokens:  listAccessTokens,
 		revokeAccessToken: revokeAccessToken,
+		sessionRegistry:   sessionRegistry,
 	}, nil
 }
 
@@ -261,6 +265,10 @@ func (h *AccessTokenHandler) revoke(
 		writeAccessTokenError(w, err)
 		return
 	}
+
+	// A revogação foi confirmada no caso de uso.
+	// Agora encerramos todas as conexões WebSocket associadas ao token.
+	h.sessionRegistry.CancelSessions(tokenID)
 
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
