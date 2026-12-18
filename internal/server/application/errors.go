@@ -39,4 +39,16 @@ var (
 	ErrOrganizationForbidden = errors.New(
 		"organization operation forbidden",
 	)
+	ErrAccessTokenSecretGeneration = errors.New(
+		"failed to generate access token secret",
+	)
+	ErrInvalidAccessTokenSecret = errors.New(
+		"invalid generated access token secret",
+	)
+	ErrAccessTokenNotFound = errors.New(
+		"access token not found",
+	)
+	ErrInvalidAccessTokenRecord = errors.New(
+		"invalid access token record",
+	)
 )

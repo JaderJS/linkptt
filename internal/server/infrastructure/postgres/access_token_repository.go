@@ -639,6 +639,9 @@ func (r *AccessTokenRepository) loadAccessTokenState(
 		&state.expiresAt,
 		&state.revokedAt,
 	)
+
+	var ErrAccessTokenNotFound = application.ErrAccessTokenNotFound
+
 	if errors.Is(err, pgx.ErrNoRows) {
 		return persistedAccessTokenState{}, ErrAccessTokenNotFound
 	}
