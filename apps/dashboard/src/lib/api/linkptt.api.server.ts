@@ -2,6 +2,7 @@ import type {
   RecordingResponse,
   RoomRecordingsResponse,
 } from './linkptt.types'
+import { getDashboardAuthContext } from '../auth.server'
 
 const REQUEST_TIMEOUT_MS = 8_000
 
@@ -71,6 +72,7 @@ function getApiErrorMessage(
 async function request<T>(
   path: string,
   init: RequestInit = {},
+  requiresAuthentication = true,
 ): Promise<T> {
   const baseUrl = getApiBaseUrl()
   const url = new URL(
@@ -80,6 +82,20 @@ async function request<T>(
 
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
+
+  if (requiresAuthentication) {
+    const auth = await getDashboardAuthContext()
+
+    if (!auth) {
+      throw new Error(
+        'Sua sessão expirou ou não está autenticada. Entre novamente no Dashboard.',
+      )
+    }
+
+    headers.set('Authorization', `Bearer ${auth.accessToken}`)
+  } else {
+    headers.delete('Authorization')
+  }
 
   const hasBody = init.body !== undefined && init.body !== null
 
@@ -140,7 +156,7 @@ async function request<T>(
 
 export function getHealthFromApi() {
   return request<import('@/lib/api/linkptt.types.ts').HealthResponse>(
-    '/health',
+    '/health', {}, false
   )
 }
 
@@ -212,6 +228,22 @@ export async function proxyRecordingAudioFromApi(
   )
 
   const requestHeaders = new Headers()
+
+  const auth = await getDashboardAuthContext()
+
+  if (!auth) {
+    return Response.json(
+      { error: 'unauthorized' },
+      {
+        status: 401,
+        headers: {
+          'Cache-Control': 'private, no-store',
+        },
+      },
+    )
+  }
+
+  requestHeaders.set('Authorization', `Bearer ${auth.accessToken}`)
 
   for (const name of [
     'range',
