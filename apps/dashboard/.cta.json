@@ -3,7 +3,7 @@
   "mode": "file-router",
   "bundler": "vite",
   "typescript": true,
-  "tailwind": false,
+  "tailwind": true,
   "packageManager": "bun",
   "git": false,
   "install": false,

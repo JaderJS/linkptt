@@ -4,10 +4,13 @@ import {
   Outlet,
   Scripts,
   createRootRouteWithContext,
+  redirect,
+  useRouterState,
 } from '@tanstack/react-router'
 
 import appCss from '../styles.css?url'
 import { AppShell } from '#/components/layout/app.shell'
+import { getCurrentDashboardUser } from '#/lib/auth.functions'
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   head: () => ({
@@ -32,16 +35,39 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       },
     ],
   }),
+
+  beforeLoad: async ({ location }) => {
+    if (location.pathname === "/login") {
+      return;
+    }
+
+    const user = await getCurrentDashboardUser();
+
+    if (!user) {
+      throw redirect({ to: "/login" });
+    }
+  },
+
   component: RootComponent,
   shellComponent: RootDocument,
 })
 
 function RootComponent() {
+
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+
+  if (pathname === "/login") {
+    return <Outlet />;
+  }
+
   return (
     <AppShell>
       <Outlet />
     </AppShell>
-  )
+  );
+
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {

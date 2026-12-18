@@ -10,9 +10,13 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as MonitoringRouteImport } from './routes/monitoring'
 import { Route as ParticipantsRouteImport } from './routes/participants'
 import { Route as RoomsRouteImport } from './routes/rooms'
+import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
+import { Route as AuthLoginRouteImport } from './routes/auth/login'
+import { Route as AuthLogoutRouteImport } from './routes/auth/logout'
 import { Route as DebugIndexRouteImport } from './routes/debug/index'
 import { Route as RecordingsIndexRouteImport } from './routes/recordings/index'
 import { Route as RecordingsRecordingIdRouteImport } from './routes/recordings/$recordingId'
@@ -21,6 +25,11 @@ import { Route as ApiRecordingsRecordingIdAudioRouteImport } from './routes/api/
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MonitoringRoute = MonitoringRouteImport.update({
@@ -36,6 +45,21 @@ const ParticipantsRoute = ParticipantsRouteImport.update({
 const RoomsRoute = RoomsRouteImport.update({
   id: '/rooms',
   path: '/rooms',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthCallbackRoute = AuthCallbackRouteImport.update({
+  id: '/auth/callback',
+  path: '/auth/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthLoginRoute = AuthLoginRouteImport.update({
+  id: '/auth/login',
+  path: '/auth/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthLogoutRoute = AuthLogoutRouteImport.update({
+  id: '/auth/logout',
+  path: '/auth/logout',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DebugIndexRoute = DebugIndexRouteImport.update({
@@ -62,9 +86,13 @@ const ApiRecordingsRecordingIdAudioRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
+  '/auth/callback': typeof AuthCallbackRoute
+  '/auth/login': typeof AuthLoginRoute
+  '/auth/logout': typeof AuthLogoutRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug/': typeof DebugIndexRoute
   '/recordings/': typeof RecordingsIndexRoute
@@ -72,9 +100,13 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
+  '/auth/callback': typeof AuthCallbackRoute
+  '/auth/login': typeof AuthLoginRoute
+  '/auth/logout': typeof AuthLogoutRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug': typeof DebugIndexRoute
   '/recordings': typeof RecordingsIndexRoute
@@ -83,9 +115,13 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
+  '/auth/callback': typeof AuthCallbackRoute
+  '/auth/login': typeof AuthLoginRoute
+  '/auth/logout': typeof AuthLogoutRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug/': typeof DebugIndexRoute
   '/recordings/': typeof RecordingsIndexRoute
@@ -95,9 +131,13 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/login'
     | '/monitoring'
     | '/participants'
     | '/rooms'
+    | '/auth/callback'
+    | '/auth/login'
+    | '/auth/logout'
     | '/recordings/$recordingId'
     | '/debug/'
     | '/recordings/'
@@ -105,9 +145,13 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/login'
     | '/monitoring'
     | '/participants'
     | '/rooms'
+    | '/auth/callback'
+    | '/auth/login'
+    | '/auth/logout'
     | '/recordings/$recordingId'
     | '/debug'
     | '/recordings'
@@ -115,9 +159,13 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/login'
     | '/monitoring'
     | '/participants'
     | '/rooms'
+    | '/auth/callback'
+    | '/auth/login'
+    | '/auth/logout'
     | '/recordings/$recordingId'
     | '/debug/'
     | '/recordings/'
@@ -126,9 +174,13 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  LoginRoute: typeof LoginRoute
   MonitoringRoute: typeof MonitoringRoute
   ParticipantsRoute: typeof ParticipantsRoute
   RoomsRoute: typeof RoomsRoute
+  AuthCallbackRoute: typeof AuthCallbackRoute
+  AuthLoginRoute: typeof AuthLoginRoute
+  AuthLogoutRoute: typeof AuthLogoutRoute
   RecordingsRecordingIdRoute: typeof RecordingsRecordingIdRoute
   DebugIndexRoute: typeof DebugIndexRoute
   RecordingsIndexRoute: typeof RecordingsIndexRoute
@@ -142,6 +194,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/monitoring': {
@@ -163,6 +222,27 @@ declare module '@tanstack/react-router' {
       path: '/rooms'
       fullPath: '/rooms'
       preLoaderRoute: typeof RoomsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/callback': {
+      id: '/auth/callback'
+      path: '/auth/callback'
+      fullPath: '/auth/callback'
+      preLoaderRoute: typeof AuthCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/login': {
+      id: '/auth/login'
+      path: '/auth/login'
+      fullPath: '/auth/login'
+      preLoaderRoute: typeof AuthLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/logout': {
+      id: '/auth/logout'
+      path: '/auth/logout'
+      fullPath: '/auth/logout'
+      preLoaderRoute: typeof AuthLogoutRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/debug/': {
@@ -198,9 +278,13 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  LoginRoute: LoginRoute,
   MonitoringRoute: MonitoringRoute,
   ParticipantsRoute: ParticipantsRoute,
   RoomsRoute: RoomsRoute,
+  AuthCallbackRoute: AuthCallbackRoute,
+  AuthLoginRoute: AuthLoginRoute,
+  AuthLogoutRoute: AuthLogoutRoute,
   RecordingsRecordingIdRoute: RecordingsRecordingIdRoute,
   DebugIndexRoute: DebugIndexRoute,
   RecordingsIndexRoute: RecordingsIndexRoute,
