@@ -287,7 +287,7 @@ func TestAccessTokenCanAccessAssignedRooms(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := token.CanAccessRoom(tt.roomID, createdAt.Add(-time.Second)); got != tt.want {
+		if got := token.CanAccessRoom(tt.roomID, createdAt.Add(time.Hour)); got != tt.want {
 			t.Errorf(
 				"CanAccessRoom(%q) = %v, want %v",
 				tt.roomID,
