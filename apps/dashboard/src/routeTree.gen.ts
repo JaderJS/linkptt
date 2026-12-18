@@ -70,15 +70,15 @@ const DebugIndexRoute = DebugIndexRouteImport.update({
   getParentRoute: () => rootRouteImport,
 } as any)
 const OrganizationsIndexRoute = OrganizationsIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => OrganizationsRoute,
+  id: '/organizations/',
+  path: '/organizations/',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const OrganizationsOrganizationIdRoute =
   OrganizationsOrganizationIdRouteImport.update({
-    id: '/$organizationId',
-    path: '/$organizationId',
-    getParentRoute: () => OrganizationsRoute,
+    id: '/organizations/$organizationId',
+    path: '/organizations/$organizationId',
+    getParentRoute: () => rootRouteImport,
   } as any)
 const RecordingsIndexRoute = RecordingsIndexRouteImport.update({
   id: '/recordings/',
@@ -206,8 +206,10 @@ export interface RootRouteChildren {
   AuthCallbackRoute: typeof AuthCallbackRoute
   AuthLoginRoute: typeof AuthLoginRoute
   AuthLogoutRoute: typeof AuthLogoutRoute
+  OrganizationsOrganizationIdRoute: typeof OrganizationsOrganizationIdRoute
   RecordingsRecordingIdRoute: typeof RecordingsRecordingIdRoute
   DebugIndexRoute: typeof DebugIndexRoute
+  OrganizationsIndexRoute: typeof OrganizationsIndexRoute
   RecordingsIndexRoute: typeof RecordingsIndexRoute
   ApiRecordingsRecordingIdAudioRoute: typeof ApiRecordingsRecordingIdAudioRoute
 }
@@ -279,17 +281,17 @@ declare module '@tanstack/react-router' {
     }
     '/organizations/': {
       id: '/organizations/'
-      path: '/'
+      path: '/organizations'
       fullPath: '/organizations/'
       preLoaderRoute: typeof OrganizationsIndexRouteImport
-      parentRoute: typeof OrganizationsRoute
+      parentRoute: typeof rootRouteImport
     }
     '/organizations/$organizationId': {
       id: '/organizations/$organizationId'
-      path: '/$organizationId'
+      path: '/organizations/$organizationId'
       fullPath: '/organizations/$organizationId'
       preLoaderRoute: typeof OrganizationsOrganizationIdRouteImport
-      parentRoute: typeof OrganizationsRoute
+      parentRoute: typeof rootRouteImport
     }
     '/recordings/': {
       id: '/recordings/'
@@ -324,8 +326,10 @@ const rootRouteChildren: RootRouteChildren = {
   AuthCallbackRoute: AuthCallbackRoute,
   AuthLoginRoute: AuthLoginRoute,
   AuthLogoutRoute: AuthLogoutRoute,
+  OrganizationsOrganizationIdRoute: OrganizationsOrganizationIdRoute,
   RecordingsRecordingIdRoute: RecordingsRecordingIdRoute,
   DebugIndexRoute: DebugIndexRoute,
+  OrganizationsIndexRoute: OrganizationsIndexRoute,
   RecordingsIndexRoute: RecordingsIndexRoute,
   ApiRecordingsRecordingIdAudioRoute: ApiRecordingsRecordingIdAudioRoute,
 }

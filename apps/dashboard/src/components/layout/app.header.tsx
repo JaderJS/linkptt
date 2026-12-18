@@ -25,9 +25,11 @@ export function AppHeader() {
 
   const title =
     pageTitles[pathname] ??
-    (pathname.startsWith('/recordings/')
-      ? 'Detalhes da gravação'
-      : 'Gerenciamento')
+    (pathname.startsWith('/organizations/')
+      ? 'Detalhes da organização'
+      : pathname.startsWith('/recordings/')
+        ? 'Detalhes da gravação'
+        : 'Gerenciamento')
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">

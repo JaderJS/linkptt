@@ -35,6 +35,7 @@ import type {
 
 import { useOrganizationsQuery } from '../hooks/use.organizations'
 import { useCreateOrganizationMutation } from '../hooks/use.organizations.mutations'
+import { Link } from '@tanstack/react-router'
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -301,9 +302,13 @@ export function OrganizationsPage() {
                     <TableRow key={organization.id}>
                       <TableCell>
                         <div className="flex flex-col gap-1">
-                          <span className="font-medium">
+                          <Link
+                            to="/organizations/$organizationId"
+                            params={{ organizationId: organization.id }}
+                            className="font-medium text-foreground hover:underline"
+                          >
                             {organization.name}
-                          </span>
+                          </Link>
 
                           <span className="break-all font-mono text-xs text-muted-foreground">
                             {organization.id}

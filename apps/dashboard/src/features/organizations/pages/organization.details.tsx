@@ -1,14 +1,29 @@
+
+import { useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
   AlertCircle,
   ArrowLeft,
   Building2,
   CalendarDays,
+  LoaderCircle,
+  Plus,
+  Trash2,
   Users,
 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import {
   Card,
   CardContent,
@@ -16,6 +31,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -26,18 +42,32 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
+import type {
+  AssignableOrganizationRole,
+  OrganizationMemberResponse,
+  OrganizationResponse,
+} from '#/lib/api/linkptt.types'
+
 import {
   useDashboardUserQuery,
   useOrganizationQuery,
 } from '../hooks/use.organizations'
 
-import type {
-  OrganizationMemberResponse,
-  OrganizationResponse,
-} from '#/lib/api/linkptt.types'
+import {
+  useAddOrganizationMemberMutation,
+  useChangeOrganizationMemberRoleMutation,
+  useRemoveOrganizationMemberMutation,
+  useSetOrganizationMemberStatusMutation,
+} from '../hooks/use.organizations.mutations'
 
 const roleLabels: Record<OrganizationMemberResponse['role'], string> = {
   owner: 'Proprietário',
+  admin: 'Administrador',
+  operator: 'Operador',
+  viewer: 'Visualizador',
+}
+
+const assignableRoleLabels: Record<AssignableOrganizationRole, string> = {
   admin: 'Administrador',
   operator: 'Operador',
   viewer: 'Visualizador',
@@ -113,12 +143,152 @@ export function OrganizationDetailsPage({
   const organizationQuery = useOrganizationQuery(organizationId)
   const userQuery = useDashboardUserQuery()
 
+  const addMemberMutation = useAddOrganizationMemberMutation()
+  const changeRoleMutation = useChangeOrganizationMemberRoleMutation()
+  const setMemberStatusMutation = useSetOrganizationMemberStatusMutation()
+  const removeMemberMutation = useRemoveOrganizationMemberMutation()
+
+  const [newMemberUserId, setNewMemberUserId] = useState('')
+  const [newMemberRole, setNewMemberRole] =
+    useState<AssignableOrganizationRole>('viewer')
+  const [roleDrafts, setRoleDrafts] =
+    useState<Record<string, AssignableOrganizationRole>>({})
+  const [memberToRemove, setMemberToRemove] =
+    useState<OrganizationMemberResponse | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+
   const organization = organizationQuery.data
   const currentUser = userQuery.data
 
   const currentMembership = organization?.members.find(
     (member) => member.user_id === currentUser?.sub,
   )
+
+  const currentRole = currentMembership?.role
+
+  const isOwner = currentRole === 'owner'
+  const isAdmin = currentRole === 'admin'
+
+  const canManageMembers =
+    organization?.status === 'active' && (isOwner || isAdmin)
+
+  const assignableRoles: AssignableOrganizationRole[] = isOwner
+    ? ['admin', 'operator', 'viewer']
+    : ['operator', 'viewer']
+
+  const mutationError =
+    addMemberMutation.error ??
+    changeRoleMutation.error ??
+    setMemberStatusMutation.error ??
+    removeMemberMutation.error
+
+  function canManageMember(member: OrganizationMemberResponse) {
+    if (
+      !canManageMembers ||
+      member.role === 'owner' ||
+      member.user_id === currentUser?.sub
+    ) {
+      return false
+    }
+
+    if (isOwner) {
+      return true
+    }
+
+    return (
+      isAdmin &&
+      (member.role === 'operator' || member.role === 'viewer')
+    )
+  }
+
+  function handleAddMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setFormError(null)
+
+    const userId = newMemberUserId.trim()
+
+    if (!userId) {
+      setFormError('Informe o identificador do usuário.')
+      return
+    }
+
+    if (
+      organization?.members.some((member) => member.user_id === userId)
+    ) {
+      setFormError('Este usuário já pertence à organização.')
+      return
+    }
+
+    addMemberMutation.mutate(
+      {
+        organizationId,
+        userId,
+        role: newMemberRole,
+      },
+      {
+        onSuccess: () => {
+          setNewMemberUserId('')
+          setNewMemberRole('viewer')
+        },
+      },
+    )
+  }
+
+  function handleChangeRole(member: OrganizationMemberResponse) {
+    if (member.role === 'owner') {
+      return
+    }
+
+    const role: AssignableOrganizationRole =
+      roleDrafts[member.user_id] ?? member.role
+
+    if (role === member.role) {
+      return
+    }
+
+    changeRoleMutation.mutate(
+      {
+        organizationId,
+        userId: member.user_id,
+        role,
+      },
+      {
+        onSuccess: () => {
+          setRoleDrafts((previous) => {
+            const next = { ...previous }
+            delete next[member.user_id]
+            return next
+          })
+        },
+      },
+    )
+  }
+
+  function handleToggleMemberStatus(member: OrganizationMemberResponse) {
+    setMemberStatusMutation.mutate({
+      organizationId,
+      userId: member.user_id,
+      status: member.status === 'active' ? 'suspended' : 'active',
+    })
+  }
+
+  function handleRemoveMember() {
+    if (!memberToRemove) {
+      return
+    }
+
+    removeMemberMutation.mutate(
+      {
+        organizationId,
+        userId: memberToRemove.user_id,
+      },
+      {
+        onSuccess: () => {
+          setMemberToRemove(null)
+        },
+      },
+    )
+  }
 
   if (organizationQuery.isPending || userQuery.isPending) {
     return (
@@ -182,9 +352,24 @@ export function OrganizationDetailsPage({
       </section>
 
       {userQuery.isError && (
+        <ErrorMessage message="Não foi possível identificar o usuário autenticado." />
+      )}
+
+      {mutationError && (
         <ErrorMessage
-          message="Não foi possível identificar o usuário autenticado."
+          message={
+            mutationError instanceof Error
+              ? mutationError.message
+              : 'Não foi possível executar a operação.'
+          }
         />
+      )}
+
+      {organization.status === 'suspended' && (
+        <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm text-amber-700 dark:text-amber-400">
+          Esta organização está suspensa. As operações de gerenciamento
+          de membros estão desabilitadas.
+        </div>
       )}
 
       <section className="grid gap-4 sm:grid-cols-3">
@@ -229,6 +414,86 @@ export function OrganizationDetailsPage({
         </Card>
       </section>
 
+      {canManageMembers && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Adicionar membro</CardTitle>
+            <CardDescription>
+              Informe o identificador da conta Fieldlink Identity.
+              A pessoa precisa ter criado sua conta previamente.
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent>
+            <form
+              onSubmit={handleAddMember}
+              className="flex flex-col gap-3"
+            >
+              <div className="flex flex-col gap-3 lg:flex-row">
+                <Input
+                  value={newMemberUserId}
+                  onChange={(event) =>
+                    setNewMemberUserId(event.target.value)
+                  }
+                  placeholder="Identificador do usuário (sub)"
+                  maxLength={128}
+                  required
+                  disabled={addMemberMutation.isPending}
+                  className="flex-1"
+                />
+
+                <select
+                  value={newMemberRole}
+                  onChange={(event) =>
+                    setNewMemberRole(
+                      event.target.value as AssignableOrganizationRole,
+                    )
+                  }
+                  disabled={addMemberMutation.isPending}
+                  className="h-8 rounded-lg border border-input bg-background px-3 text-sm"
+                  aria-label="Papel do novo membro"
+                >
+                  {assignableRoles.map((role) => (
+                    <option key={role} value={role}>
+                      {assignableRoleLabels[role]}
+                    </option>
+                  ))}
+                </select>
+
+                <Button
+                  type="submit"
+                  disabled={
+                    !newMemberUserId.trim() ||
+                    addMemberMutation.isPending
+                  }
+                >
+                  {addMemberMutation.isPending ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <Plus className="size-4" />
+                  )}
+                  Adicionar membro
+                </Button>
+              </div>
+
+              {formError && <ErrorMessage message={formError} />}
+
+              <p className="text-xs text-muted-foreground">
+                O usuário encontra seu identificador na página
+                Minha conta do Fieldlink Identity. Não utilize o e-mail
+                ou o nome de exibição.
+              </p>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      {addMemberMutation.isSuccess && (
+        <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm text-emerald-700 dark:text-emerald-400">
+          Membro adicionado com sucesso.
+        </div>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Membros da organização</CardTitle>
@@ -243,19 +508,31 @@ export function OrganizationDetailsPage({
               Nenhum membro encontrado.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Usuário</TableHead>
-                    <TableHead>Papel</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Ingresso</TableHead>
-                  </TableRow>
-                </TableHeader>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Usuário</TableHead>
+                  <TableHead>Papel</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Ingresso</TableHead>
+                  {canManageMembers && (
+                    <TableHead className="text-right">
+                      Ações
+                    </TableHead>
+                  )}
+                </TableRow>
+              </TableHeader>
 
-                <TableBody>
-                  {organization.members.map((member) => (
+              <TableBody>
+                {organization.members.map((member) => {
+                  const canManage = canManageMember(member)
+                  const selectedRole =
+                    roleDrafts[member.user_id] ?? member.role
+
+                  const roleChanged =
+                    selectedRole !== member.role
+
+                  return (
                     <TableRow key={member.user_id}>
                       <TableCell>
                         <div className="flex flex-col gap-1">
@@ -284,14 +561,137 @@ export function OrganizationDetailsPage({
                           {formatDate(member.joined_at)}
                         </span>
                       </TableCell>
+
+                      {canManageMembers && (
+                        <TableCell>
+                          {canManage ? (
+                            <div className="flex min-w-64 flex-wrap justify-end gap-2">
+                              <select
+                                value={selectedRole}
+                                onChange={(event) =>
+                                  setRoleDrafts((previous) => ({
+                                    ...previous,
+                                    [member.user_id]:
+                                      event.target.value as AssignableOrganizationRole,
+                                  }))
+                                }
+                                disabled={changeRoleMutation.isPending}
+                                aria-label={`Papel de ${member.user_id}`}
+                                className="h-8 rounded-lg border border-input bg-background px-2 text-xs"
+                              >
+                                {assignableRoles.map((role) => (
+                                  <option key={role} value={role}>
+                                    {assignableRoleLabels[role]}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                  !roleChanged ||
+                                  changeRoleMutation.isPending
+                                }
+                                onClick={() =>
+                                  handleChangeRole(member)
+                                }
+                              >
+                                Salvar papel
+                              </Button>
+
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={setMemberStatusMutation.isPending}
+                                onClick={() =>
+                                  handleToggleMemberStatus(member)
+                                }
+                              >
+                                {setMemberStatusMutation.isPending ? (
+                                  <LoaderCircle className="size-3 animate-spin" />
+                                ) : null}
+                                {member.status === 'active'
+                                  ? 'Suspender'
+                                  : 'Reativar'}
+                              </Button>
+
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                disabled={removeMemberMutation.isPending}
+                                onClick={() =>
+                                  setMemberToRemove(member)
+                                }
+                              >
+                                <Trash2 className="size-3" />
+                                Remover
+                              </Button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              —
+                            </span>
+                          )}
+                        </TableCell>
+                      )}
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                  )
+                })}
+              </TableBody>
+            </Table>
           )}
         </CardContent>
       </Card>
+
+      <AlertDialog
+        open={memberToRemove !== null}
+        onOpenChange={(open) => {
+          if (!open && !removeMemberMutation.isPending) {
+            setMemberToRemove(null)
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Remover membro da organização?
+            </AlertDialogTitle>
+
+            <AlertDialogDescription>
+              A pessoa perderá o vínculo com esta organização.
+              Sua conta Fieldlink Identity continuará existindo e
+              poderá participar de outras organizações.
+
+              {memberToRemove && (
+                <span className="mt-2 block break-all font-mono text-xs">
+                  {memberToRemove.user_id}
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removeMemberMutation.isPending}>
+              Cancelar
+            </AlertDialogCancel>
+
+            <AlertDialogAction
+              render={<Button variant="destructive" />}
+              disabled={removeMemberMutation.isPending}
+              onClick={(event) => {
+                event.preventDefault()
+                handleRemoveMember()
+              }}
+            >
+              {removeMemberMutation.isPending && (
+                <LoaderCircle className="size-4 animate-spin" />
+              )}
+              Remover membro
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
