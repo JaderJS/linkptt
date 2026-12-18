@@ -60,4 +60,7 @@ var (
 	ErrAccessTokenStateConflict = errors.New(
 		"access token state conflict",
 	)
+	ErrInvalidAccessTokenCredential = errors.New(
+		"invalid access token credential",
+	)
 )
