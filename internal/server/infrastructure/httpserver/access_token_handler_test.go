@@ -74,31 +74,34 @@ func newAccessTokenHandlerFixture(
 ) {
 	t.Helper()
 
-	lister := &accessTokenHandlerTestLister{
-		result: application.ListAccessTokensResult{
-			UserID: "terminal-user-001",
-			Tokens: []application.AccessTokenListItem{
-				{
-					ID:              "access-token-001",
-					UserID:          "terminal-user-001",
-					Name:            "Terminal recepção",
-					TokenPrefix:     "lptt_example",
-					CreatedByUserID: "admin-001",
-					CreatedAt:       time.Date(2026, time.December, 18, 12, 0, 0, 0, time.UTC),
-					RoomIDs:         []string{"room-001"},
-					Active:          true,
-				},
-			},
+	executor := &accessTokenHandlerTestExecutor{
+		result: application.CreateAccessTokenResult{
+			ID:          "access-token-001",
+			UserID:      "terminal-user-001",
+			Name:        "Terminal recepção",
+			Token:       "lptt_example-secret",
+			TokenPrefix: "lptt_example",
+			CreatedAt: time.Date(
+				2026, time.December, 18,
+				12, 0, 0, 0, time.UTC,
+			),
+			RoomIDs: []string{"room-001"},
 		},
+	}
+
+	lister := &accessTokenHandlerTestLister{
+		// Mantenha aqui o conteúdo atual.
 	}
 
 	revoker := &accessTokenHandlerTestRevoker{
-		result: application.RevokeAccessTokenResult{
-			TokenID: "access-token-001",
-		},
+		// Mantenha aqui o conteúdo atual.
 	}
 
-	handler, err := NewAccessTokenHandler(executor, lister, revoker)
+	handler, err := NewAccessTokenHandler(
+		executor,
+		lister,
+		revoker,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +395,7 @@ func TestAccessTokenHandlerCreatePropagatesApplicationError(t *testing.T) {
 }
 
 func TestNewAccessTokenHandlerRejectsMissingDependencies(t *testing.T) {
-	_, err := NewAccessTokenHandler(nil)
+	_, err := NewAccessTokenHandler(nil, nil, nil)
 
 	if !errors.Is(err, application.ErrMissingDependency) {
 		t.Fatalf(

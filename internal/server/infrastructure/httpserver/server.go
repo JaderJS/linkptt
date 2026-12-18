@@ -235,6 +235,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndRoomAdminist
 		websocketHandler,
 		authentication,
 		administratorIDs,
+		nil,
 		recordingHandlers...,
 	), nil
 }

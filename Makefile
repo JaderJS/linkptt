@@ -47,3 +47,8 @@ load-env:
 	set -a
 	source .env
 	set +a
+
+git-pull:
+	git add .
+	git commit -m "test/auth with identity"
+	git push -u origin feat/identity-authentication
