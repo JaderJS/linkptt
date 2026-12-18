@@ -68,44 +68,8 @@ func (e *accessTokenHandlerTestExecutor) Execute(
 
 func newAccessTokenHandlerFixture(
 	t *testing.T,
-) (
-	*AccessTokenHandler,
-	*accessTokenHandlerTestExecutor,
-) {
-	t.Helper()
-
-	executor := &accessTokenHandlerTestExecutor{
-		result: application.CreateAccessTokenResult{
-			ID:          "access-token-001",
-			UserID:      "terminal-user-001",
-			Name:        "Terminal recepção",
-			Token:       "lptt_example-secret",
-			TokenPrefix: "lptt_example",
-			CreatedAt: time.Date(
-				2026, time.December, 18,
-				12, 0, 0, 0, time.UTC,
-			),
-			RoomIDs: []string{"room-001"},
-		},
-	}
-
-	lister := &accessTokenHandlerTestLister{
-		// Mantenha aqui o conteúdo atual.
-	}
-
-	revoker := &accessTokenHandlerTestRevoker{
-		// Mantenha aqui o conteúdo atual.
-	}
-
-	handler, err := NewAccessTokenHandler(
-		executor,
-		lister,
-		revoker,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
+) (*AccessTokenHandler, *accessTokenHandlerTestExecutor) {
+	handler, executor, _, _ := newAccessTokenHandlerFullFixture(t)
 	return handler, executor
 }
 
@@ -402,5 +366,220 @@ func TestNewAccessTokenHandlerRejectsMissingDependencies(t *testing.T) {
 			"expected ErrMissingDependency, got %v",
 			err,
 		)
+	}
+}
+func newAccessTokenHandlerFullFixture(
+	t *testing.T,
+) (
+	*AccessTokenHandler,
+	*accessTokenHandlerTestExecutor,
+	*accessTokenHandlerTestLister,
+	*accessTokenHandlerTestRevoker,
+) {
+	t.Helper()
+
+	executor := &accessTokenHandlerTestExecutor{
+		result: application.CreateAccessTokenResult{
+			ID:          "access-token-001",
+			UserID:      "terminal-user-001",
+			Name:        "Terminal recepção",
+			Token:       "lptt_example-secret",
+			TokenPrefix: "lptt_example",
+			CreatedAt:   time.Date(2026, time.December, 18, 12, 0, 0, 0, time.UTC),
+			RoomIDs:     []string{"room-001"},
+		},
+	}
+
+	lister := &accessTokenHandlerTestLister{
+		result: application.ListAccessTokensResult{
+			UserID: "terminal-user-001",
+			Tokens: []application.AccessTokenListItem{
+				{
+					ID:              "access-token-001",
+					UserID:          "terminal-user-001",
+					Name:            "Terminal recepção",
+					TokenPrefix:     "lptt_example",
+					CreatedByUserID: "admin-001",
+					CreatedAt:       time.Date(2026, time.December, 18, 12, 0, 0, 0, time.UTC),
+					RoomIDs:         []string{"room-001"},
+					Active:          true,
+				},
+			},
+		},
+	}
+
+	revoker := &accessTokenHandlerTestRevoker{
+		result: application.RevokeAccessTokenResult{
+			TokenID: "access-token-001",
+		},
+	}
+
+	handler, err := NewAccessTokenHandler(executor, lister, revoker)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return handler, executor, lister, revoker
+}
+
+func TestAccessTokenHandlerListByUser(t *testing.T) {
+	handler, _, lister, _ := newAccessTokenHandlerFullFixture(t)
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := accessTokenAdminRequest(
+		http.MethodGet,
+		"/api/v1/users/terminal-user-001/access-tokens",
+		"",
+		"admin-001",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+
+	if lister.calls != 1 || lister.command.UserID != "terminal-user-001" {
+		t.Fatal("unexpected list executor invocation")
+	}
+
+	var result listAccessTokensResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(result.Tokens) != 1 {
+		t.Fatalf("tokens = %d, want 1", len(result.Tokens))
+	}
+
+	if strings.Contains(response.Body.String(), `"token":`) {
+		t.Fatal("list response must never expose the complete token")
+	}
+}
+
+func TestAccessTokenHandlerListByUserReturnsEmptyArray(t *testing.T) {
+	handler, _, lister, _ := newAccessTokenHandlerFullFixture(t)
+	lister.result.Tokens = nil
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := accessTokenAdminRequest(
+		http.MethodGet,
+		"/api/v1/users/terminal-user-001/access-tokens",
+		"",
+		"admin-001",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d", response.Code)
+	}
+
+	if !strings.Contains(response.Body.String(), `"tokens":[]`) {
+		t.Fatalf("expected empty array, got: %s", response.Body.String())
+	}
+}
+
+func TestAccessTokenHandlerListByUserRejectsNonAdministrator(t *testing.T) {
+	handler, _, lister, _ := newAccessTokenHandlerFullFixture(t)
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := accessTokenAdminRequest(
+		http.MethodGet,
+		"/api/v1/users/terminal-user-001/access-tokens",
+		"",
+		"ordinary-user",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", response.Code)
+	}
+
+	if lister.calls != 0 {
+		t.Fatal("list executor must not be called")
+	}
+}
+
+func TestAccessTokenHandlerRevoke(t *testing.T) {
+	handler, _, _, revoker := newAccessTokenHandlerFullFixture(t)
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := accessTokenAdminRequest(
+		http.MethodDelete,
+		"/api/v1/access-tokens/access-token-001",
+		"",
+		"admin-001",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+
+	if revoker.calls != 1 ||
+		revoker.command.TokenID != "access-token-001" {
+		t.Fatal("unexpected revoke executor invocation")
+	}
+}
+
+func TestAccessTokenHandlerRevokeReturnsNotFound(t *testing.T) {
+	handler, _, _, revoker := newAccessTokenHandlerFullFixture(t)
+	revoker.err = application.ErrAccessTokenNotFound
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := accessTokenAdminRequest(
+		http.MethodDelete,
+		"/api/v1/access-tokens/unknown-token",
+		"",
+		"admin-001",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", response.Code)
+	}
+}
+
+func TestAccessTokenHandlerRevokeRejectsNonAdministrator(t *testing.T) {
+	handler, _, _, revoker := newAccessTokenHandlerFullFixture(t)
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := accessTokenAdminRequest(
+		http.MethodDelete,
+		"/api/v1/access-tokens/access-token-001",
+		"",
+		"ordinary-user",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", response.Code)
+	}
+
+	if revoker.calls != 0 {
+		t.Fatal("revoke executor must not be called")
 	}
 }
