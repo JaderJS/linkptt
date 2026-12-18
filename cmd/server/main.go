@@ -97,6 +97,18 @@ func run() error {
 		deps.reactivateOrganization,
 	)
 
+	accessTokenHandler, err := httpserver.NewAccessTokenHandler(
+		deps.createAccessToken,
+		deps.listAccessTokens,
+		deps.revokeAccessToken,
+	)
+	if err != nil {
+		return fmt.Errorf(
+			"initialize access token HTTP handler: %w",
+			err,
+		)
+	}
+
 	subscribeRoom := func(
 		roomID string,
 		bufferSize int,
@@ -184,12 +196,13 @@ func run() error {
 		)
 	}
 
-	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndRoomAdministrators(
+	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokens(
 		roomHandler,
 		websocketGateway,
 		accessTokenVerifier,
 		organizationHandler,
 		organizationManagementHandler,
+		accessTokenHandler,
 		administratorIDs,
 		recordingHandler,
 	)

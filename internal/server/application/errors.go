@@ -51,4 +51,13 @@ var (
 	ErrInvalidAccessTokenRecord = errors.New(
 		"invalid access token record",
 	)
+	ErrAccessTokenAlreadyExists = errors.New(
+		"access token already exists",
+	)
+	ErrAccessTokenRoomsUnavailable = errors.New(
+		"access token rooms unavailable",
+	)
+	ErrAccessTokenStateConflict = errors.New(
+		"access token state conflict",
+	)
 )

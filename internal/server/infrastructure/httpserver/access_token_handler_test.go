@@ -1,0 +1,403 @@
+package httpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JaderJS/linkptt/internal/server/application"
+)
+
+type accessTokenHandlerTestExecutor struct {
+	command application.CreateAccessTokenCommand
+	result  application.CreateAccessTokenResult
+	err     error
+	calls   int
+}
+
+type accessTokenHandlerTestLister struct {
+	command application.ListAccessTokensCommand
+	result  application.ListAccessTokensResult
+	err     error
+	calls   int
+}
+
+func (e *accessTokenHandlerTestLister) Execute(
+	ctx context.Context,
+	command application.ListAccessTokensCommand,
+) (application.ListAccessTokensResult, error) {
+	e.calls++
+	e.command = command
+	return e.result, e.err
+}
+
+type accessTokenHandlerTestRevoker struct {
+	command application.RevokeAccessTokenCommand
+	result  application.RevokeAccessTokenResult
+	err     error
+	calls   int
+}
+
+func (e *accessTokenHandlerTestRevoker) Execute(
+	ctx context.Context,
+	command application.RevokeAccessTokenCommand,
+) (application.RevokeAccessTokenResult, error) {
+	e.calls++
+	e.command = command
+	return e.result, e.err
+}
+
+func (e *accessTokenHandlerTestExecutor) Execute(
+	ctx context.Context,
+	command application.CreateAccessTokenCommand,
+) (application.CreateAccessTokenResult, error) {
+	e.calls++
+	e.command = command
+
+	if e.err != nil {
+		return application.CreateAccessTokenResult{}, e.err
+	}
+
+	return e.result, nil
+}
+
+func newAccessTokenHandlerFixture(
+	t *testing.T,
+) (
+	*AccessTokenHandler,
+	*accessTokenHandlerTestExecutor,
+) {
+	t.Helper()
+
+	lister := &accessTokenHandlerTestLister{
+		result: application.ListAccessTokensResult{
+			UserID: "terminal-user-001",
+			Tokens: []application.AccessTokenListItem{
+				{
+					ID:              "access-token-001",
+					UserID:          "terminal-user-001",
+					Name:            "Terminal recepção",
+					TokenPrefix:     "lptt_example",
+					CreatedByUserID: "admin-001",
+					CreatedAt:       time.Date(2026, time.December, 18, 12, 0, 0, 0, time.UTC),
+					RoomIDs:         []string{"room-001"},
+					Active:          true,
+				},
+			},
+		},
+	}
+
+	revoker := &accessTokenHandlerTestRevoker{
+		result: application.RevokeAccessTokenResult{
+			TokenID: "access-token-001",
+		},
+	}
+
+	handler, err := NewAccessTokenHandler(executor, lister, revoker)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return handler, executor
+}
+
+func accessTokenAdminRequest(
+	method string,
+	target string,
+	body string,
+	userID string,
+) *http.Request {
+	request := httptest.NewRequest(
+		method,
+		target,
+		strings.NewReader(body),
+	)
+
+	ctx := application.WithIdentity(
+		request.Context(),
+		application.Identity{
+			UserID: userID,
+		},
+	)
+
+	return request.WithContext(ctx)
+}
+
+func TestAccessTokenHandlerCreate(t *testing.T) {
+	handler, executor := newAccessTokenHandlerFixture(t)
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	expiresAt := "2027-01-18T12:00:00Z"
+
+	body := `{
+		"user_id": "terminal-user-001",
+		"name": "Terminal recepção",
+		"room_ids": ["room-001"],
+		"expires_at": "` + expiresAt + `"
+	}`
+
+	request := accessTokenAdminRequest(
+		http.MethodPost,
+		"/api/v1/access-tokens",
+		body,
+		"admin-001",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"status = %d, want %d; body: %s",
+			response.Code,
+			http.StatusCreated,
+			response.Body.String(),
+		)
+	}
+
+	if executor.calls != 1 {
+		t.Fatalf("executor calls = %d, want 1", executor.calls)
+	}
+
+	if executor.command.UserID != "terminal-user-001" {
+		t.Fatalf("UserID = %q", executor.command.UserID)
+	}
+
+	if executor.command.Name != "Terminal recepção" {
+		t.Fatalf("Name = %q", executor.command.Name)
+	}
+
+	if executor.command.CreatedByUserID != "admin-001" {
+		t.Fatalf(
+			"CreatedByUserID = %q, want admin-001",
+			executor.command.CreatedByUserID,
+		)
+	}
+
+	if len(executor.command.RoomIDs) != 1 ||
+		executor.command.RoomIDs[0] != "room-001" {
+		t.Fatalf("unexpected room IDs: %v", executor.command.RoomIDs)
+	}
+
+	if executor.command.ExpiresAt == nil {
+		t.Fatal("expected expiration")
+	}
+
+	var result createAccessTokenResponse
+
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+
+	if result.Token != executor.result.Token {
+		t.Fatal("response must contain the generated secret")
+	}
+
+	if result.ID != executor.result.ID {
+		t.Fatalf("ID = %q", result.ID)
+	}
+
+	if result.TokenPrefix != executor.result.TokenPrefix {
+		t.Fatalf("TokenPrefix = %q", result.TokenPrefix)
+	}
+
+	if response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("response must not be cached")
+	}
+}
+
+func TestAccessTokenHandlerCreateWithoutExpiration(t *testing.T) {
+	handler, executor := newAccessTokenHandlerFixture(t)
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	body := `{
+		"user_id": "terminal-user-001",
+		"name": "Terminal recepção",
+		"room_ids": ["room-001"]
+	}`
+
+	request := accessTokenAdminRequest(
+		http.MethodPost,
+		"/api/v1/access-tokens",
+		body,
+		"admin-001",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf(
+			"status = %d, want %d; body: %s",
+			response.Code,
+			http.StatusCreated,
+			response.Body.String(),
+		)
+	}
+
+	if executor.command.ExpiresAt != nil {
+		t.Fatal("expected no expiration")
+	}
+}
+
+func TestAccessTokenHandlerCreateRejectsNonAdministrator(t *testing.T) {
+	handler, executor := newAccessTokenHandlerFixture(t)
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := accessTokenAdminRequest(
+		http.MethodPost,
+		"/api/v1/access-tokens",
+		`{}`,
+		"ordinary-user",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf(
+			"status = %d, want %d",
+			response.Code,
+			http.StatusForbidden,
+		)
+	}
+
+	if executor.calls != 0 {
+		t.Fatal("executor must not be called")
+	}
+}
+
+func TestAccessTokenHandlerCreateRejectsMissingIdentity(t *testing.T) {
+	handler, executor := newAccessTokenHandlerFixture(t)
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/access-tokens",
+		strings.NewReader(`{}`),
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf(
+			"status = %d, want %d",
+			response.Code,
+			http.StatusUnauthorized,
+		)
+	}
+
+	if executor.calls != 0 {
+		t.Fatal("executor must not be called")
+	}
+}
+
+func TestAccessTokenHandlerCreateRejectsInvalidJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "malformed JSON",
+			body: `{"user_id":`,
+		},
+		{
+			name: "unknown field",
+			body: `{
+				"user_id": "user-001",
+				"created_by_user_id": "attacker"
+			}`,
+		},
+		{
+			name: "trailing JSON",
+			body: `{} {}`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler, executor := newAccessTokenHandlerFixture(t)
+
+			mux := http.NewServeMux()
+			handler.RegisterRoutes(mux, []string{"admin-001"})
+
+			request := accessTokenAdminRequest(
+				http.MethodPost,
+				"/api/v1/access-tokens",
+				test.body,
+				"admin-001",
+			)
+
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf(
+					"status = %d, want %d",
+					response.Code,
+					http.StatusBadRequest,
+				)
+			}
+
+			if executor.calls != 0 {
+				t.Fatal("executor must not be called")
+			}
+		})
+	}
+}
+
+func TestAccessTokenHandlerCreatePropagatesApplicationError(t *testing.T) {
+	handler, executor := newAccessTokenHandlerFixture(t)
+
+	executor.err = errors.New("database unavailable")
+
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux, []string{"admin-001"})
+
+	request := accessTokenAdminRequest(
+		http.MethodPost,
+		"/api/v1/access-tokens",
+		`{
+			"user_id": "terminal-user-001",
+			"name": "Terminal",
+			"room_ids": ["room-001"]
+		}`,
+		"admin-001",
+	)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf(
+			"status = %d, want %d",
+			response.Code,
+			http.StatusInternalServerError,
+		)
+	}
+}
+
+func TestNewAccessTokenHandlerRejectsMissingDependencies(t *testing.T) {
+	_, err := NewAccessTokenHandler(nil)
+
+	if !errors.Is(err, application.ErrMissingDependency) {
+		t.Fatalf(
+			"expected ErrMissingDependency, got %v",
+			err,
+		)
+	}
+}

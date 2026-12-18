@@ -33,6 +33,11 @@ type serverDependencies struct {
 	requestFloor *application.RequestFloor
 	releaseFloor *application.ReleaseFloor
 
+	accessTokens      *postgresinfra.AccessTokenRepository
+	createAccessToken *application.CreateAccessToken
+	listAccessTokens  *application.ListAccessTokens
+	revokeAccessToken *application.RevokeAccessToken
+
 	createRoom  *application.CreateRoom
 	archiveRoom *application.ArchiveRoom
 
@@ -108,6 +113,55 @@ func newServerDependencies() (serverDependencies, error) {
 
 	ids := identity.NewUUIDGenerator()
 	systemClock := clockinfra.NewSystemClock()
+
+	accessTokens, err := postgresinfra.NewAccessTokenRepository(pool)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"create postgres access token repository: %w",
+			err,
+		)
+	}
+
+	accessTokenSecrets := identity.NewAccessTokenSecretGenerator()
+
+	createAccessToken, err := application.NewCreateAccessToken(
+		accessTokens,
+		ids,
+		accessTokenSecrets,
+		systemClock,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize create access token: %w",
+			err,
+		)
+	}
+
+	listAccessTokens, err := application.NewListAccessTokens(
+		accessTokens,
+		systemClock,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize list access tokens: %w",
+			err,
+		)
+	}
+
+	revokeAccessToken, err := application.NewRevokeAccessToken(
+		accessTokens,
+		systemClock,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize revoke access token: %w",
+			err,
+		)
+	}
 
 	createOrganization, err := application.NewCreateOrganization(
 		organizations,
@@ -415,6 +469,11 @@ func newServerDependencies() (serverDependencies, error) {
 		requestFloor: requestFloor,
 		releaseFloor: releaseFloor,
 		renewFloor:   renewFloor,
+
+		accessTokens:      accessTokens,
+		createAccessToken: createAccessToken,
+		listAccessTokens:  listAccessTokens,
+		revokeAccessToken: revokeAccessToken,
 
 		authorizeAudio: authorizeAudio,
 

@@ -24,6 +24,7 @@ func NewRouterWithWebSocket(
 		websocketHandler,
 		nil,
 		nil,
+		nil,
 		recordingHandlers...,
 	)
 }
@@ -47,6 +48,7 @@ func NewAuthenticatedRouterWithWebSocket(
 		nil,
 		websocketHandler,
 		authentication,
+		nil,
 		nil,
 		recordingHandlers...,
 	), nil
@@ -72,6 +74,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizations(
 		nil,
 		websocketHandler,
 		authentication,
+		nil,
 		nil,
 		recordingHandlers...,
 	), nil
@@ -99,6 +102,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagement(
 		websocketHandler,
 		authentication,
 		nil,
+		nil,
 		recordingHandlers...,
 	), nil
 }
@@ -110,6 +114,7 @@ func newRouterWithWebSocket(
 	websocketHandler http.Handler,
 	authentication func(http.Handler) http.Handler,
 	roomAdministratorIDs []string,
+	accessTokenHandler *AccessTokenHandler,
 	recordingHandlers ...*RecordingHandler,
 ) http.Handler {
 	mux := http.NewServeMux()
@@ -144,6 +149,13 @@ func newRouterWithWebSocket(
 
 	if organizationHandler != nil {
 		organizationHandler.RegisterRoutes(apiMux)
+	}
+
+	if accessTokenHandler != nil {
+		accessTokenHandler.RegisterRoutes(
+			apiMux,
+			roomAdministratorIDs,
+		)
 	}
 
 	if organizationManagementHandler != nil {
@@ -223,6 +235,37 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndRoomAdminist
 		websocketHandler,
 		authentication,
 		administratorIDs,
+		recordingHandlers...,
+	), nil
+}
+
+func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokens(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	organizationHandler *OrganizationHandler,
+	managementHandler *OrganizationManagementHandler,
+	accessTokenHandler *AccessTokenHandler,
+	administratorIDs []string,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	authentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	if administratorIDs == nil {
+		administratorIDs = []string{}
+	}
+
+	return newRouterWithWebSocket(
+		roomHandler,
+		organizationHandler,
+		managementHandler,
+		websocketHandler,
+		authentication,
+		administratorIDs,
+		accessTokenHandler,
 		recordingHandlers...,
 	), nil
 }

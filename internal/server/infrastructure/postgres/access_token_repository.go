@@ -15,28 +15,16 @@ import (
 )
 
 var (
-	ErrInvalidAccessToken = errors.New(
+	ErrAccessTokenAlreadyExists    = application.ErrAccessTokenAlreadyExists
+	ErrAccessTokenNotFound         = application.ErrAccessTokenNotFound
+	ErrAccessTokenRoomsUnavailable = application.ErrAccessTokenRoomsUnavailable
+	ErrAccessTokenStateConflict    = application.ErrAccessTokenStateConflict
+	ErrInvalidAccessToken          = errors.New(
 		"postgres: invalid access token",
-	)
-
-	ErrAccessTokenAlreadyExists = errors.New(
-		"postgres: access token already exists",
-	)
-
-	ErrAccessTokenNotFound = errors.New(
-		"postgres: access token not found",
-	)
-
-	ErrAccessTokenRoomsUnavailable = errors.New(
-		"postgres: one or more rooms are unavailable",
 	)
 
 	ErrAccessTokenTransactionsUnsupported = errors.New(
 		"postgres: database does not support transactions",
-	)
-
-	ErrAccessTokenStateConflict = errors.New(
-		"postgres: access token state conflict",
 	)
 )
 
