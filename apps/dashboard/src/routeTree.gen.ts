@@ -12,13 +12,14 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MonitoringRouteImport } from './routes/monitoring'
-import { Route as OrganizationsRouteImport } from './routes/organizations'
 import { Route as ParticipantsRouteImport } from './routes/participants'
 import { Route as RoomsRouteImport } from './routes/rooms'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as AuthLoginRouteImport } from './routes/auth/login'
 import { Route as AuthLogoutRouteImport } from './routes/auth/logout'
 import { Route as DebugIndexRouteImport } from './routes/debug/index'
+import { Route as OrganizationsIndexRouteImport } from './routes/organizations/index'
+import { Route as OrganizationsOrganizationIdRouteImport } from './routes/organizations/$organizationId'
 import { Route as RecordingsIndexRouteImport } from './routes/recordings/index'
 import { Route as RecordingsRecordingIdRouteImport } from './routes/recordings/$recordingId'
 import { Route as ApiRecordingsRecordingIdAudioRouteImport } from './routes/api/recordings/$recordingId/audio'
@@ -36,11 +37,6 @@ const LoginRoute = LoginRouteImport.update({
 const MonitoringRoute = MonitoringRouteImport.update({
   id: '/monitoring',
   path: '/monitoring',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const OrganizationsRoute = OrganizationsRouteImport.update({
-  id: '/organizations',
-  path: '/organizations',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ParticipantsRoute = ParticipantsRouteImport.update({
@@ -73,6 +69,17 @@ const DebugIndexRoute = DebugIndexRouteImport.update({
   path: '/debug/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OrganizationsIndexRoute = OrganizationsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => OrganizationsRoute,
+} as any)
+const OrganizationsOrganizationIdRoute =
+  OrganizationsOrganizationIdRouteImport.update({
+    id: '/$organizationId',
+    path: '/$organizationId',
+    getParentRoute: () => OrganizationsRoute,
+  } as any)
 const RecordingsIndexRoute = RecordingsIndexRouteImport.update({
   id: '/recordings/',
   path: '/recordings/',
@@ -94,14 +101,15 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
-  '/organizations': typeof OrganizationsRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/auth/login': typeof AuthLoginRoute
   '/auth/logout': typeof AuthLogoutRoute
+  '/organizations/$organizationId': typeof OrganizationsOrganizationIdRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug/': typeof DebugIndexRoute
+  '/organizations/': typeof OrganizationsIndexRoute
   '/recordings/': typeof RecordingsIndexRoute
   '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
 }
@@ -109,14 +117,15 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
-  '/organizations': typeof OrganizationsRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/auth/login': typeof AuthLoginRoute
   '/auth/logout': typeof AuthLogoutRoute
+  '/organizations/$organizationId': typeof OrganizationsOrganizationIdRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug': typeof DebugIndexRoute
+  '/organizations': typeof OrganizationsIndexRoute
   '/recordings': typeof RecordingsIndexRoute
   '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
 }
@@ -125,14 +134,15 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
-  '/organizations': typeof OrganizationsRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/auth/login': typeof AuthLoginRoute
   '/auth/logout': typeof AuthLogoutRoute
+  '/organizations/$organizationId': typeof OrganizationsOrganizationIdRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug/': typeof DebugIndexRoute
+  '/organizations/': typeof OrganizationsIndexRoute
   '/recordings/': typeof RecordingsIndexRoute
   '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
 }
@@ -142,14 +152,15 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/monitoring'
-    | '/organizations'
     | '/participants'
     | '/rooms'
     | '/auth/callback'
     | '/auth/login'
     | '/auth/logout'
+    | '/organizations/$organizationId'
     | '/recordings/$recordingId'
     | '/debug/'
+    | '/organizations/'
     | '/recordings/'
     | '/api/recordings/$recordingId/audio'
   fileRoutesByTo: FileRoutesByTo
@@ -157,14 +168,15 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/monitoring'
-    | '/organizations'
     | '/participants'
     | '/rooms'
     | '/auth/callback'
     | '/auth/login'
     | '/auth/logout'
+    | '/organizations/$organizationId'
     | '/recordings/$recordingId'
     | '/debug'
+    | '/organizations'
     | '/recordings'
     | '/api/recordings/$recordingId/audio'
   id:
@@ -172,14 +184,15 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/monitoring'
-    | '/organizations'
     | '/participants'
     | '/rooms'
     | '/auth/callback'
     | '/auth/login'
     | '/auth/logout'
+    | '/organizations/$organizationId'
     | '/recordings/$recordingId'
     | '/debug/'
+    | '/organizations/'
     | '/recordings/'
     | '/api/recordings/$recordingId/audio'
   fileRoutesById: FileRoutesById
@@ -188,7 +201,6 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LoginRoute: typeof LoginRoute
   MonitoringRoute: typeof MonitoringRoute
-  OrganizationsRoute: typeof OrganizationsRoute
   ParticipantsRoute: typeof ParticipantsRoute
   RoomsRoute: typeof RoomsRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
@@ -221,13 +233,6 @@ declare module '@tanstack/react-router' {
       path: '/monitoring'
       fullPath: '/monitoring'
       preLoaderRoute: typeof MonitoringRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/organizations': {
-      id: '/organizations'
-      path: '/organizations'
-      fullPath: '/organizations'
-      preLoaderRoute: typeof OrganizationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/participants': {
@@ -272,6 +277,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DebugIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/organizations/': {
+      id: '/organizations/'
+      path: '/'
+      fullPath: '/organizations/'
+      preLoaderRoute: typeof OrganizationsIndexRouteImport
+      parentRoute: typeof OrganizationsRoute
+    }
+    '/organizations/$organizationId': {
+      id: '/organizations/$organizationId'
+      path: '/$organizationId'
+      fullPath: '/organizations/$organizationId'
+      preLoaderRoute: typeof OrganizationsOrganizationIdRouteImport
+      parentRoute: typeof OrganizationsRoute
+    }
     '/recordings/': {
       id: '/recordings/'
       path: '/recordings'
@@ -300,7 +319,6 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LoginRoute: LoginRoute,
   MonitoringRoute: MonitoringRoute,
-  OrganizationsRoute: OrganizationsRoute,
   ParticipantsRoute: ParticipantsRoute,
   RoomsRoute: RoomsRoute,
   AuthCallbackRoute: AuthCallbackRoute,
