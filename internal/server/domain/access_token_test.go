@@ -102,8 +102,7 @@ func TestNewAccessTokenRejectsInvalidInput(t *testing.T) {
 		12, 0, 0, 0,
 		time.UTC,
 	)
-
-	expiresAt := createdAt.Add(time.Hour)
+	invalidExpiresAt := createdAt.Add(-time.Second)
 	hash := AccessTokenHash(
 		sha256.Sum256([]byte("test-device-secret")),
 	)
@@ -211,7 +210,7 @@ func TestNewAccessTokenRejectsInvalidInput(t *testing.T) {
 			prefix:    "lptt_abcd1234",
 			createdBy: "admin-001",
 			created:   createdAt,
-			expires:   &expiresAt,
+			expires:   &invalidExpiresAt,
 			rooms:     []string{"room-001"},
 			want:      ErrInvalidTime,
 		},

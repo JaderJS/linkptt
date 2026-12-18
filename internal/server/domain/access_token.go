@@ -331,10 +331,13 @@ func (t *AccessToken) CanAccessRoom(
 		return false
 	}
 
-	index := sort.SearchStrings(t.roomIDs, roomID)
+	for _, allowedRoomID := range t.roomIDs {
+		if allowedRoomID == roomID {
+			return true
+		}
+	}
 
-	return index < len(t.roomIDs) &&
-		t.roomIDs[index] == roomID
+	return false
 }
 
 // MarkUsed registra a utilização de uma credencial ativa.
