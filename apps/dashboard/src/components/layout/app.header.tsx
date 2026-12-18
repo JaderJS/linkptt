@@ -11,6 +11,7 @@ const pageTitles: Record<string, string> = {
   '/participants': 'Participantes',
   '/monitoring': 'Monitoramento',
   '/recordings': 'Gravações',
+  '/organizations': 'Organizações',
 }
 
 export function AppHeader() {

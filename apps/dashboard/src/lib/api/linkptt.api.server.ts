@@ -1,6 +1,11 @@
 import type {
   RecordingResponse,
   RoomRecordingsResponse,
+  OrganizationResponse,
+  CreateOrganizationResponse,
+  AssignableOrganizationRole,
+  OrganizationMemberStatus,
+
 } from './linkptt.types'
 import { getDashboardAuthContext } from '../auth.server'
 
@@ -63,6 +68,15 @@ function getApiErrorMessage(
 
     case 'recording_audio_unavailable':
       return 'O áudio desta gravação ainda não está disponível.'
+
+    case 'organization_not_found':
+      return 'A organização solicitada não foi encontrada.'
+
+    case 'organization_forbidden':
+      return 'Você não possui permissão para realizar esta operação.'
+
+    case 'organization_member_not_found':
+      return 'O membro solicitado não foi encontrado.'
 
     default:
       return `Erro na API LinkPTT (HTTP ${status}).`
@@ -209,6 +223,122 @@ export function getRoomRecordingsFromApi({
 export function getRecordingFromApi(recordingId: string) {
   return request<RecordingResponse>(
     `/api/v1/recordings/${encodeURIComponent(recordingId)}`,
+  )
+}
+
+function organizationPath(organizationId: string) {
+  return `/api/v1/organizations/${encodeURIComponent(organizationId)}`
+}
+
+export function getOrganizationsFromApi() {
+  return request<OrganizationResponse[]>(
+    '/api/v1/organizations',
+  )
+}
+
+export function createOrganizationInApi(name: string) {
+  return request<CreateOrganizationResponse>(
+    '/api/v1/organizations',
+    {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    },
+  )
+}
+
+export function getOrganizationFromApi(organizationId: string) {
+  return request<OrganizationResponse>(
+    organizationPath(organizationId),
+  )
+}
+
+export function addOrganizationMemberInApi(
+  organizationId: string,
+  userId: string,
+  role: AssignableOrganizationRole,
+) {
+  return request<void>(
+    `${organizationPath(organizationId)}/members`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        user_id: userId,
+        role,
+      }),
+    },
+  )
+}
+
+export function changeOrganizationMemberRoleInApi(
+  organizationId: string,
+  userId: string,
+  role: AssignableOrganizationRole,
+) {
+  return request<void>(
+    `${organizationPath(organizationId)}/members/${encodeURIComponent(userId)}/role`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    },
+  )
+}
+
+export function setOrganizationMemberStatusInApi(
+  organizationId: string,
+  userId: string,
+  status: OrganizationMemberStatus,
+) {
+  return request<void>(
+    `${organizationPath(organizationId)}/members/${encodeURIComponent(userId)}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    },
+  )
+}
+
+export function removeOrganizationMemberInApi(
+  organizationId: string,
+  userId: string,
+) {
+  return request<void>(
+    `${organizationPath(organizationId)}/members/${encodeURIComponent(userId)}`,
+    {
+      method: 'DELETE',
+    },
+  )
+}
+
+export function transferOrganizationOwnershipInApi(
+  organizationId: string,
+  newOwnerUserId: string,
+) {
+  return request<void>(
+    `${organizationPath(organizationId)}/transfer-ownership`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        new_owner_user_id: newOwnerUserId,
+      }),
+    },
+  )
+}
+
+export function suspendOrganizationInApi(organizationId: string) {
+  return request<void>(
+    `${organizationPath(organizationId)}/suspend`,
+    {
+      method: 'POST',
+    },
+  )
+}
+
+export function reactivateOrganizationInApi(organizationId: string) {
+  return request<void>(
+    `${organizationPath(organizationId)}/reactivate`,
+    {
+      method: 'POST',
+    },
   )
 }
 

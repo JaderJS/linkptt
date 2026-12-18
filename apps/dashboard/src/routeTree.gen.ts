@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as MonitoringRouteImport } from './routes/monitoring'
+import { Route as OrganizationsRouteImport } from './routes/organizations'
 import { Route as ParticipantsRouteImport } from './routes/participants'
 import { Route as RoomsRouteImport } from './routes/rooms'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
@@ -35,6 +36,11 @@ const LoginRoute = LoginRouteImport.update({
 const MonitoringRoute = MonitoringRouteImport.update({
   id: '/monitoring',
   path: '/monitoring',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OrganizationsRoute = OrganizationsRouteImport.update({
+  id: '/organizations',
+  path: '/organizations',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ParticipantsRoute = ParticipantsRouteImport.update({
@@ -88,6 +94,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
+  '/organizations': typeof OrganizationsRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -102,6 +109,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
+  '/organizations': typeof OrganizationsRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -117,6 +125,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/monitoring': typeof MonitoringRoute
+  '/organizations': typeof OrganizationsRoute
   '/participants': typeof ParticipantsRoute
   '/rooms': typeof RoomsRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -133,6 +142,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/monitoring'
+    | '/organizations'
     | '/participants'
     | '/rooms'
     | '/auth/callback'
@@ -147,6 +157,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/monitoring'
+    | '/organizations'
     | '/participants'
     | '/rooms'
     | '/auth/callback'
@@ -161,6 +172,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/monitoring'
+    | '/organizations'
     | '/participants'
     | '/rooms'
     | '/auth/callback'
@@ -176,6 +188,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   LoginRoute: typeof LoginRoute
   MonitoringRoute: typeof MonitoringRoute
+  OrganizationsRoute: typeof OrganizationsRoute
   ParticipantsRoute: typeof ParticipantsRoute
   RoomsRoute: typeof RoomsRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
@@ -208,6 +221,13 @@ declare module '@tanstack/react-router' {
       path: '/monitoring'
       fullPath: '/monitoring'
       preLoaderRoute: typeof MonitoringRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/organizations': {
+      id: '/organizations'
+      path: '/organizations'
+      fullPath: '/organizations'
+      preLoaderRoute: typeof OrganizationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/participants': {
@@ -280,6 +300,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   LoginRoute: LoginRoute,
   MonitoringRoute: MonitoringRoute,
+  OrganizationsRoute: OrganizationsRoute,
   ParticipantsRoute: ParticipantsRoute,
   RoomsRoute: RoomsRoute,
   AuthCallbackRoute: AuthCallbackRoute,

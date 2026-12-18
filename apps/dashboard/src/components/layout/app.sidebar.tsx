@@ -7,6 +7,7 @@ import {
   Radio,
   RadioTower,
   Users,
+  Building2
 } from 'lucide-react'
 
 const navigation = [
@@ -34,6 +35,11 @@ const navigation = [
     title: 'Gravações',
     url: '/recordings',
     icon: AudioLines,
+  },
+  {
+    title: 'Organizações',
+    url: '/organizations',
+    icon: Building2,
   },
 ] as const
 

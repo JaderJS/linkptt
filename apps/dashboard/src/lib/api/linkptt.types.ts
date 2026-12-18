@@ -54,3 +54,40 @@ export type RoomRecordingsResponse = {
   limit: number
   offset: number
 }
+
+export type OrganizationStatus = 'active' | 'suspended'
+
+export type OrganizationRole =
+  | 'owner'
+  | 'admin'
+  | 'operator'
+  | 'viewer'
+
+export type AssignableOrganizationRole = Exclude<
+  OrganizationRole,
+  'owner'
+>
+
+export type OrganizationMemberStatus = 'active' | 'suspended'
+
+export type OrganizationMemberResponse = {
+  user_id: string
+  role: OrganizationRole
+  status: OrganizationMemberStatus
+  joined_at: string
+}
+
+export type OrganizationResponse = {
+  id: string
+  name: string
+  owner_user_id: string
+  status: OrganizationStatus
+  created_at: string
+  members: OrganizationMemberResponse[]
+}
+
+export type CreateOrganizationResponse = {
+  id: string
+  name: string
+  status: OrganizationStatus
+}
