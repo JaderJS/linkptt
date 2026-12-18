@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/JaderJS/linkptt/internal/server/application"
 	"github.com/JaderJS/linkptt/internal/server/domain"
+	"github.com/JaderJS/linkptt/internal/server/infrastructure/authn"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/eventbus"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/httpserver"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/identity"
@@ -67,6 +69,49 @@ func newControlTestClient(
 func newControlTestClientWithIdentity(
 	t *testing.T,
 	sessionIdentity application.Identity,
+	recordingServices ...RecordingLifecycle,
+) (
+	*coderws.Conn,
+	*memory.RoomRepository,
+	*eventbus.EventBus,
+	*eventbus.Subscription,
+	*httptest.Server,
+) {
+	return newControlTestClientWithOptions(
+		t,
+		&sessionIdentity,
+		nil,
+		nil,
+		recordingServices...,
+	)
+}
+
+func newControlTestClientWithRouter(
+	t *testing.T,
+	routerBuilder func(http.Handler) (http.Handler, error),
+	headers http.Header,
+	recordingServices ...RecordingLifecycle,
+) (
+	*coderws.Conn,
+	*memory.RoomRepository,
+	*eventbus.EventBus,
+	*eventbus.Subscription,
+	*httptest.Server,
+) {
+	return newControlTestClientWithOptions(
+		t,
+		nil,
+		routerBuilder,
+		headers,
+		recordingServices...,
+	)
+}
+
+func newControlTestClientWithOptions(
+	t *testing.T,
+	sessionIdentity *application.Identity,
+	routerBuilder func(http.Handler) (http.Handler, error),
+	headers http.Header,
 	recordingServices ...RecordingLifecycle,
 ) (
 	*coderws.Conn,
@@ -192,13 +237,17 @@ func newControlTestClientWithIdentity(
 			sessionCtx context.Context,
 			connection *Connection,
 		) error {
-			identityCtx := application.WithIdentity(
-				sessionCtx,
-				sessionIdentity,
-			)
+			// Os testes antigos fornecem uma identidade diretamente.
+			// O teste autenticado recebe a identidade do middleware.
+			if sessionIdentity != nil {
+				sessionCtx = application.WithIdentity(
+					sessionCtx,
+					*sessionIdentity,
+				)
+			}
 
 			return controlHandler.Serve(
-				identityCtx,
+				sessionCtx,
 				connection,
 			)
 		},
@@ -213,9 +262,19 @@ func newControlTestClientWithIdentity(
 		t.Fatal(err)
 	}
 
-	server := httptest.NewServer(
-		httpserver.NewRouterWithWebSocket(nil, gateway),
+	var handler http.Handler = httpserver.NewRouterWithWebSocket(
+		nil,
+		gateway,
 	)
+
+	if routerBuilder != nil {
+		handler, err = routerBuilder(gateway)
+		if err != nil {
+			t.Fatalf("build test HTTP router: %v", err)
+		}
+	}
+
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
@@ -226,7 +285,19 @@ func newControlTestClientWithIdentity(
 	)
 	defer cancel()
 
-	client, _, err := coderws.Dial(dialCtx, wsURL+"/ws", nil)
+	var dialOptions *coderws.DialOptions
+
+	if headers != nil {
+		dialOptions = &coderws.DialOptions{
+			HTTPHeader: headers,
+		}
+	}
+
+	client, _, err := coderws.Dial(
+		dialCtx,
+		wsURL+"/ws",
+		dialOptions,
+	)
 	if err != nil {
 		t.Fatalf("Dial() error = %v", err)
 	}
@@ -1729,5 +1800,329 @@ func TestControlHandlerRejectsJoinOutsideCredentialScope(
 			"participants = %d, want 0",
 			len(participants),
 		)
+	}
+}
+
+type revocationIntegrationVerifier struct{}
+
+func (revocationIntegrationVerifier) Verify(
+	_ context.Context,
+	rawToken string,
+) (*authn.Principal, error) {
+	if rawToken != "admin-jwt" {
+		return nil, errors.New("invalid test JWT")
+	}
+
+	return &authn.Principal{
+		Subject: "admin-001",
+	}, nil
+}
+
+type revocationIntegrationDeviceAuthenticator struct{}
+
+func (revocationIntegrationDeviceAuthenticator) Execute(
+	_ context.Context,
+	command application.AuthenticateAccessTokenCommand,
+) (application.AuthenticateAccessTokenResult, error) {
+	if command.Token != "lptt_integration-secret" {
+		return application.AuthenticateAccessTokenResult{},
+			application.ErrInvalidAccessTokenCredential
+	}
+
+	return application.AuthenticateAccessTokenResult{
+		TokenID: "device-token-001",
+		UserID:  "terminal-user-001",
+		RoomIDs: []string{"room-test-001"},
+	}, nil
+}
+
+type revocationIntegrationTokenCreator struct{}
+
+func (revocationIntegrationTokenCreator) Execute(
+	context.Context,
+	application.CreateAccessTokenCommand,
+) (application.CreateAccessTokenResult, error) {
+	return application.CreateAccessTokenResult{}, nil
+}
+
+type revocationIntegrationTokenLister struct{}
+
+func (revocationIntegrationTokenLister) Execute(
+	_ context.Context,
+	command application.ListAccessTokensCommand,
+) (application.ListAccessTokensResult, error) {
+	return application.ListAccessTokensResult{
+		UserID: command.UserID,
+		Tokens: []application.AccessTokenListItem{},
+	}, nil
+}
+
+type revocationIntegrationTokenRevoker struct{}
+
+func (revocationIntegrationTokenRevoker) Execute(
+	_ context.Context,
+	command application.RevokeAccessTokenCommand,
+) (application.RevokeAccessTokenResult, error) {
+	if command.TokenID != "device-token-001" {
+		return application.RevokeAccessTokenResult{},
+			application.ErrAccessTokenNotFound
+	}
+
+	return application.RevokeAccessTokenResult{
+		TokenID: command.TokenID,
+	}, nil
+}
+
+func TestAccessTokenRevocationClosesWebSocketAndCleansRoom(
+	t *testing.T,
+) {
+	registry := httpserver.NewAccessTokenSessionRegistry()
+
+	tokenLister := revocationIntegrationTokenLister{}
+
+	routerBuilder := func(
+		gateway http.Handler,
+	) (http.Handler, error) {
+		accessTokenHandler, err := httpserver.NewAccessTokenHandler(
+			revocationIntegrationTokenCreator{},
+			tokenLister,
+			revocationIntegrationTokenRevoker{},
+			registry,
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		return httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenAuthentication(
+			nil,
+			gateway,
+			revocationIntegrationVerifier{},
+			revocationIntegrationDeviceAuthenticator{},
+			tokenLister,
+			registry,
+			nil,
+			nil,
+			accessTokenHandler,
+			[]string{"admin-001"},
+		)
+	}
+
+	wsHeaders := make(http.Header)
+	wsHeaders.Set(
+		"Authorization",
+		"Bearer lptt_integration-secret",
+	)
+
+	recorder := newRecordingLifecycleSpy()
+
+	client, repository, _, _, server := newControlTestClientWithRouter(
+		t,
+		routerBuilder,
+		wsHeaders,
+		recorder,
+	)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	// 1. O terminal entra na sala.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomJoin,
+		"integration-join",
+		protocol.RoomJoinRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	joined := readTestControl(t, ctx, client)
+
+	if joined.Type != protocol.ControlTypeRoomJoined {
+		t.Fatalf(
+			"expected room.joined, got %s",
+			joined.Type,
+		)
+	}
+
+	var joinedPayload protocol.RoomJoined
+
+	if err := joined.DecodePayload(&joinedPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. O terminal solicita o floor.
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypePTTRequest,
+		"integration-ptt",
+		protocol.PTTRequest{
+			RoomID: "room-test-001",
+		},
+	)
+
+	granted := readTestControl(t, ctx, client)
+
+	if granted.Type != protocol.ControlTypePTTGranted {
+		t.Fatalf(
+			"expected ptt.granted, got %s",
+			granted.Type,
+		)
+	}
+
+	var grantedPayload protocol.PTTGranted
+
+	if err := granted.DecodePayload(&grantedPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Confirma que o participante realmente existe antes da revogação.
+	room, err := repository.FindByID(
+		ctx,
+		"room-test-001",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if room == nil {
+		t.Fatal("test room not found")
+	}
+
+	if len(room.Participants()) != 1 {
+		t.Fatalf(
+			"participants before revoke = %d, want 1",
+			len(room.Participants()),
+		)
+	}
+
+	// 4. O administrador revoga o token pela API HTTP.
+	revokeRequest, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodDelete,
+		server.URL+"/api/v1/access-tokens/device-token-001",
+		nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	revokeRequest.Header.Set(
+		"Authorization",
+		"Bearer admin-jwt",
+	)
+
+	revokeResponse, err := http.DefaultClient.Do(revokeRequest)
+	if err != nil {
+		t.Fatalf("revoke HTTP request: %v", err)
+	}
+	defer revokeResponse.Body.Close()
+
+	if revokeResponse.StatusCode != http.StatusNoContent {
+		t.Fatalf(
+			"revoke status = %d, want %d",
+			revokeResponse.StatusCode,
+			http.StatusNoContent,
+		)
+	}
+
+	// 5. O WebSocket deve ser encerrado pelo servidor.
+	_, _, readErr := client.Read(ctx)
+
+	if readErr == nil {
+		t.Fatal("WebSocket remained open after token revocation")
+	}
+
+	var closeErr coderws.CloseError
+
+	if !errors.As(readErr, &closeErr) {
+		t.Fatalf(
+			"expected WebSocket close error, got %v",
+			readErr,
+		)
+	}
+
+	if closeErr.Code != coderws.StatusNormalClosure {
+		t.Errorf(
+			"WebSocket close code = %v, want normal closure",
+			closeErr.Code,
+		)
+	}
+
+	// 6. Aguarda o cleanup do ControlHandler.
+	deadline := time.Now().Add(2 * time.Second)
+
+	for {
+		room, err = repository.FindByID(
+			context.Background(),
+			"room-test-001",
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if room == nil {
+			t.Fatal("room disappeared during session cleanup")
+		}
+
+		if len(room.Participants()) == 0 {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf(
+				"participant was not removed; remaining=%v",
+				room.Participants(),
+			)
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// O participante também deve ter liberado o floor.
+	fixedTime := time.Date(
+		2026, 12, 3, 12, 0, 0, 0, time.UTC,
+	)
+
+	if _, active := room.CurrentFloor(fixedTime); active {
+		t.Fatal("floor remained active after session revocation")
+	}
+
+	// 7. A gravação deve ser finalizada como desconexão.
+	select {
+	case <-recorder.finished:
+	case <-ctx.Done():
+		t.Fatal("recording was not finalized after token revocation")
+	}
+
+	_, finishes := recorder.snapshot()
+
+	if len(finishes) != 1 {
+		t.Fatalf(
+			"recording finishes = %d, want 1",
+			len(finishes),
+		)
+	}
+
+	if finishes[0].Reason != domain.RecordingEndDisconnected {
+		t.Fatalf(
+			"recording finish reason = %s, want %s",
+			finishes[0].Reason,
+			domain.RecordingEndDisconnected,
+		)
+	}
+
+	if finishes[0].ParticipantID != joinedPayload.ParticipantID {
+		t.Fatal("recording was finalized for an unexpected participant")
+	}
+
+	if finishes[0].LeaseID != grantedPayload.LeaseID {
+		t.Fatal("recording was finalized for an unexpected lease")
 	}
 }
