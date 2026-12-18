@@ -196,10 +196,12 @@ func run() error {
 		)
 	}
 
-	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokens(
+	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenAuthentication(
 		roomHandler,
 		websocketGateway,
 		accessTokenVerifier,
+		deps.authenticateAccessToken,
+		deps.listAccessTokens,
 		organizationHandler,
 		organizationManagementHandler,
 		accessTokenHandler,

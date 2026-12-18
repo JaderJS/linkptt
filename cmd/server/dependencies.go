@@ -33,10 +33,11 @@ type serverDependencies struct {
 	requestFloor *application.RequestFloor
 	releaseFloor *application.ReleaseFloor
 
-	accessTokens      *postgresinfra.AccessTokenRepository
-	createAccessToken *application.CreateAccessToken
-	listAccessTokens  *application.ListAccessTokens
-	revokeAccessToken *application.RevokeAccessToken
+	accessTokens            *postgresinfra.AccessTokenRepository
+	createAccessToken       *application.CreateAccessToken
+	listAccessTokens        *application.ListAccessTokens
+	revokeAccessToken       *application.RevokeAccessToken
+	authenticateAccessToken *application.AuthenticateAccessToken
 
 	createRoom  *application.CreateRoom
 	archiveRoom *application.ArchiveRoom
@@ -147,6 +148,19 @@ func newServerDependencies() (serverDependencies, error) {
 		pool.Close()
 		return serverDependencies{}, fmt.Errorf(
 			"initialize list access tokens: %w",
+			err,
+		)
+	}
+
+	authenticateAccessToken, err := application.NewAuthenticateAccessToken(
+		accessTokens,
+		accessTokens,
+		systemClock,
+	)
+	if err != nil {
+		pool.Close()
+		return serverDependencies{}, fmt.Errorf(
+			"initialize authenticate access token: %w",
 			err,
 		)
 	}
@@ -470,10 +484,11 @@ func newServerDependencies() (serverDependencies, error) {
 		releaseFloor: releaseFloor,
 		renewFloor:   renewFloor,
 
-		accessTokens:      accessTokens,
-		createAccessToken: createAccessToken,
-		listAccessTokens:  listAccessTokens,
-		revokeAccessToken: revokeAccessToken,
+		accessTokens:            accessTokens,
+		createAccessToken:       createAccessToken,
+		listAccessTokens:        listAccessTokens,
+		revokeAccessToken:       revokeAccessToken,
+		authenticateAccessToken: authenticateAccessToken,
 
 		authorizeAudio: authorizeAudio,
 
