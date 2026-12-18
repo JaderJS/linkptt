@@ -3,6 +3,7 @@ import { createServerFn } from '@tanstack/react-start'
 import type {
   AssignableOrganizationRole,
   OrganizationMemberStatus,
+  CreateAccessTokenInput,
 } from './linkptt.types'
 
 import {
@@ -22,6 +23,9 @@ import {
   transferOrganizationOwnershipInApi,
   suspendOrganizationInApi,
   reactivateOrganizationInApi,
+  getAccessTokensFromApi,
+  createAccessTokenInApi,
+  revokeAccessTokenInApi,
 } from './linkptt.api.server'
 
 export const getHealth = createServerFn({
@@ -323,4 +327,104 @@ export const reactivateOrganization = createServerFn({
     await reactivateOrganizationInApi(data.organizationId)
 
     return { success: true as const }
+  })
+function validateAccessTokenInput(
+  input: CreateAccessTokenInput,
+): CreateAccessTokenInput {
+  const userId = validateUserId(input.userId)
+  const name = input.name.trim()
+
+  if (!name || name.length > 120) {
+    throw new Error('O nome do dispositivo deve ter entre 1 e 120 caracteres.')
+  }
+
+  if (
+    !Array.isArray(input.roomIds) ||
+    input.roomIds.length === 0
+  ) {
+    throw new Error('Selecione pelo menos uma sala.')
+  }
+
+  const roomIds = input.roomIds.map((roomId) => {
+    const value = roomId.trim()
+
+    if (!value || value.length > 128) {
+      throw new Error('Identificador de sala inválido.')
+    }
+
+    return value
+  })
+
+  if (new Set(roomIds).size !== roomIds.length) {
+    throw new Error('Uma sala foi selecionada mais de uma vez.')
+  }
+
+  let expiresAt: string | undefined
+
+  if (input.expiresAt) {
+    const parsed = new Date(input.expiresAt)
+
+    if (!Number.isFinite(parsed.getTime())) {
+      throw new Error('Data de expiração inválida.')
+    }
+
+    if (parsed.getTime() <= Date.now()) {
+      throw new Error('A expiração precisa estar no futuro.')
+    }
+
+    expiresAt = parsed.toISOString()
+  }
+
+  return {
+    userId,
+    name,
+    roomIds,
+    ...(expiresAt ? { expiresAt } : {}),
+  }
+}
+
+export const getAccessTokens = createServerFn({
+  method: 'GET',
+})
+  .validator((data: { userId: string }) => ({
+    userId: validateUserId(data.userId),
+  }))
+  .handler(async ({ data }) => {
+    return getAccessTokensFromApi(data.userId)
+  })
+
+export const createAccessToken = createServerFn({
+  method: 'POST',
+})
+  .validator(validateAccessTokenInput)
+  .handler(async ({ data }) => {
+    return createAccessTokenInApi(data)
+  })
+
+export const revokeAccessToken = createServerFn({
+  method: 'POST',
+})
+  .validator((data: {
+    tokenId: string
+    userId: string
+  }) => {
+    const tokenId = data.tokenId.trim()
+
+    if (!tokenId || tokenId.length > 128) {
+      throw new Error('Identificador de credencial inválido.')
+    }
+
+    return {
+      tokenId,
+      userId: validateUserId(data.userId),
+    }
+  })
+  .handler(async ({ data }) => {
+    await revokeAccessTokenInApi(data.tokenId)
+
+    return {
+      success: true as const,
+      tokenId: data.tokenId,
+      userId: data.userId,
+    }
   })

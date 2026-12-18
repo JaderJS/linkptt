@@ -50,11 +50,17 @@ const getIdentityConfig = (): IdentityConfig => {
   const resourceURL = new URL(env.LINKPTT_IDENTITY_RESOURCE)
   const redirectURL = new URL(env.LINKPTT_IDENTITY_REDIRECT_URI)
 
-  if (env.NODE_ENV === "PRODUCTION" &&
-    issuerURL.protocol !== "https:" &&
-    resourceURL.protocol !== "https:" &&
-    redirectURL.protocol !== "https:") {
-    throw new Error("Identity, resource and redirect URI must use HTTPS in production",)
+  if (
+    env.NODE_ENV === "PRODUCTION" &&
+    (
+      issuerURL.protocol !== "https:" ||
+      resourceURL.protocol !== "https:" ||
+      redirectURL.protocol !== "https:"
+    )
+  ) {
+    throw new Error(
+      "Identity, resource and redirect URI must use HTTPS in production",
+    )
   }
 
   if (

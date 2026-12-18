@@ -18,6 +18,7 @@ import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as AuthLoginRouteImport } from './routes/auth/login'
 import { Route as AuthLogoutRouteImport } from './routes/auth/logout'
 import { Route as DebugIndexRouteImport } from './routes/debug/index'
+import { Route as DevicesIndexRouteImport } from './routes/devices/index'
 import { Route as OrganizationsIndexRouteImport } from './routes/organizations/index'
 import { Route as OrganizationsOrganizationIdRouteImport } from './routes/organizations/$organizationId'
 import { Route as RecordingsIndexRouteImport } from './routes/recordings/index'
@@ -69,6 +70,11 @@ const DebugIndexRoute = DebugIndexRouteImport.update({
   path: '/debug/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DevicesIndexRoute = DevicesIndexRouteImport.update({
+  id: '/devices/',
+  path: '/devices/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OrganizationsIndexRoute = OrganizationsIndexRouteImport.update({
   id: '/organizations/',
   path: '/organizations/',
@@ -109,6 +115,7 @@ export interface FileRoutesByFullPath {
   '/organizations/$organizationId': typeof OrganizationsOrganizationIdRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug/': typeof DebugIndexRoute
+  '/devices/': typeof DevicesIndexRoute
   '/organizations/': typeof OrganizationsIndexRoute
   '/recordings/': typeof RecordingsIndexRoute
   '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
@@ -125,6 +132,7 @@ export interface FileRoutesByTo {
   '/organizations/$organizationId': typeof OrganizationsOrganizationIdRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug': typeof DebugIndexRoute
+  '/devices': typeof DevicesIndexRoute
   '/organizations': typeof OrganizationsIndexRoute
   '/recordings': typeof RecordingsIndexRoute
   '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
@@ -142,6 +150,7 @@ export interface FileRoutesById {
   '/organizations/$organizationId': typeof OrganizationsOrganizationIdRoute
   '/recordings/$recordingId': typeof RecordingsRecordingIdRoute
   '/debug/': typeof DebugIndexRoute
+  '/devices/': typeof DevicesIndexRoute
   '/organizations/': typeof OrganizationsIndexRoute
   '/recordings/': typeof RecordingsIndexRoute
   '/api/recordings/$recordingId/audio': typeof ApiRecordingsRecordingIdAudioRoute
@@ -160,6 +169,7 @@ export interface FileRouteTypes {
     | '/organizations/$organizationId'
     | '/recordings/$recordingId'
     | '/debug/'
+    | '/devices/'
     | '/organizations/'
     | '/recordings/'
     | '/api/recordings/$recordingId/audio'
@@ -176,6 +186,7 @@ export interface FileRouteTypes {
     | '/organizations/$organizationId'
     | '/recordings/$recordingId'
     | '/debug'
+    | '/devices'
     | '/organizations'
     | '/recordings'
     | '/api/recordings/$recordingId/audio'
@@ -192,6 +203,7 @@ export interface FileRouteTypes {
     | '/organizations/$organizationId'
     | '/recordings/$recordingId'
     | '/debug/'
+    | '/devices/'
     | '/organizations/'
     | '/recordings/'
     | '/api/recordings/$recordingId/audio'
@@ -209,6 +221,7 @@ export interface RootRouteChildren {
   OrganizationsOrganizationIdRoute: typeof OrganizationsOrganizationIdRoute
   RecordingsRecordingIdRoute: typeof RecordingsRecordingIdRoute
   DebugIndexRoute: typeof DebugIndexRoute
+  DevicesIndexRoute: typeof DevicesIndexRoute
   OrganizationsIndexRoute: typeof OrganizationsIndexRoute
   RecordingsIndexRoute: typeof RecordingsIndexRoute
   ApiRecordingsRecordingIdAudioRoute: typeof ApiRecordingsRecordingIdAudioRoute
@@ -279,6 +292,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DebugIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/devices/': {
+      id: '/devices/'
+      path: '/devices'
+      fullPath: '/devices/'
+      preLoaderRoute: typeof DevicesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/organizations/': {
       id: '/organizations/'
       path: '/organizations'
@@ -329,6 +349,7 @@ const rootRouteChildren: RootRouteChildren = {
   OrganizationsOrganizationIdRoute: OrganizationsOrganizationIdRoute,
   RecordingsRecordingIdRoute: RecordingsRecordingIdRoute,
   DebugIndexRoute: DebugIndexRoute,
+  DevicesIndexRoute: DevicesIndexRoute,
   OrganizationsIndexRoute: OrganizationsIndexRoute,
   RecordingsIndexRoute: RecordingsIndexRoute,
   ApiRecordingsRecordingIdAudioRoute: ApiRecordingsRecordingIdAudioRoute,

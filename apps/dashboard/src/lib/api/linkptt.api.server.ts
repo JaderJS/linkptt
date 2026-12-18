@@ -5,7 +5,9 @@ import type {
   CreateOrganizationResponse,
   AssignableOrganizationRole,
   OrganizationMemberStatus,
-
+  AccessTokenListResponse,
+  CreateAccessTokenInput,
+  CreateAccessTokenResponse,
 } from './linkptt.types'
 import { getDashboardAuthContext } from '../auth.server'
 
@@ -48,6 +50,17 @@ function getApiErrorMessage(
   code?: string,
 ): string {
   switch (code) {
+    case 'administrator_required':
+      return 'Esta área está disponível somente para administradores do LinkPTT.'
+
+    case 'access_token_not_found':
+      return 'A credencial solicitada não foi encontrada.'
+
+    case 'access_token_conflict':
+      return 'A credencial não pôde ser alterada devido a um conflito.'
+
+    case 'access_token_rooms_unavailable':
+      return 'Uma ou mais salas selecionadas não estão disponíveis.'
     case 'room_not_found':
       return 'A sala solicitada não foi encontrada.'
 
@@ -451,4 +464,36 @@ export async function proxyRecordingAudioFromApi(
     status: upstream.status,
     headers: responseHeaders,
   })
+}
+
+export function getAccessTokensFromApi(userId: string) {
+  return request<AccessTokenListResponse>(
+    `/api/v1/users/${encodeURIComponent(userId)}/access-tokens`,
+  )
+}
+
+export function createAccessTokenInApi(
+  input: CreateAccessTokenInput,
+) {
+  return request<CreateAccessTokenResponse>(
+    '/api/v1/access-tokens',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        user_id: input.userId,
+        name: input.name,
+        room_ids: input.roomIds,
+        expires_at: input.expiresAt ?? null,
+      }),
+    },
+  )
+}
+
+export function revokeAccessTokenInApi(tokenId: string) {
+  return request<void>(
+    `/api/v1/access-tokens/${encodeURIComponent(tokenId)}`,
+    {
+      method: 'DELETE',
+    },
+  )
 }

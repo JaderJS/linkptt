@@ -9,6 +9,13 @@ export const KEYS = {
     detail: (organizationId: string) => [...KEYS.organizations.all, 'detail', organizationId]
   } as const,
 
+  accessTokens: {
+    all: ['access-tokens'] as const,
+
+    byUser: (userId: string) =>
+      [...KEYS.accessTokens.all, 'user', userId] as const,
+  } as const,
+
   health: ['health'] as const,
 
   rooms: {

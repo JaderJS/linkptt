@@ -7,6 +7,7 @@ import {
   Radio,
   RadioTower,
   Users,
+  KeyRound,
   Building2
 } from 'lucide-react'
 
@@ -30,6 +31,11 @@ const navigation = [
     title: 'Monitoramento',
     url: '/monitoring',
     icon: Activity,
+  },
+  {
+    title: 'Dispositivos',
+    url: '/devices',
+    icon: KeyRound,
   },
   {
     title: 'Gravações',

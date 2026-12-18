@@ -10,7 +10,10 @@ export type FloorResponse = {
 
 export type RoomResponse = {
   id: string
-  status: 'open' | 'closed'
+  name: string
+  description: string
+  status: 'open' | 'closed' | 'archived'
+  archived_at?: string
   participants: string[]
   floor?: FloorResponse
 }
@@ -90,4 +93,41 @@ export type CreateOrganizationResponse = {
   id: string
   name: string
   status: OrganizationStatus
+}
+
+export type AccessTokenListItem = {
+  id: string
+  user_id: string
+  name: string
+  token_prefix: string
+  created_by_user_id: string
+  created_at: string
+  expires_at?: string
+  revoked_at?: string
+  last_used_at?: string
+  room_ids: string[]
+  active: boolean
+}
+
+export type AccessTokenListResponse = {
+  user_id: string
+  tokens: AccessTokenListItem[]
+}
+
+export type CreateAccessTokenResponse = {
+  id: string
+  user_id: string
+  name: string
+  token: string
+  token_prefix: string
+  created_at: string
+  expires_at?: string
+  room_ids: string[]
+}
+
+export type CreateAccessTokenInput = {
+  userId: string
+  name: string
+  roomIds: string[]
+  expiresAt?: string
 }
