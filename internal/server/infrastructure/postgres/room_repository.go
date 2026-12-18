@@ -10,6 +10,7 @@ import (
 	"github.com/JaderJS/linkptt/internal/server/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 var (
@@ -20,6 +21,7 @@ var (
 	ErrRoomNotFound         = errors.New("postgres: room not found")
 	ErrRoomIdentityMismatch = errors.New("postgres: room identity mismatch")
 	ErrRoomNotClosed        = errors.New("postgres: room is not closed")
+	ErrRoomNotArchived      = errors.New("postgres: room is not archived")
 )
 
 // DBTX representa as operações de banco necessárias ao repositório.
@@ -99,8 +101,10 @@ func (r *RoomRepository) Create(
 
 	_, err := r.db.Exec(
 		ctx,
-		`INSERT INTO rooms (id) VALUES ($1)`,
+		`INSERT INTO rooms (id, name, description) VALUES ($1, $2, $3)`,
 		roomID,
+		room.Name(),
+		room.Description(),
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -138,13 +142,18 @@ func (r *RoomRepository) FindByID(
 		return room, nil
 	}
 
-	var persistedID string
+	var (
+		persistedID string
+		name        string
+		description string
+		archivedAt  pgtype.Timestamptz
+	)
 
 	err := r.db.QueryRow(
 		ctx,
-		`SELECT id FROM rooms WHERE id = $1`,
+		`SELECT id, name, description, archived_at FROM rooms WHERE id = $1`,
 		roomID,
-	).Scan(&persistedID)
+	).Scan(&persistedID, &name, &description, &archivedAt)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %s", ErrRoomNotFound, roomID)
@@ -156,13 +165,14 @@ func (r *RoomRepository) FindByID(
 
 	// Reconstrói somente o estado persistente.
 	// Participantes e floor lease começam vazios.
-	room, err := domain.NewRoom(persistedID)
+	room, err := rebuildRoom(
+		persistedID,
+		name,
+		description,
+		archivedAt,
+	)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"postgres: rebuild room %q: %w",
-			persistedID,
-			err,
-		)
+		return nil, err
 	}
 
 	r.rooms[persistedID] = room
@@ -234,7 +244,7 @@ func (r *RoomRepository) FindAll(
 
 	rows, err := r.db.Query(
 		ctx,
-		`SELECT id FROM rooms ORDER BY id`,
+		`SELECT id, name, description, archived_at FROM rooms ORDER BY id`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list rooms: %w", err)
@@ -248,11 +258,21 @@ func (r *RoomRepository) FindAll(
 			return nil, err
 		}
 
-		var roomID string
+		var (
+			roomID      string
+			name        string
+			description string
+			archivedAt  pgtype.Timestamptz
+		)
 
-		if err := rows.Scan(&roomID); err != nil {
+		if err := rows.Scan(
+			&roomID,
+			&name,
+			&description,
+			&archivedAt,
+		); err != nil {
 			return nil, fmt.Errorf(
-				"postgres: scan room identifier: %w",
+				"postgres: scan room: %w",
 				err,
 			)
 		}
@@ -260,13 +280,14 @@ func (r *RoomRepository) FindAll(
 		room, exists := r.rooms[roomID]
 
 		if !exists {
-			room, err = domain.NewRoom(roomID)
+			room, err = rebuildRoom(
+				roomID,
+				name,
+				description,
+				archivedAt,
+			)
 			if err != nil {
-				return nil, fmt.Errorf(
-					"postgres: rebuild room %q: %w",
-					roomID,
-					err,
-				)
+				return nil, err
 			}
 
 			r.rooms[roomID] = room
@@ -280,4 +301,87 @@ func (r *RoomRepository) FindAll(
 	}
 
 	return rooms, nil
+}
+
+func (r *RoomRepository) PersistArchive(
+	ctx context.Context,
+	roomID string,
+	expected *domain.Room,
+) error {
+	if err := validateRoomRepositoryContext(ctx); err != nil {
+		return err
+	}
+
+	roomID = strings.TrimSpace(roomID)
+
+	if roomID == "" || expected == nil || expected.ID() != roomID {
+		return ErrInvalidRoom
+	}
+
+	archivedAt := expected.ArchivedAt()
+	if archivedAt == nil {
+		return ErrRoomNotArchived
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	current, exists := r.rooms[roomID]
+	if !exists {
+		return fmt.Errorf("%w: %s", ErrRoomNotFound, roomID)
+	}
+
+	if current != expected {
+		return ErrRoomIdentityMismatch
+	}
+
+	tag, err := r.db.Exec(
+		ctx,
+		`UPDATE rooms
+		 SET archived_at = COALESCE(archived_at, $2)
+		 WHERE id = $1`,
+		roomID,
+		*archivedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("postgres: archive room %q: %w", roomID, err)
+	}
+
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: %s", ErrRoomNotFound, roomID)
+	}
+
+	return nil
+}
+
+func rebuildRoom(
+	id string,
+	name string,
+	description string,
+	archivedAt pgtype.Timestamptz,
+) (*domain.Room, error) {
+	room, err := domain.NewRoomWithMetadata(
+		id,
+		name,
+		description,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"postgres: rebuild room %q: %w",
+			id,
+			err,
+		)
+	}
+
+	if archivedAt.Valid {
+		if err := room.Archive(archivedAt.Time); err != nil {
+			return nil, fmt.Errorf(
+				"postgres: restore room archive %q: %w",
+				id,
+				err,
+			)
+		}
+	}
+
+	return room, nil
 }

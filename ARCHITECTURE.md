@@ -60,7 +60,7 @@ O servidor valida participação, sala e concessão antes de encaminhar o pacote
 - Edição de metadados de sala (nome e descrição), arquivamento lógico e descoberta de salas permitidas por usuário/dispositivo.
 - Tokens opacos de dispositivo com escopo de uma ou mais salas, expiração e revogação imediata.
 - Autorização de cada operação WebSocket, mídia e gravação pelo escopo do token ou pelas permissões do usuário.
-- Filtragem das gravações por usuário e salas autorizadas.
+- Autorização de gravações pelo escopo de salas permitido, sem restringir a autoria da transmissão.
 - Persistência de participantes, conexões, sessões e floor leases.
 - Histórico geral de eventos e auditoria administrativa completa.
 - Cluster distribuído, balanceamento de salas entre processos e coordenação distribuída de floor control.
@@ -82,7 +82,9 @@ Política inicial proposta para salas:
 
 - Para um usuário TS autenticado pelo Identity, as salas disponíveis serão a união das salas associadas aos tokens ativos vinculados ao seu `user_id`.
 - Para um terminal Go, serão permitidas somente as salas vinculadas ao token específico apresentado na conexão.
-- Revogar um token remove a concessão daquele token. Se outro token ativo do mesmo usuário conceder a mesma sala, a identidade humana ainda poderá continuar acessando essa sala.
+- **Gravações:** qualquer usuário ou terminal que tenha acesso a uma sala poderá listar, consultar, reproduzir e baixar todas as gravações daquela sala, independentemente de quem realizou a transmissão. A permissão é determinada pela sala autorizada, não pelo `user_id` que consta na gravação.
+- O `user_id` persistido na gravação identifica o autor da transmissão para auditoria, histórico e identificação do participante; não é um filtro de propriedade nem limita a reprodução.
+- Revogar um token remove a concessão daquele token. Se outro token ativo do mesmo usuário conceder a mesma sala, a identidade humana ainda poderá continuar acessando a sala e suas gravações.
 - A autorização será verificada no servidor. Conhecer ou enviar um `room_id` não constitui prova de permissão.
 
 ---
@@ -163,7 +165,7 @@ O repositório PostgreSQL mantém um cache de agregados `Room` no processo para 
 
 **Consequência importante:** após reiniciar o servidor, os IDs das salas continuam no banco, mas os agregados são reconstruídos sem participantes e sem floor lease. Participantes, conexões, leases, inscrições de eventos e roteamento de áudio não são restaurados do PostgreSQL.
 
-Os metadados das gravações concluídas continuam disponíveis desde que o banco e os arquivos de áudio sejam preservados. O `user_id` já é persistido nos metadados, mas os endpoints de gravação ainda precisam aplicar filtros de propriedade e autorização por sala.
+Os metadados das gravações concluídas continuam disponíveis desde que o banco e os arquivos de áudio sejam preservados. O `user_id` já é persistido nos metadados e identifica quem transmitiu. Os endpoints ainda precisam verificar se o solicitante possui acesso à sala da gravação; não haverá filtro de propriedade por autor.
 
 As tabelas de organizações e membros também são persistidas. Elas permanecem ativas e não serão removidas pela simplificação proposta para salas e tokens.
 
@@ -791,7 +793,7 @@ Não introduzir uma hierarquia paralela de papéis de organização para control
 - `AudioHub`: registra conexões por sala e encaminha aos participantes da mesma sala, exceto o remetente.
 - `EventBus`: distribui eventos de domínio por sala para os assinantes daquela sala.
 - `RoomHandler`: expõe endpoints HTTP de salas. Atualmente cria, lista, consulta e encerra/remove salas vazias; edição de metadados e autorização administrativa global ainda não existem.
-- `RecordingHandler`: expõe endpoints HTTP autenticados para listagem, metadados e áudio de gravações; filtros por proprietário e escopo de salas ainda precisam ser aplicados.
+- `RecordingHandler`: expõe endpoints HTTP autenticados para listagem, metadados e áudio de gravações; ainda precisa aplicar autorização pelo escopo da sala. Não deve filtrar gravações pelo autor (`user_id`).
 - `OrganizationHandler` e `OrganizationManagementHandler`: expõem o fluxo atual de organizações e membros; devem permanecer independentes da evolução de salas.
 - `Access Token Verifier`: carrega OIDC Discovery/JWKS do Fieldlink Identity e valida assinatura, issuer, audience, tipo, expiração e scope.
 - `Authentication middleware`: exige `Authorization: Bearer` nas rotas `/api/*` e `/ws`, injeta `Principal` e `application.Identity` no contexto; `/health` é público.
@@ -955,7 +957,7 @@ Os metadados incluem ID da gravação, sala, participante, `user_id`, lease, hor
 
 O endpoint de áudio usa `http.ServeContent`, informa `Content-Type: audio/ogg` e suporta requisições `Range`.
 
-**Estado de autorização:** os endpoints de gravação exigem um Access Token válido do Identity, mas ainda não filtram os resultados pelo `user_id` nem pelas salas autorizadas do usuário. O vínculo `user_id` já está persistido e deve ser usado na próxima etapa para aplicar a política de acesso. Não considerar a autenticação atual suficiente para compartilhar gravações sensíveis com qualquer usuário autenticado.
+**Estado de autorização:** os endpoints de gravação exigem um Access Token válido do Identity, mas ainda não verificam se o solicitante tem acesso à sala da gravação. Essa verificação por sala ainda precisa ser implementada. Uma vez autorizado na sala, o usuário poderá acessar todas as gravações dela, inclusive as realizadas por outros usuários. O `user_id` já persistido serve para identificar o autor da transmissão e para auditoria, não para restringir a reprodução. Autenticação válida sem autorização para a sala não deve revelar metadados nem áudio.
 
 ### 10.4 Erros HTTP
 
@@ -1071,7 +1073,7 @@ Autenticação e autorização são conceitos separados. O estado atual já conf
 - `GET /api/v1/rooms` ainda não filtra o resultado por usuário ou dispositivo.
 - Não existe edição de nome/descrição de salas.
 - `DELETE` de sala atualmente remove fisicamente a sala vazia; a semântica de arquivamento ainda precisa ser implementada.
-- As rotas de gravação exigem autenticação OIDC, mas não verificam ainda a propriedade `user_id` nem o escopo de sala do solicitante.
+- As rotas de gravação exigem autenticação OIDC, mas ainda não verificam se o solicitante possui acesso à sala da gravação. A futura autorização será por sala; não haverá filtro por propriedade/autoria (`user_id`).
 - O terminal Go atualmente usa um JWT emitido pelo Identity em `LINKPTT_ACCESS_TOKEN`. Não existe ainda credencial opaca `lptt_`.
 - A revogação de um consentimento/token no Identity e a revogação de um futuro token de dispositivo do LinkPTT são mecanismos distintos. O token opaco deverá ter estado próprio no PostgreSQL e revogação imediata.
 - O módulo de organizações aplica seus próprios papéis e regras. Ele permanece implementado e não será alterado pela administração global de salas.
@@ -1160,12 +1162,13 @@ As seguintes regras devem ser aplicadas de forma consistente em HTTP e WebSocket
 - `ptt.request`, `ptt.renew`, `ptt.release` e áudio dependem de uma participação válida e de uma sala autorizada.
 - O servidor valida o `RoomID` do frame binário contra a sala da participação autorizada.
 - `GET /api/v1/me/rooms` retorna somente salas autorizadas para a credencial atual.
-- Usuário TS consulta gravações somente nas salas permitidas e conforme a política de propriedade adotada.
-- Token Go consulta gravações somente nas salas vinculadas ao token; nunca recebe acesso administrativo.
-- `user_id` persistido na gravação deve ser usado para filtrar ou auditar o usuário responsável.
+- Usuário TS pode consultar e reproduzir todas as gravações das salas permitidas à sua identidade, independentemente de quem transmitiu.
+- Token Go pode consultar e reproduzir todas as gravações das salas vinculadas ao token; nunca recebe acesso administrativo.
+- A mesma regra de autorização por sala deve proteger listagem, consulta de metadados, reprodução e download. Não basta proteger somente a listagem.
+- `user_id` persistido na gravação identifica o autor da transmissão e serve para auditoria/histórico; não deve ser usado para restringir o acesso à gravação.
 - Não considerar `participant_id`, `room_id` ou `user_id` enviados livremente pelo cliente como identidade confiável.
 
-A política de visibilidade das gravações deverá ser definida explicitamente: acesso de usuários comuns às gravações das salas autorizadas ou somente às transmissões que eles próprios iniciaram. A implementação precisa refletir uma única regra consistente em listagem, metadados e endpoint de áudio.
+**Política definida:** o acesso às gravações acompanha a autorização da sala. Quem pode acessar a sala pode acessar o histórico completo de gravações dela. Não existe regra de que o usuário só possa ouvir as próprias transmissões.
 
 ### 11.7 Evolução do modelo de salas
 
@@ -1344,7 +1347,7 @@ Cobrir:
 - Revogar token encerra WebSocket existente e remove todas as participações associadas.
 - Revogação durante uma transmissão libera floor e finaliza gravação.
 - Sala fora do escopo não permite `room.join`, PTT nem áudio.
-- Listagem e reprodução de gravações respeitam a política de usuário e salas.
+- Listagem, consulta de metadados, reprodução e download de gravações respeitam o escopo de salas autorizado; todos os registros da sala ficam acessíveis, independentemente do autor.
 - O segredo é exibido somente na criação e nunca persistido em texto puro nem registrado em logs.
 - Revogar um token não revoga outros tokens do mesmo usuário.
 - Organizações continuam funcionando sem regressão e sem dependência da nova autorização de salas.
@@ -1440,7 +1443,7 @@ As fases abaixo distinguem o que existe no código do que está planejado. Uma f
 
 **Estado: implementada.** Metadados no PostgreSQL, arquivos OGG/Opus no filesystem, reconstrução de DTX, finalização do ciclo de vida, API de gravações e integração no Dashboard. O `user_id` do Identity já é persistido.
 
-**Pendência de segurança:** aplicar filtro de proprietário e escopo de sala nos endpoints de gravação.
+**Pendência de segurança:** aplicar autorização pelo escopo de sala nos endpoints de gravação. O histórico completo da sala deve ficar visível a todos os usuários autorizados naquela sala; `user_id` permanece apenas como identificação do autor.
 
 ### Fase 8 — Heartbeat e reconexão do terminal
 
@@ -1450,7 +1453,7 @@ As fases abaixo distinguem o que existe no código do que está planejado. Uma f
 
 **Estado: implementação base concluída.** Verificador de Access Token do Fieldlink Identity, middleware protegendo `/api/*` e `/ws`, subject propagado para aplicação/sessão/gravação e gestão de organizações/membros.
 
-**Pendências:** autorização global de salas e filtros de gravações. O modelo de organizações permanece como funcionalidade existente e possível ponto de evolução futura.
+**Pendências:** autorização global de salas e autorização das gravações pelo escopo de sala. O modelo de organizações permanece como funcionalidade existente e possível ponto de evolução futura.
 
 ### Fase 10 — Administração global de salas
 
@@ -1484,7 +1487,9 @@ As fases abaixo distinguem o que existe no código do que está planejado. Uma f
 **Estado: planejada.**
 
 - Filtrar listagem, metadados e áudio pelas salas autorizadas.
-- Aplicar política de propriedade/visibilidade por `user_id`.
+- Aplicar autorização de listagem, metadados, reprodução e download com base no escopo de salas autorizado.
+- Permitir que qualquer usuário autorizado em uma sala acesse todas as gravações da sala, independentemente do autor.
+- Manter `user_id` exclusivamente como atribuição da transmissão e dado de auditoria, não como filtro de acesso.
 - Assegurar que o token Go só consulte gravações das salas associadas ao token.
 - Testar que autenticação válida sem permissão não revela gravações.
 
@@ -1531,7 +1536,7 @@ Esta seção deve ser lida antes de implementar novas funcionalidades ou alterar
 21. Reconectar sem restaurar autorização. Uma nova sessão recebe novos IDs de participação; nenhum floor lease ou estado de transmissão é válido após a perda da conexão.
 22. Não retransmitir frames antigos. Frames produzidos para uma sessão interrompida são descartados.
 23. Preservar a separação de gravação. O servidor grava somente frames autorizados, mantém metadados no PostgreSQL e artefatos no storage configurado.
-24. Proteger gravações com autenticação e autorização por usuário/sala; exigir apenas autenticação não basta.
+24. Proteger gravações com autenticação e autorização pelo escopo da sala; qualquer usuário autorizado na sala pode acessar todas as gravações dela. O `user_id` da gravação identifica o autor, mas não restringe o acesso.
 25. Fieldlink Identity é a fonte de identidade humana. LinkPTT nunca armazena senha de usuário.
 26. O JWT OIDC identifica usuários; o futuro token opaco identifica um dispositivo/credencial e seu escopo de salas. Não confundir os dois tipos.
 27. Token opaco deve ter entropia alta, segredo exibido uma única vez e hash persistido; nunca registrar o segredo.
@@ -1541,7 +1546,7 @@ Esta seção deve ser lida antes de implementar novas funcionalidades ou alterar
 31. Administração global de salas é independente das organizações. Não remover ou alterar o módulo de organizações sem uma decisão arquitetural futura específica.
 32. Exclusão de sala no Dashboard deve preservar gravações e referências históricas; preferir arquivamento lógico à remoção física.
 33. Não declarar tokens opacos, autorização por escopo ou edição de salas como implementados até que código, migrações e testes existam.
-34. Não considerar que o acesso a uma sala autoriza automaticamente a consulta a qualquer gravação histórica; validar a política de gravações separadamente.
+34. A autorização de uma gravação deriva da sala à qual ela pertence. Uma vez comprovado o acesso à sala, o histórico integral dessa sala fica disponível, independentemente de quem realizou cada transmissão.
 
 ### 15.2 Como adicionar um novo dispositivo de áudio
 
@@ -1628,7 +1633,7 @@ A próxima evolução aprovada simplifica a autorização operacional sem remove
 
 Tokens opacos não serão JWTs autossuficientes. O servidor armazenará somente o hash do segredo, verificará expiração/revogação e encerrará sessões WebSocket ativas quando o token for revogado. Cada operação de sala, PTT, áudio e gravação deverá respeitar o escopo correspondente. Tokens de dispositivo nunca terão poderes administrativos.
 
-A exclusão de salas deverá evoluir para arquivamento lógico, preservando IDs e gravações históricas. A autorização de gravações deverá considerar `user_id` e salas permitidas. As organizações continuam como funcionalidade atual, independente, e poderão futuramente ser relacionadas às salas caso exista necessidade real.
+A exclusão de salas deverá evoluir para arquivamento lógico, preservando IDs e gravações históricas. A autorização de gravações deverá considerar as salas permitidas: quem tem acesso a uma sala poderá acessar todo o histórico dela. O `user_id` apenas identifica quem transmitiu. As organizações continuam como funcionalidade atual, independente, e poderão futuramente ser relacionadas às salas caso exista necessidade real.
 
 A regra arquitetural central permanece: **o domínio conhece salas, participantes, leases e estados de gravação; a aplicação orquestra casos de uso; os adaptadores conhecem hardware, codec, rede, HTTP, identidade e banco de dados.**
 

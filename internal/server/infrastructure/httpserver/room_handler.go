@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,61 +21,72 @@ type CreateRoomExecutor interface {
 	) (application.CreateRoomResult, error)
 }
 
-type CloseRoomExecutor interface {
+type ArchiveRoomExecutor interface {
 	Execute(
 		ctx context.Context,
-		command application.CloseRoomCommand,
-	) (application.CloseRoomResult, error)
+		command application.ArchiveRoomCommand,
+	) (application.ArchiveRoomResult, error)
 }
 
 type RoomHandler struct {
-	createRoom CreateRoomExecutor
-	closeRoom  CloseRoomExecutor
-	rooms      application.RoomReader
-	clock      application.Clock
-	publisher  application.EventPublisher
+	createRoom  CreateRoomExecutor
+	archiveRoom ArchiveRoomExecutor
+	rooms       application.RoomReader
+	clock       application.Clock
+	publisher   application.EventPublisher
 }
 
 func NewRoomHandler(
 	createRoom CreateRoomExecutor,
-	closeRoom CloseRoomExecutor,
+	archiveRoom ArchiveRoomExecutor,
 	rooms application.RoomReader,
 	clock application.Clock,
 	publisher application.EventPublisher,
 ) (*RoomHandler, error) {
 	if createRoom == nil ||
-		closeRoom == nil ||
+		archiveRoom == nil ||
 		rooms == nil ||
 		clock == nil ||
 		publisher == nil {
 		return nil, application.ErrMissingDependency
 	}
+
 	return &RoomHandler{
-		createRoom: createRoom,
-		closeRoom:  closeRoom,
-		rooms:      rooms,
-		clock:      clock,
-		publisher:  publisher,
+		createRoom:  createRoom,
+		archiveRoom: archiveRoom,
+		rooms:       rooms,
+		clock:       clock,
+		publisher:   publisher,
 	}, nil
 }
 
 func (h *RoomHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/rooms", h.create)
 	mux.HandleFunc("GET /api/v1/rooms/{roomID}", h.get)
-	mux.HandleFunc("DELETE /api/v1/rooms/{roomID}", h.close)
+	mux.HandleFunc("DELETE /api/v1/rooms/{roomID}", h.archive)
 	mux.HandleFunc("GET /api/v1/rooms", h.list)
 }
 
 // Response DTOs
 
+type createRoomRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
 type createRoomResponse struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Status      string `json:"status"`
 }
 
 type roomResponse struct {
 	ID           string         `json:"id"`
+	Name         string         `json:"name"`
+	Description  string         `json:"description"`
 	Status       string         `json:"status"`
+	ArchivedAt   *time.Time     `json:"archived_at,omitempty"`
 	Participants []string       `json:"participants"`
 	Floor        *floorResponse `json:"floor,omitempty"`
 }
@@ -89,7 +101,10 @@ func mapRoomResponse(
 	now time.Time,
 ) roomResponse {
 	status := "open"
-	if room.IsClosed() {
+
+	if room.IsArchived() {
+		status = "archived"
+	} else if room.IsClosed() {
 		status = "closed"
 	}
 
@@ -97,7 +112,10 @@ func mapRoomResponse(
 
 	response := roomResponse{
 		ID:           room.ID(),
+		Name:         room.Name(),
+		Description:  room.Description(),
 		Status:       status,
+		ArchivedAt:   room.ArchivedAt(),
 		Participants: make([]string, 0, len(participants)),
 	}
 
@@ -164,9 +182,30 @@ func (h *RoomHandler) create(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
+
+	var request createRoomRequest
+
+	decoder := json.NewDecoder(
+		http.MaxBytesReader(w, r.Body, 1<<20),
+	)
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(&request); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
 	result, err := h.createRoom.Execute(
 		r.Context(),
-		application.CreateRoomCommand{},
+		application.CreateRoomCommand{
+			Name:        request.Name,
+			Description: request.Description,
+		},
 	)
 
 	if err != nil {
@@ -189,8 +228,10 @@ func (h *RoomHandler) create(
 	)
 
 	writeJSONResponse(w, http.StatusCreated, createRoomResponse{
-		ID:     result.RoomID,
-		Status: "open",
+		ID:          result.RoomID,
+		Name:        result.Name,
+		Description: result.Description,
+		Status:      "open",
 	})
 }
 
@@ -237,8 +278,8 @@ func (h *RoomHandler) get(
 }
 
 // DELETE /api/v1/rooms/{roomID}
-
-func (h *RoomHandler) close(
+// A exclusão é lógica: a sala é arquivada e permanece no banco.
+func (h *RoomHandler) archive(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
@@ -253,9 +294,9 @@ func (h *RoomHandler) close(
 		return
 	}
 
-	result, err := h.closeRoom.Execute(
+	result, err := h.archiveRoom.Execute(
 		r.Context(),
-		application.CloseRoomCommand{
+		application.ArchiveRoomCommand{
 			RoomID: roomID,
 		},
 	)
@@ -309,6 +350,15 @@ func writeRoomError(w http.ResponseWriter, err error) {
 			w,
 			http.StatusRequestTimeout,
 			"request_timeout",
+		)
+
+	case errors.Is(err, application.ErrInvalidCommand),
+		errors.Is(err, domain.ErrInvalidRoomID),
+		errors.Is(err, domain.ErrInvalidRoomName):
+		writeAPIError(
+			w,
+			http.StatusBadRequest,
+			"invalid_request",
 		)
 
 	default:

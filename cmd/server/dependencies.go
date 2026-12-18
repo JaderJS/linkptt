@@ -33,8 +33,8 @@ type serverDependencies struct {
 	requestFloor *application.RequestFloor
 	releaseFloor *application.ReleaseFloor
 
-	createRoom *application.CreateRoom
-	closeRoom  *application.CloseRoom
+	createRoom  *application.CreateRoom
+	archiveRoom *application.ArchiveRoom
 
 	eventBus   *eventbus.EventBus
 	renewFloor *application.RenewFloor
@@ -387,14 +387,14 @@ func newServerDependencies() (serverDependencies, error) {
 		)
 	}
 
-	closeRoom, err := application.NewCloseRoom(
+	archiveRoom, err := application.NewArchiveRoom(
 		rooms,
 		rooms,
 		systemClock,
 	)
 	if err != nil {
 		return serverDependencies{}, fmt.Errorf(
-			"initialize close room: %w",
+			"initialize archive room: %w",
 			err,
 		)
 	}
@@ -418,8 +418,9 @@ func newServerDependencies() (serverDependencies, error) {
 
 		authorizeAudio: authorizeAudio,
 
-		createRoom: createRoom,
-		closeRoom:  closeRoom,
+		createRoom:  createRoom,
+		archiveRoom: archiveRoom,
+
 		recordings: recordings,
 
 		listRoomRecordings: listRoomRecordings,

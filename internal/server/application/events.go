@@ -19,7 +19,17 @@ const (
 	EventFloorReleased EventType = "floor.released"
 	EventFloorExpired  EventType = "floor.expired"
 	EventFloorRenewed  EventType = "floor.renewed"
+	EventRoomArchived  EventType = "room.archived"
 )
+
+// RoomArchived is emitted when a communication room is archived.
+type RoomArchived struct {
+	EventBase
+}
+
+func (RoomArchived) Type() EventType {
+	return EventRoomArchived
+}
 
 // RoomCreated is emitted when a communication room is created.
 type RoomCreated struct {

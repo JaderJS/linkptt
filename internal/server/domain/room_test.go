@@ -633,3 +633,135 @@ func TestRoomCloseConcurrentWithJoin(t *testing.T) {
 		_ = room
 	}
 }
+
+func TestNewRoomWithMetadata(t *testing.T) {
+	room, err := NewRoomWithMetadata(
+		"room-001",
+		"Equipe operacional",
+		"Comunicação da equipe de campo",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if room.ID() != "room-001" {
+		t.Errorf("ID = %q", room.ID())
+	}
+
+	if room.Name() != "Equipe operacional" {
+		t.Errorf("Name = %q", room.Name())
+	}
+
+	if room.Description() != "Comunicação da equipe de campo" {
+		t.Errorf("Description = %q", room.Description())
+	}
+
+	if room.IsArchived() {
+		t.Fatal("new room must not be archived")
+	}
+}
+
+func TestNewRoomWithMetadataRejectsEmptyName(t *testing.T) {
+	_, err := NewRoomWithMetadata("room-001", "  ", "")
+
+	if !errors.Is(err, ErrInvalidRoomName) {
+		t.Fatalf("error = %v, want ErrInvalidRoomName", err)
+	}
+}
+
+func TestNewRoomUsesIDAsDefaultName(t *testing.T) {
+	room, err := NewRoom("room-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if room.Name() != "room-001" {
+		t.Fatalf("Name = %q, want room-001", room.Name())
+	}
+}
+
+func TestRoomArchiveEmptyRoom(t *testing.T) {
+	room, now := newTestRoom(t)
+
+	archiveTime := now.In(time.FixedZone("test", -4*60*60))
+
+	if err := room.Archive(archiveTime); err != nil {
+		t.Fatalf("Archive() error = %v", err)
+	}
+
+	if !room.IsArchived() {
+		t.Fatal("room must be archived")
+	}
+
+	if !room.IsClosed() {
+		t.Fatal("archived room must also be closed")
+	}
+
+	archivedAt := room.ArchivedAt()
+	if archivedAt == nil {
+		t.Fatal("expected archive timestamp")
+	}
+
+	if !archivedAt.Equal(archiveTime.UTC()) {
+		t.Fatalf("ArchivedAt = %v, want %v", archivedAt, archiveTime.UTC())
+	}
+
+	// Archiving again must not change the original timestamp.
+	if err := room.Archive(now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	again := room.ArchivedAt()
+	if !again.Equal(*archivedAt) {
+		t.Fatal("repeated archive must preserve original timestamp")
+	}
+}
+
+func TestRoomArchiveRejectsActiveParticipants(t *testing.T) {
+	room, now := newTestRoom(t)
+
+	addTestParticipant(t, room, "terminal-a", now)
+
+	err := room.Archive(now)
+
+	if !errors.Is(err, ErrRoomNotEmpty) {
+		t.Fatalf("error = %v, want ErrRoomNotEmpty", err)
+	}
+
+	if room.IsArchived() || room.IsClosed() {
+		t.Fatal("room must remain open")
+	}
+}
+
+func TestRoomRejectsParticipantAfterArchive(t *testing.T) {
+	room, now := newTestRoom(t)
+
+	if err := room.Archive(now); err != nil {
+		t.Fatal(err)
+	}
+
+	participant, err := NewParticipant(
+		"terminal-a",
+		"user-test-001",
+		now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = room.AddParticipant(participant)
+
+	if !errors.Is(err, ErrRoomClosed) {
+		t.Fatalf("error = %v, want ErrRoomClosed", err)
+	}
+}
+
+func TestRoomArchiveRejectsZeroTime(t *testing.T) {
+	room, _ := newTestRoom(t)
+
+	err := room.Archive(time.Time{})
+
+	if !errors.Is(err, ErrInvalidTime) {
+		t.Fatalf("error = %v, want ErrInvalidTime", err)
+	}
+}

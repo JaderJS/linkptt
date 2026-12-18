@@ -8,16 +8,25 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/JaderJS/linkptt/internal/server/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type fakeRoomRows struct {
-	pgx.Rows // Completa a interface pgx.Rows.
+type fakePersistedRoom struct {
+	id          string
+	name        string
+	description string
+	archivedAt  *time.Time
+}
 
-	ids    []string
+type fakeRoomRows struct {
+	pgx.Rows
+
+	rooms  []fakePersistedRoom
 	index  int
 	err    error
 	closed bool
@@ -26,13 +35,27 @@ type fakeRoomRows struct {
 var _ pgx.Rows = (*fakeRoomRows)(nil)
 
 type fakeRoomDB struct {
-	mu    sync.Mutex
-	rooms map[string]struct{}
+	mu      sync.Mutex
+	rooms   map[string]struct{}
+	records map[string]fakePersistedRoom
 }
 
 func newFakeRoomDB() *fakeRoomDB {
 	return &fakeRoomDB{
-		rooms: make(map[string]struct{}),
+		rooms:   make(map[string]struct{}),
+		records: make(map[string]fakePersistedRoom),
+	}
+}
+
+// persistedRoom also supports tests that seed db.rooms directly.
+func (db *fakeRoomDB) persistedRoom(roomID string) fakePersistedRoom {
+	if room, exists := db.records[roomID]; exists {
+		return room
+	}
+
+	return fakePersistedRoom{
+		id:   roomID,
+		name: roomID,
 	}
 }
 
@@ -53,7 +76,7 @@ func (r *fakeRoomRows) FieldDescriptions() []pgconn.FieldDescription {
 }
 
 func (r *fakeRoomRows) Next() bool {
-	if r.index+1 >= len(r.ids) {
+	if r.index+1 >= len(r.rooms) {
 		return false
 	}
 
@@ -61,40 +84,89 @@ func (r *fakeRoomRows) Next() bool {
 	return true
 }
 
-func (r *fakeRoomRows) Scan(dest ...any) error {
-	if r.index < 0 || r.index >= len(r.ids) {
-		return errors.New("no current row")
-	}
-
-	if len(dest) != 1 {
+func scanFakeRoom(room fakePersistedRoom, dest ...any) error {
+	if len(dest) != 4 {
 		return errors.New("invalid scan destination")
 	}
 
-	target, ok := dest[0].(*string)
+	id, ok := dest[0].(*string)
 	if !ok {
-		return errors.New("invalid scan type")
+		return errors.New("invalid room ID destination")
 	}
 
-	*target = r.ids[r.index]
+	name, ok := dest[1].(*string)
+	if !ok {
+		return errors.New("invalid room name destination")
+	}
+
+	description, ok := dest[2].(*string)
+	if !ok {
+		return errors.New("invalid room description destination")
+	}
+
+	archivedAt, ok := dest[3].(*pgtype.Timestamptz)
+	if !ok {
+		return errors.New("invalid archive timestamp destination")
+	}
+
+	*id = room.id
+	*name = room.name
+	*description = room.description
+	*archivedAt = pgtype.Timestamptz{}
+
+	if room.archivedAt != nil {
+		*archivedAt = pgtype.Timestamptz{
+			Time:  *room.archivedAt,
+			Valid: true,
+		}
+	}
 
 	return nil
 }
 
+func (r *fakeRoomRows) Scan(dest ...any) error {
+	if r.index < 0 || r.index >= len(r.rooms) {
+		return errors.New("no current row")
+	}
+
+	return scanFakeRoom(r.rooms[r.index], dest...)
+}
+
 func (r *fakeRoomRows) Values() ([]any, error) {
-	if r.index < 0 || r.index >= len(r.ids) {
+	if r.index < 0 || r.index >= len(r.rooms) {
 		return nil, errors.New("no current row")
 	}
 
-	return []any{r.ids[r.index]}, nil
+	room := r.rooms[r.index]
+	var archivedAt any
+	if room.archivedAt != nil {
+		archivedAt = *room.archivedAt
+	}
+
+	return []any{
+		room.id,
+		room.name,
+		room.description,
+		archivedAt,
+	}, nil
 }
 
 func (r *fakeRoomRows) RawValues() [][]byte {
-	if r.index < 0 || r.index >= len(r.ids) {
+	if r.index < 0 || r.index >= len(r.rooms) {
 		return nil
 	}
 
+	room := r.rooms[r.index]
+	archivedAt := []byte(nil)
+	if room.archivedAt != nil {
+		archivedAt = []byte(room.archivedAt.UTC().Format(time.RFC3339Nano))
+	}
+
 	return [][]byte{
-		[]byte(r.ids[r.index]),
+		[]byte(room.id),
+		[]byte(room.name),
+		[]byte(room.description),
+		archivedAt,
 	}
 }
 
@@ -111,36 +183,95 @@ func (db *fakeRoomDB) Exec(
 		return pgconn.NewCommandTag(""), err
 	}
 
-	if len(args) != 1 {
-		return pgconn.NewCommandTag(""), errors.New("invalid arguments")
-	}
-
-	roomID, ok := args[0].(string)
-	if !ok {
-		return pgconn.NewCommandTag(""), errors.New("invalid room ID")
-	}
-
-	db.mu.Lock()
-	defer db.mu.Unlock()
+	sql = strings.TrimSpace(sql)
 
 	switch {
-	case strings.HasPrefix(strings.TrimSpace(sql), "INSERT INTO rooms"):
+	case strings.HasPrefix(sql, "INSERT INTO rooms"):
+		if len(args) != 3 {
+			return pgconn.NewCommandTag(""), errors.New("invalid insert arguments")
+		}
+
+		roomID, ok := args[0].(string)
+		if !ok {
+			return pgconn.NewCommandTag(""), errors.New("invalid room ID")
+		}
+
+		name, ok := args[1].(string)
+		if !ok {
+			return pgconn.NewCommandTag(""), errors.New("invalid room name")
+		}
+
+		description, ok := args[2].(string)
+		if !ok {
+			return pgconn.NewCommandTag(""), errors.New("invalid room description")
+		}
+
+		db.mu.Lock()
+		defer db.mu.Unlock()
+
 		if _, exists := db.rooms[roomID]; exists {
-			return pgconn.NewCommandTag(""), &pgconn.PgError{
-				Code: "23505",
-			}
+			return pgconn.NewCommandTag(""), &pgconn.PgError{Code: "23505"}
 		}
 
 		db.rooms[roomID] = struct{}{}
+		db.records[roomID] = fakePersistedRoom{
+			id:          roomID,
+			name:        name,
+			description: description,
+		}
 
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 
-	case strings.HasPrefix(strings.TrimSpace(sql), "DELETE FROM rooms"):
+	case strings.HasPrefix(sql, "UPDATE rooms"):
+		if len(args) != 2 {
+			return pgconn.NewCommandTag(""), errors.New("invalid update arguments")
+		}
+
+		roomID, ok := args[0].(string)
+		if !ok {
+			return pgconn.NewCommandTag(""), errors.New("invalid room ID")
+		}
+
+		archivedAt, ok := args[1].(time.Time)
+		if !ok {
+			return pgconn.NewCommandTag(""), errors.New("invalid archive timestamp")
+		}
+
+		db.mu.Lock()
+		defer db.mu.Unlock()
+
+		if _, exists := db.rooms[roomID]; !exists {
+			return pgconn.NewCommandTag("UPDATE 0"), nil
+		}
+
+		room := db.persistedRoom(roomID)
+		if room.archivedAt == nil {
+			archiveTime := archivedAt.UTC()
+			room.archivedAt = &archiveTime
+		}
+		db.records[roomID] = room
+
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+
+	case strings.HasPrefix(sql, "DELETE FROM rooms"):
+		if len(args) != 1 {
+			return pgconn.NewCommandTag(""), errors.New("invalid delete arguments")
+		}
+
+		roomID, ok := args[0].(string)
+		if !ok {
+			return pgconn.NewCommandTag(""), errors.New("invalid room ID")
+		}
+
+		db.mu.Lock()
+		defer db.mu.Unlock()
+
 		if _, exists := db.rooms[roomID]; !exists {
 			return pgconn.NewCommandTag("DELETE 0"), nil
 		}
 
 		delete(db.rooms, roomID)
+		delete(db.records, roomID)
 
 		return pgconn.NewCommandTag("DELETE 1"), nil
 
@@ -164,7 +295,7 @@ func (db *fakeRoomDB) Query(
 
 	if !strings.HasPrefix(
 		strings.TrimSpace(sql),
-		"SELECT id FROM rooms",
+		"SELECT id, name, description, archived_at FROM rooms",
 	) {
 		return nil, fmt.Errorf("unexpected query: %s", sql)
 	}
@@ -173,15 +304,18 @@ func (db *fakeRoomDB) Query(
 	defer db.mu.Unlock()
 
 	ids := make([]string, 0, len(db.rooms))
-
 	for roomID := range db.rooms {
 		ids = append(ids, roomID)
 	}
-
 	sort.Strings(ids)
 
+	rooms := make([]fakePersistedRoom, 0, len(ids))
+	for _, roomID := range ids {
+		rooms = append(rooms, db.persistedRoom(roomID))
+	}
+
 	return &fakeRoomRows{
-		ids:   ids,
+		rooms: rooms,
 		index: -1,
 	}, nil
 }
@@ -195,8 +329,17 @@ func (db *fakeRoomDB) QueryRow(
 		return fakeRoomRow{err: err}
 	}
 
+	if !strings.HasPrefix(
+		strings.TrimSpace(sql),
+		"SELECT id, name, description, archived_at FROM rooms",
+	) {
+		return fakeRoomRow{
+			err: fmt.Errorf("unexpected query: %s", sql),
+		}
+	}
+
 	if len(args) != 1 {
-		return fakeRoomRow{err: errors.New("invalid arguments")}
+		return fakeRoomRow{err: errors.New("invalid query arguments")}
 	}
 
 	roomID, ok := args[0].(string)
@@ -211,12 +354,14 @@ func (db *fakeRoomDB) QueryRow(
 		return fakeRoomRow{err: pgx.ErrNoRows}
 	}
 
-	return fakeRoomRow{id: roomID}
+	return fakeRoomRow{
+		room: db.persistedRoom(roomID),
+	}
 }
 
 type fakeRoomRow struct {
-	id  string
-	err error
+	room fakePersistedRoom
+	err  error
 }
 
 func (row fakeRoomRow) Scan(dest ...any) error {
@@ -224,18 +369,7 @@ func (row fakeRoomRow) Scan(dest ...any) error {
 		return row.err
 	}
 
-	if len(dest) != 1 {
-		return errors.New("invalid scan destination")
-	}
-
-	target, ok := dest[0].(*string)
-	if !ok {
-		return errors.New("invalid scan type")
-	}
-
-	*target = row.id
-
-	return nil
+	return scanFakeRoom(row.room, dest...)
 }
 
 func mustCreateTestRoom(t *testing.T, id string) *domain.Room {
@@ -461,8 +595,134 @@ func TestRoomRepositoryFindAllRespectsCanceledContext(t *testing.T) {
 	cancel()
 
 	_, err = repository.FindAll(ctx)
-
 	if !errors.Is(err, ErrInvalidContext) {
 		t.Fatalf("error = %v, want ErrInvalidContext", err)
+	}
+}
+
+func TestRoomRepositoryPersistsMetadataAndArchive(t *testing.T) {
+	db := newFakeRoomDB()
+
+	repository, err := NewRoomRepository(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	room, err := domain.NewRoomWithMetadata(
+		"room-001",
+		"Equipe de campo",
+		"Canal operacional",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	if err := repository.Create(ctx, room); err != nil {
+		t.Fatal(err)
+	}
+
+	archiveTime := time.Date(
+		2026,
+		time.December,
+		18,
+		14,
+		30,
+		0,
+		0,
+		time.FixedZone("test", -4*60*60),
+	)
+
+	if err := room.Archive(archiveTime); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repository.PersistArchive(ctx, room.ID(), room); err != nil {
+		t.Fatal(err)
+	}
+
+	// Um novo repositório simula a reconstrução após reiniciar o servidor.
+	restartedRepository, err := NewRoomRepository(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	restored, err := restartedRepository.FindByID(ctx, "room-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if restored.Name() != "Equipe de campo" {
+		t.Fatalf("Name = %q", restored.Name())
+	}
+
+	if restored.Description() != "Canal operacional" {
+		t.Fatalf("Description = %q", restored.Description())
+	}
+
+	if !restored.IsArchived() {
+		t.Fatal("restored room must be archived")
+	}
+
+	if !restored.IsClosed() {
+		t.Fatal("restored archived room must be closed")
+	}
+
+	restoredArchiveTime := restored.ArchivedAt()
+	if restoredArchiveTime == nil {
+		t.Fatal("expected restored archive timestamp")
+	}
+
+	if !restoredArchiveTime.Equal(archiveTime.UTC()) {
+		t.Fatalf(
+			"ArchivedAt = %v, want %v",
+			restoredArchiveTime,
+			archiveTime.UTC(),
+		)
+	}
+}
+
+func TestRoomRepositoryFindAllRestoresArchivedRooms(t *testing.T) {
+	db := newFakeRoomDB()
+	db.rooms["room-archived"] = struct{}{}
+
+	archiveTime := time.Date(
+		2026,
+		time.December,
+		18,
+		15,
+		0,
+		0,
+		0,
+		time.UTC,
+	)
+	db.records["room-archived"] = fakePersistedRoom{
+		id:          "room-archived",
+		name:        "Sala arquivada",
+		description: "Histórico preservado",
+		archivedAt:  &archiveTime,
+	}
+
+	repository, err := NewRoomRepository(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rooms, err := repository.FindAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(rooms) != 1 {
+		t.Fatalf("rooms count = %d, want 1", len(rooms))
+	}
+
+	if !rooms[0].IsArchived() || !rooms[0].IsClosed() {
+		t.Fatal("FindAll must restore archived room as closed")
+	}
+
+	if rooms[0].Name() != "Sala arquivada" {
+		t.Fatalf("Name = %q, want Sala arquivada", rooms[0].Name())
 	}
 }

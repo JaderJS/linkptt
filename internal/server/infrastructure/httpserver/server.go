@@ -23,6 +23,7 @@ func NewRouterWithWebSocket(
 		nil,
 		websocketHandler,
 		nil,
+		nil,
 		recordingHandlers...,
 	)
 }
@@ -46,6 +47,7 @@ func NewAuthenticatedRouterWithWebSocket(
 		nil,
 		websocketHandler,
 		authentication,
+		nil,
 		recordingHandlers...,
 	), nil
 }
@@ -70,6 +72,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizations(
 		nil,
 		websocketHandler,
 		authentication,
+		nil,
 		recordingHandlers...,
 	), nil
 }
@@ -95,6 +98,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagement(
 		managementHandler,
 		websocketHandler,
 		authentication,
+		nil,
 		recordingHandlers...,
 	), nil
 }
@@ -105,6 +109,7 @@ func newRouterWithWebSocket(
 	organizationManagementHandler *OrganizationManagementHandler,
 	websocketHandler http.Handler,
 	authentication func(http.Handler) http.Handler,
+	roomAdministratorIDs []string,
 	recordingHandlers ...*RecordingHandler,
 ) http.Handler {
 	mux := http.NewServeMux()
@@ -116,7 +121,25 @@ func newRouterWithWebSocket(
 	apiMux := http.NewServeMux()
 
 	if roomHandler != nil {
-		roomHandler.RegisterRoutes(apiMux)
+		if roomAdministratorIDs == nil {
+			roomHandler.RegisterRoutes(apiMux)
+		} else {
+			roomMux := http.NewServeMux()
+			roomHandler.RegisterRoutes(roomMux)
+
+			adminOnly := RequireAdministrator(roomAdministratorIDs)
+			protectedRoomRoutes := adminOnly(roomMux)
+
+			apiMux.Handle(
+				"/api/v1/rooms",
+				protectedRoomRoutes,
+			)
+
+			apiMux.Handle(
+				"/api/v1/rooms/",
+				protectedRoomRoutes,
+			)
+		}
 	}
 
 	if organizationHandler != nil {
@@ -173,4 +196,33 @@ func NewServer(addr string, handler http.Handler) *http.Server {
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
 	}
+}
+
+func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndRoomAdministrators(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	organizationHandler *OrganizationHandler,
+	managementHandler *OrganizationManagementHandler,
+	administratorIDs []string,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	authentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	if administratorIDs == nil {
+		administratorIDs = []string{}
+	}
+
+	return newRouterWithWebSocket(
+		roomHandler,
+		organizationHandler,
+		managementHandler,
+		websocketHandler,
+		authentication,
+		administratorIDs,
+		recordingHandlers...,
+	), nil
 }

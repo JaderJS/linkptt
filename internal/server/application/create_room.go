@@ -3,15 +3,21 @@ package application
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/JaderJS/linkptt/internal/server/domain"
 )
 
-type CreateRoomCommand struct{}
+type CreateRoomCommand struct {
+	Name        string
+	Description string
+}
 
 type CreateRoomResult struct {
-	RoomID string
-	Events []Event
+	RoomID      string
+	Name        string
+	Description string
+	Events      []Event
 }
 
 type CreateRoom struct {
@@ -48,6 +54,13 @@ func (uc *CreateRoom) Execute(
 		return CreateRoomResult{}, ErrInvalidContext
 	}
 
+	name := strings.TrimSpace(command.Name)
+	description := strings.TrimSpace(command.Description)
+
+	if name == "" {
+		return CreateRoomResult{}, domain.ErrInvalidRoomName
+	}
+
 	if err := ctx.Err(); err != nil {
 		return CreateRoomResult{}, err
 	}
@@ -67,7 +80,7 @@ func (uc *CreateRoom) Execute(
 		)
 	}
 
-	room, err := domain.NewRoom(roomID)
+	room, err := domain.NewRoomWithMetadata(roomID, name, description)
 	if err != nil {
 		return CreateRoomResult{}, err
 	}
@@ -77,7 +90,9 @@ func (uc *CreateRoom) Execute(
 	}
 
 	return CreateRoomResult{
-		RoomID: room.ID(),
+		RoomID:      room.ID(),
+		Name:        room.Name(),
+		Description: room.Description(),
 		Events: []Event{
 			RoomCreated{
 				EventBase: EventBase{

@@ -241,3 +241,45 @@ func (r *RoomRepository) FindAll(
 
 	return rooms, nil
 }
+
+func (r *RoomRepository) PersistArchive(
+	ctx context.Context,
+	roomID string,
+	expected *domain.Room,
+) error {
+	if r == nil {
+		return ErrInvalidRoom
+	}
+
+	if ctx == nil {
+		return ErrInvalidContext
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	roomID = strings.TrimSpace(roomID)
+
+	if roomID == "" || expected == nil || expected.ID() != roomID {
+		return ErrInvalidRoom
+	}
+
+	if !expected.IsArchived() {
+		return ErrInvalidRoom
+	}
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	current, exists := r.rooms[roomID]
+	if !exists {
+		return nil
+	}
+
+	if current != expected {
+		return ErrRoomIdentityMismatch
+	}
+
+	return nil
+}

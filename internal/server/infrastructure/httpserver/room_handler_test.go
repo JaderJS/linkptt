@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,14 +68,18 @@ func newRoomAPITestHandler(
 		t.Fatal(err)
 	}
 
-	closeRoom, err := application.NewCloseRoom(repository, repository, clock)
+	archiveRoom, err := application.NewArchiveRoom(
+		repository,
+		repository,
+		clock,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	roomHandler, err := NewRoomHandler(
 		createRoom,
-		closeRoom,
+		archiveRoom,
 		repository,
 		clock,
 		bus,
@@ -100,7 +105,10 @@ func TestRoomAPICreateGetDelete(t *testing.T) {
 	createRequest := httptest.NewRequest(
 		http.MethodPost,
 		"/api/v1/rooms",
-		nil,
+		strings.NewReader(`{
+        "name": "Equipe Alfa",
+        "description": "Comunicação operacional"
+    }`),
 	)
 
 	createResponse := httptest.NewRecorder()
@@ -127,6 +135,14 @@ func TestRoomAPICreateGetDelete(t *testing.T) {
 
 	if created.Status != "open" {
 		t.Fatalf("unexpected room status: %s", created.Status)
+	}
+
+	if created.Name != "Equipe Alfa" {
+		t.Fatalf("unexpected room name: %s", created.Name)
+	}
+
+	if created.Description != "Comunicação operacional" {
+		t.Fatalf("unexpected room description: %s", created.Description)
 	}
 
 	if got := createResponse.Header().Get("Location"); got !=
@@ -168,6 +184,14 @@ func TestRoomAPICreateGetDelete(t *testing.T) {
 		t.Fatalf("unexpected room status: %s", room.Status)
 	}
 
+	if room.Name != created.Name {
+		t.Fatalf("unexpected room name: %s", room.Name)
+	}
+
+	if room.Description != created.Description {
+		t.Fatalf("unexpected room description: %s", room.Description)
+	}
+
 	if len(room.Participants) != 0 {
 		t.Fatalf("expected no participants, got %d", len(room.Participants))
 	}
@@ -194,10 +218,11 @@ func TestRoomAPICreateGetDelete(t *testing.T) {
 
 	// Verify that the room no longer exists.
 
-	getAfterDelete := httptest.NewRecorder()
+	// A sala deve continuar disponível para consulta após o arquivamento.
+	getAfterArchive := httptest.NewRecorder()
 
 	handler.ServeHTTP(
-		getAfterDelete,
+		getAfterArchive,
 		httptest.NewRequest(
 			http.MethodGet,
 			"/api/v1/rooms/"+created.ID,
@@ -205,12 +230,32 @@ func TestRoomAPICreateGetDelete(t *testing.T) {
 		),
 	)
 
-	if getAfterDelete.Code != http.StatusNotFound {
+	if getAfterArchive.Code != http.StatusOK {
 		t.Fatalf(
-			"get after delete status = %d, want %d",
-			getAfterDelete.Code,
-			http.StatusNotFound,
+			"get after archive status = %d, want %d",
+			getAfterArchive.Code,
+			http.StatusOK,
 		)
+	}
+
+	var archived roomResponse
+
+	if err := json.NewDecoder(
+		getAfterArchive.Body,
+	).Decode(&archived); err != nil {
+		t.Fatal(err)
+	}
+
+	if archived.ID != created.ID {
+		t.Fatalf("archived room ID = %q, want %q", archived.ID, created.ID)
+	}
+
+	if archived.Status != "archived" {
+		t.Fatalf("status = %q, want archived", archived.Status)
+	}
+
+	if archived.ArchivedAt == nil {
+		t.Fatal("expected archived_at to be returned")
 	}
 }
 
@@ -226,7 +271,10 @@ func TestRoomAPIDeleteRejectsNonEmptyRoom(t *testing.T) {
 		httptest.NewRequest(
 			http.MethodPost,
 			"/api/v1/rooms",
-			nil,
+			strings.NewReader(`{
+            "name": "Equipe Alfa",
+            "description": "Sala de teste"
+        }`),
 		),
 	)
 
@@ -398,5 +446,29 @@ func TestRoomAPIListReturnsEmptyArray(t *testing.T) {
 
 	if len(rooms) != 0 {
 		t.Fatalf("rooms count = %d, want 0", len(rooms))
+	}
+}
+
+func TestRoomAPICreateRejectsEmptyName(t *testing.T) {
+	handler, _, _, _ := newRoomAPITestHandler(t)
+
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/rooms",
+		strings.NewReader(`{
+            "name": "   ",
+            "description": "Sala sem nome"
+        }`),
+	)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf(
+			"status = %d, want %d",
+			response.Code,
+			http.StatusBadRequest,
+		)
 	}
 }

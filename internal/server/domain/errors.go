@@ -84,4 +84,7 @@ var (
 	ErrInvalidOrganizationStatus = errors.New(
 		"Invalid organization status",
 	)
+	ErrInvalidRoomName = errors.New(
+		"Invalid room name",
+	)
 )

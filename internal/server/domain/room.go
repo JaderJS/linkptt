@@ -16,22 +16,44 @@ import (
 type Room struct {
 	mu sync.RWMutex
 
-	id           string
+	id          string
+	name        string
+	description string
+	archivedAt  *time.Time
+
 	participants map[string]Participant
 	floor        *FloorLease
 	closed       bool
 }
 
-// NewRoom creates a new PTT room.
 func NewRoom(id string) (*Room, error) {
 	id = strings.TrimSpace(id)
+
+	return NewRoomWithMetadata(id, id, "")
+}
+
+// NewRoomWithMetadata creates a room with its identifying metadata.
+func NewRoomWithMetadata(
+	id string,
+	name string,
+	description string,
+) (*Room, error) {
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	description = strings.TrimSpace(description)
 
 	if id == "" {
 		return nil, ErrInvalidRoomID
 	}
 
+	if name == "" {
+		return nil, ErrInvalidRoomName
+	}
+
 	return &Room{
 		id:           id,
+		name:         name,
+		description:  description,
 		participants: make(map[string]Participant),
 	}, nil
 }
@@ -68,6 +90,37 @@ func (r *Room) AddParticipant(
 	r.participants[normalized.ID] = normalized
 
 	return nil
+}
+
+// Name returns the room name.
+func (r *Room) Name() string {
+	return r.name
+}
+
+// Description returns the room description.
+func (r *Room) Description() string {
+	return r.description
+}
+
+// IsArchived reports whether the room has been archived.
+func (r *Room) IsArchived() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return r.archivedAt != nil
+}
+
+// ArchivedAt returns an independent copy of the archive timestamp.
+func (r *Room) ArchivedAt() *time.Time {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if r.archivedAt == nil {
+		return nil
+	}
+
+	archivedAt := *r.archivedAt
+	return &archivedAt
 }
 
 // RemoveParticipant removes a participant from the room.
@@ -451,6 +504,40 @@ func (r *Room) Close() error {
 		return ErrRoomNotEmpty
 	}
 
+	r.closed = true
+
+	return nil
+}
+
+// Archive archives the room without removing its historical data.
+//
+// A room can only be archived when it has no participants
+// and no active transmission lease.
+//
+// Archiving an already archived room is idempotent.
+func (r *Room) Archive(now time.Time) error {
+	if now.IsZero() {
+		return ErrInvalidTime
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.archivedAt != nil {
+		return nil
+	}
+
+	if r.closed {
+		return ErrRoomClosed
+	}
+
+	if len(r.participants) > 0 || r.floor != nil {
+		return ErrRoomNotEmpty
+	}
+
+	archivedAt := now.UTC()
+
+	r.archivedAt = &archivedAt
 	r.closed = true
 
 	return nil

@@ -11,6 +11,9 @@ import (
 // preventing inconsistent combinations during concurrent updates.
 type RoomSnapshot struct {
 	RoomID       string
+	Name         string
+	Description  string
+	ArchivedAt   *time.Time
 	Participants []Participant
 	Floor        *FloorLease
 }
@@ -29,7 +32,14 @@ func (r *Room) Snapshot(now time.Time) (RoomSnapshot, error) {
 
 	snapshot := RoomSnapshot{
 		RoomID:       r.id,
+		Name:         r.name,
+		Description:  r.description,
 		Participants: make([]Participant, 0, len(r.participants)),
+	}
+
+	if r.archivedAt != nil {
+		archivedAt := *r.archivedAt
+		snapshot.ArchivedAt = &archivedAt
 	}
 
 	for _, participant := range r.participants {

@@ -51,7 +51,7 @@ func run() error {
 
 	roomHandler, err := httpserver.NewRoomHandler(
 		deps.createRoom,
-		deps.closeRoom,
+		deps.archiveRoom,
 		deps.rooms,
 		deps.clock,
 		deps.eventBus,
@@ -174,12 +174,23 @@ func run() error {
 		)
 	}
 
-	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagement(
+	administratorIDs := parseAdministratorUserIDs(
+		os.Getenv("LINKPTT_ADMIN_USER_IDS"),
+	)
+
+	if len(administratorIDs) == 0 {
+		log.Printf(
+			"WARNING: LINKPTT_ADMIN_USER_IDS is empty; room administration will be denied",
+		)
+	}
+
+	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndRoomAdministrators(
 		roomHandler,
 		websocketGateway,
 		accessTokenVerifier,
 		organizationHandler,
 		organizationManagementHandler,
+		administratorIDs,
 		recordingHandler,
 	)
 	if err != nil {

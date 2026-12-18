@@ -50,6 +50,15 @@ type RoomDeleter interface {
 	) error
 }
 
+// RoomArchivePersister persists the archive state of a room.
+type RoomArchivePersister interface {
+	PersistArchive(
+		ctx context.Context,
+		roomID string,
+		expected *domain.Room,
+	) error
+}
+
 // RoomRepository combines all room persistence capabilities.
 type RoomRepository interface {
 	RoomReader
