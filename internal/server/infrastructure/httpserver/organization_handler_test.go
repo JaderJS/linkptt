@@ -640,6 +640,36 @@ func TestOrganizationHandlerGetMapsErrors(t *testing.T) {
 		wantCode   string
 	}{
 		{
+			name:       "member already exists",
+			err:        domain.ErrOrganizationMemberAlreadyExists,
+			wantStatus: http.StatusConflict,
+			wantCode:   "organization_member_already_exists",
+		},
+		{
+			name:       "organization owner protected",
+			err:        domain.ErrOrganizationOwnerProtected,
+			wantStatus: http.StatusConflict,
+			wantCode:   "organization_owner_protected",
+		},
+		{
+			name:       "member suspended",
+			err:        domain.ErrOrganizationMemberSuspended,
+			wantStatus: http.StatusConflict,
+			wantCode:   "organization_member_suspended",
+		},
+		{
+			name:       "organization suspended",
+			err:        domain.ErrOrganizationSuspended,
+			wantStatus: http.StatusConflict,
+			wantCode:   "organization_suspended",
+		},
+		{
+			name:       "invalid user id",
+			err:        domain.ErrInvalidUserID,
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "invalid_request",
+		},
+		{
 			name:       "not found",
 			err:        application.ErrOrganizationNotFound,
 			wantStatus: http.StatusNotFound,

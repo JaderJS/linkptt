@@ -1,76 +1,95 @@
 # Arquitetura — LinkPTT
 
-> Documento de referência arquitetural do LinkPTT. Deve ser consultado antes de implementar novas funcionalidades ou alterar limites entre módulos. Também serve como contexto para desenvolvedores e ferramentas de IA que contribuam com o projeto.
+> Documento de referência arquitetural do LinkPTT. Deve ser consultado antes de implementar funcionalidades ou alterar limites entre módulos. Também serve como contexto para desenvolvedores e ferramentas de IA que contribuam com o projeto.
 >
-> **Status:** MVP funcional em evolução. Comunicação PTT, operação multi-room, gravação de transmissões, API HTTP de salas e gravações, dashboard administrativo básico e reconexão automática do terminal estão implementados. Autenticação completa, observabilidade operacional abrangente e escala horizontal permanecem como evolução.
+> **Status:** MVP funcional em evolução. Comunicação PTT, operação multi-room, gravações, API HTTP, dashboard, autenticação OIDC/JWT pelo Fieldlink Identity e gestão de organizações estão implementados. Administração global de salas com metadados e tokens opacos revogáveis para terminais Go são os próximos incrementos.
 >
-> **Última revisão:** 2026-12-10.
+> **Última revisão:** 2026-12-18.
 >
-> **Escopo atual:** servidor e terminal PTT em Go, protocolo de controle JSON, protocolo binário de áudio Opus V1/V2, persistência PostgreSQL de salas e metadados de gravações, armazenamento de áudio OGG/Opus no filesystem, API HTTP administrativa, dashboard TanStack Start e reconexão resiliente do terminal.
+> **Branch de referência:** `feat/identity-authentication`.
 >
-> **Princípio central:** manter as regras de domínio independentes de rede, hardware e persistência; validar o comportamento com testes automatizados e experimentos reais; não declarar como implementada uma capacidade que ainda seja apenas uma decisão ou objetivo futuro.
+> **Princípio central:** manter regras de domínio independentes de rede, hardware e persistência; validar o comportamento com testes; distinguir explicitamente capacidades implementadas, limitações atuais e decisões planejadas.
 
 ---
 
 ## 1. Visão do produto
 
-O LinkPTT implementa comunicação de voz half-duplex no estilo rádio comunicador.
+O LinkPTT implementa comunicação de voz half-duplex no estilo rádio comunicador. Um terminal entra em uma ou mais salas, solicita o direito de falar em uma sala selecionada, recebe uma concessão temporária (*floor lease*), captura áudio enquanto transmite e envia pacotes Opus ao servidor.
 
-Um terminal entra em uma ou mais salas, solicita o direito de falar em uma sala selecionada, recebe uma concessão temporária (*floor lease*), captura áudio enquanto transmite e envia pacotes Opus ao servidor.
-
-O servidor valida a participação e a concessão antes de encaminhar o pacote aos demais participantes da mesma sala. As transmissões autorizadas também são registradas pelo serviço de gravação.
+O servidor valida participação, sala e concessão antes de encaminhar o pacote aos demais participantes da mesma sala. Transmissões autorizadas também são registradas pelo serviço de gravação.
 
 ### 1.1 Aplicações e responsabilidades
 
-O monorepo contém três áreas principais:
+1. **PTT Server (Go).** Mantém conexões WebSocket, sessões e participantes por sala, coordena o direito de fala, valida e encaminha mídia, grava transmissões autorizadas, persiste salas, organizações e metadados de gravações no PostgreSQL e expõe endpoints HTTP autenticados.
 
-1. **PTT Server (`Go`) — implementado.** Mantém conexões WebSocket, sessões e participantes por sala, coordena o direito de fala, valida e encaminha mídia, grava transmissões autorizadas, persiste identificadores de salas e metadados de gravações no PostgreSQL e expõe endpoints HTTP.
+2. **PTT Terminal (Go).** Aplicação de linha de comando que conecta ao servidor, participa de várias salas pela mesma conexão WebSocket, permite selecionar a sala de transmissão, captura PCM, codifica Opus, transmite e reproduz áudio. Possui heartbeat e reconexão automática com restauração das salas desejadas. Atualmente recebe um Access Token JWT do Fieldlink Identity pela variável `LINKPTT_ACCESS_TOKEN`.
 
-2. **PTT Terminal (`Go`) — implementado.** Aplicação de linha de comando que conecta ao servidor, participa de várias salas pela mesma conexão WebSocket, permite selecionar a sala de transmissão, captura PCM, codifica Opus, transmite e reproduz áudio. Possui heartbeat e reconexão automática com restauração das salas desejadas.
+3. **Dashboard (TanStack Start, React e TypeScript).** Possui visão geral, gerenciamento básico de salas, participantes, histórico de gravações e páginas de organizações. A integração OAuth/OIDC autentica o dashboard. A tela de monitoramento operacional ainda é um placeholder.
 
-3. **Dashboard (`TanStack Start`, React e TypeScript) — MVP implementado.** Possui visão geral, gerenciamento de salas, participantes e histórico de gravações com reprodução e download de áudio. A tela de monitoramento operacional ainda é um placeholder.
+4. **Fieldlink Identity.** Provedor externo de identidade. Mantém cadastro, senha, sessões e autenticação dos usuários. O LinkPTT valida os Access Tokens emitidos pelo Identity e não armazena senhas de usuários.
 
 ### 1.2 Capacidades implementadas
 
 - Comunicação de voz half-duplex usando Opus e mensagens binárias WebSocket.
 - Controle de fala por sala, com no máximo um transmissor ativo em cada sala.
-- Uma conexão terminal pode participar de múltiplas salas simultaneamente.
-- Uma conexão terminal pode transmitir em somente uma sala por vez.
-- Áudio recebido separado por sala, com buffers de jitter e decodificação independente.
-- Mixagem de áudio recebido de diferentes salas em uma única saída do terminal.
+- Uma conexão terminal pode participar de múltiplas salas simultaneamente e transmitir em somente uma sala por vez.
+- Áudio recebido separado por sala, com buffers de jitter, decodificação independente e mixagem na saída do terminal.
 - Envelope binário V2 com `RoomID`, utilizado no roteamento e na validação do áudio.
 - Floor lease com duração limitada e renovação automática pelo terminal.
 - Gravação de transmissões autorizadas em OGG/Opus.
 - Metadados das gravações persistidos no PostgreSQL e arquivos no filesystem.
+- Cada gravação registra o `user_id` (subject `sub` do Identity) associado à sessão WebSocket que iniciou a transmissão.
 - API HTTP para criar, listar, consultar e encerrar salas.
-- API HTTP para consultar gravações e acessar o áudio.
-- Dashboard administrativo com overview, salas, participantes e gravações.
+- API HTTP autenticada para consultar gravações e acessar o áudio.
+- Autenticação de Access Tokens do Fieldlink Identity em todas as rotas `/api/*` e no endpoint `/ws`; `/health` permanece público.
+- Verificação OIDC/JWT usando Discovery e JWKS, assinatura EdDSA, issuer, audience, expiração, tipo `at+jwt` e scope `linkptt:access`.
+- Propagação do subject validado para o contexto da aplicação e para as participações WebSocket.
+- Gestão de organizações e membros com papéis `owner`, `admin`, `operator` e `viewer`.
+- Dashboard com overview, salas, participantes, gravações e organizações.
 - Heartbeat WebSocket Ping/Pong no terminal.
 - Reconexão automática com backoff exponencial e jitter.
 - Restauração das salas desejadas após uma nova conexão.
 - Testes unitários, testes de integração de adaptadores e verificações com detector de condições de corrida.
 
-### 1.3 Fora do escopo atual
+### 1.3 Fora do escopo atual ou ainda planejado
 
 - Vídeo, compartilhamento de tela e chamadas full-duplex.
 - Transcrição e análise automática do conteúdo das gravações.
 - Criptografia ponta a ponta (E2EE).
-- Autenticação completa de usuários e dispositivos.
-- Autorização administrativa baseada em identidade persistente.
+- Administração global de salas baseada em uma lista simples de administradores do LinkPTT.
+- Edição de metadados de sala (nome e descrição), arquivamento lógico e descoberta de salas permitidas por usuário/dispositivo.
+- Tokens opacos de dispositivo com escopo de uma ou mais salas, expiração e revogação imediata.
+- Autorização de cada operação WebSocket, mídia e gravação pelo escopo do token ou pelas permissões do usuário.
+- Filtragem das gravações por usuário e salas autorizadas.
 - Persistência de participantes, conexões, sessões e floor leases.
 - Histórico geral de eventos e auditoria administrativa completa.
 - Cluster distribuído, balanceamento de salas entre processos e coordenação distribuída de floor control.
-- Aplicativo mobile ou cliente PTT executado diretamente no navegador.
-- Transcodificação ou decodificação de Opus no caminho normal de distribuição do servidor.
 - Métricas Prometheus, alertas e monitoramento operacional completo.
 
-Esses itens podem ser adicionados conforme os requisitos evoluírem, sem antecipar complexidade desnecessária no MVP.
+### 1.4 Direção aprovada para salas, usuários e dispositivos
+
+A evolução da autorização operacional seguirá um modelo simples, sem substituir nem remover o módulo de organizações existente:
+
+- **Fieldlink Identity continua sendo a fonte de identidade humana.** O usuário se cadastra e mantém sua senha no Identity. O LinkPTT não recebe nem armazena essa senha.
+- **Usuário do terminal TS:** autentica via OIDC com sua conta do Identity. O backend usa o subject (`sub`) como identificador estável e retorna somente as salas permitidas àquela identidade.
+- **Administrador global do LinkPTT:** pode criar, editar e arquivar salas e emitir/revogar tokens de dispositivo. A primeira implementação poderá usar uma configuração de subjects administradores, por exemplo `LINKPTT_ADMIN_USER_IDS`, sem criar outra hierarquia de papéis para administrar salas.
+- **Token de dispositivo Go:** credencial opaca, vinculada a um usuário do Identity e a uma ou mais salas. O próprio token identifica o usuário e define o escopo de salas permitido ao terminal.
+- **Terminal Go:** usa o token como configuração de acesso, descobre as salas autorizadas e entra nelas automaticamente, preservando o comportamento multi-room existente.
+- **Separação de privilégios:** um token de dispositivo concede participação operacional apenas nas salas listadas. Nunca concede poderes administrativos para criar, editar ou arquivar salas, nem criar ou revogar tokens.
+- **Organizações:** permanecem implementadas e inalteradas nesta etapa. O novo modelo de salas e tokens não depende de uma organização; eventual integração poderá ser avaliada futuramente.
+
+Política inicial proposta para salas:
+
+- Para um usuário TS autenticado pelo Identity, as salas disponíveis serão a união das salas associadas aos tokens ativos vinculados ao seu `user_id`.
+- Para um terminal Go, serão permitidas somente as salas vinculadas ao token específico apresentado na conexão.
+- Revogar um token remove a concessão daquele token. Se outro token ativo do mesmo usuário conceder a mesma sala, a identidade humana ainda poderá continuar acessando essa sala.
+- A autorização será verificada no servidor. Conhecer ou enviar um `room_id` não constitui prova de permissão.
 
 ---
 
 ## 2. Decisões arquiteturais atuais
 
-A tabela distingue o comportamento presente do objetivo ou da limitação conhecida.
+A tabela distingue o comportamento presente do objetivo futuro.
 
 | Área | Decisão / estado atual | Observação |
 |---|---|---|
@@ -78,20 +97,26 @@ A tabela distingue o comportamento presente do objetivo ou da limitação conhec
 | Terminal | Go | Executável separado em `cmd/terminal`. |
 | Dashboard | TanStack Start + React + TypeScript | MVP funcional; monitoramento ainda é placeholder. |
 | Transporte em tempo real | WebSocket | Endpoint `/ws`; o terminal pode utilizar `ws://` ou `wss://`. |
-| Controle WebSocket | JSON UTF-8 em mensagens de texto | Envelope versionado, atualmente com versão de controle 1. |
+| Controle WebSocket | JSON UTF-8 em mensagens de texto | Envelope versionado, versão de controle 1. |
 | Mídia WebSocket | Mensagens binárias com pacotes Opus | Envelope binário V1 e V2; V2 inclui `RoomID`. |
 | Codec | `github.com/thesyncim/gopus` | Adaptador em `internal/terminal/adapters/audio/opus`. |
 | Captura de áudio | `github.com/gen2brain/malgo` | Adaptador baseado em miniaudio. |
 | Reprodução de áudio | `github.com/ebitengine/oto/v3` | Saída PCM no terminal. |
 | WebSocket Go | `github.com/coder/websocket` | Utilizado pelo servidor e cliente terminal. |
-| Persistência | PostgreSQL via `pgx/v5` + filesystem | PostgreSQL persiste IDs das salas e metadados de gravações; arquivos de áudio ficam no filesystem. |
+| Persistência | PostgreSQL via `pgx/v5` + filesystem | PostgreSQL persiste salas, organizações, membros e metadados de gravação; arquivos de áudio ficam no filesystem. |
 | Estado de sessão | Memória do processo | Participantes, conexões e leases não são persistidos. |
 | Duração padrão do floor lease | 30 segundos | Configurada em `cmd/server/dependencies.go`. |
 | Distribuição de mídia | Fan-out em memória por sala | Adequado a uma única instância do servidor. |
 | Gravações | OGG/Opus por transmissão PTT | Uma gravação lógica é associada a cada novo lease concedido. |
-| Diretório de gravações | `LINKPTT_RECORDINGS_DIR` | Default: `./.data/recordings`; o Compose de produção configura o volume do container. |
+| Diretório de gravações | `LINKPTT_RECORDINGS_DIR` | Default: `./.data/recordings`. |
 | Heartbeat do terminal | WebSocket Ping/Pong | Ping a cada 40 segundos e timeout de 10 segundos para Pong. |
 | Reconexão do terminal | Supervisor com backoff exponencial e jitter | Tentativas indefinidas enquanto o processo estiver ativo. |
+| Identidade humana | Access Token OIDC/JWT do Fieldlink Identity | Já validado no middleware HTTP/WebSocket. |
+| Scope OIDC exigido | `linkptt:access` | Validado pelo verificador de Access Token. |
+| Credencial atual do terminal Go | JWT do Identity | Configurada em `LINKPTT_ACCESS_TOKEN`; token opaco `lptt_...` ainda não existe. |
+| Autorização de sala | Parcial | A autenticação existe; a política global de administrador e o escopo multi-room por usuário/token ainda serão implementados. |
+| Metadados atuais de sala | ID e data de criação | Nome, descrição e arquivamento lógico ainda não existem. |
+| Organizações | PostgreSQL + domínio e casos de uso próprios | Gestão atual de organizações/membros permanece independente desta evolução. |
 | JavaScript package manager | Bun | O projeto mantém `bun.lock`. |
 | Versão Go do módulo | Go 1.27.4 | Conforme `go.mod`. |
 
@@ -115,15 +140,18 @@ A gravação é uma responsabilidade separada do caminho de distribuição: para
 
 ### 2.2 Persistência e ciclo de vida do estado
 
-O PostgreSQL persiste:
+O PostgreSQL persiste atualmente:
 
-- Identificadores das salas.
-- Metadados das gravações de transmissão.
+- Identificadores das salas e suas datas de criação.
+- Metadados das gravações de transmissão, incluindo `user_id`.
+- Organizações, membros, papéis e estados das associações.
 
-Migrações:
+Migrações atuais em `migrations/server`:
 
-- `migrations/server/000001_create_rooms.up.sql`
-- `migrations/server/000002_create_transmission_recordings.up.sql`
+- `000001_create_rooms`
+- `000002_create_transmission_recordings`
+- `000003_add_user_id_to_transmission_recordings`
+- `000004_create_organizations`
 
 O agregado `domain.Room` mantém em memória:
 
@@ -133,9 +161,11 @@ O agregado `domain.Room` mantém em memória:
 
 O repositório PostgreSQL mantém um cache de agregados `Room` no processo para que consultas repetidas reutilizem a mesma instância e preservem o estado volátil enquanto o processo estiver ativo.
 
-**Consequência importante:** após reiniciar o servidor, os IDs das salas continuam no banco, mas os agregados são reconstruídos sem participantes e sem floor lease. Participantes, conexões, leases, assinaturas de eventos e roteamento de áudio não são restaurados do PostgreSQL.
+**Consequência importante:** após reiniciar o servidor, os IDs das salas continuam no banco, mas os agregados são reconstruídos sem participantes e sem floor lease. Participantes, conexões, leases, inscrições de eventos e roteamento de áudio não são restaurados do PostgreSQL.
 
-Os metadados das gravações concluídas continuam disponíveis desde que o banco e os arquivos de áudio sejam preservados.
+Os metadados das gravações concluídas continuam disponíveis desde que o banco e os arquivos de áudio sejam preservados. O `user_id` já é persistido nos metadados, mas os endpoints de gravação ainda precisam aplicar filtros de propriedade e autorização por sala.
+
+As tabelas de organizações e membros também são persistidas. Elas permanecem ativas e não serão removidas pela simplificação proposta para salas e tokens.
 
 A persistência atual não deve ser descrita como persistência completa de sessões ou do estado de comunicação.
 
@@ -148,7 +178,7 @@ A gravação é integrada ao ciclo de vida do floor lease.
 - O arquivo e o stream OGG/Opus são inicializados sob demanda quando chega o primeiro frame autorizado.
 - Uma transmissão sem frames de áudio termina com status `no_audio`.
 - O áudio é armazenado em OGG/Opus mono a 48 kHz.
-- Intervalos DTX são reconstruídos como silêncio com base nos timestamps, limitados a 30 segundos por lacuna na configuração default.
+- Intervalos DTX são reconstruídos como silêncio com base nos timestamps, limitados pela configuração do serviço.
 - A gravação é finalizada na liberação ou expiração do lease, quando o participante sai da sala ou quando a sessão WebSocket é encerrada.
 - Falhas de gravação são registradas, mas não bloqueiam por si só o fan-out do áudio autorizado.
 
@@ -164,7 +194,7 @@ Os estados possíveis incluem:
 
 Metadados são persistidos no PostgreSQL. Os arquivos ficam em `LINKPTT_RECORDINGS_DIR`, cujo default é `./.data/recordings`.
 
-Backup e restauração precisam preservar os dois recursos. Preservar somente o banco ou somente os arquivos não é suficiente para recuperar integralmente as gravações.
+Backup e restauração precisam preservar banco e arquivos. Preservar somente um deles não é suficiente para recuperar integralmente as gravações.
 
 ### 2.4 Dependências nativas e hardware
 
@@ -194,7 +224,8 @@ Cada componente deve ter uma razão principal para mudar:
 - `ConnectionSupervisor` administra o ciclo de vida das conexões; não implementa regras de floor control.
 - Handler WebSocket traduz mensagens e orquestra casos de uso.
 - Repositório persiste ou recupera dados; não decide política de transmissão.
-- `RecordingService` coordena a gravação; não deve assumir a responsabilidade pelo fan-out.
+- `RecordingService` coordena a gravação; não assume a responsabilidade pelo fan-out.
+- Verificador de identidade valida credenciais; políticas de autorização decidem o que a identidade pode fazer.
 - Dashboard consome API e não implementa o roteamento de áudio.
 
 ### 3.2 Open/Closed Principle (OCP)
@@ -209,6 +240,7 @@ Exemplos atuais e extensões possíveis:
 - `Transport`: WebSocket atual; outro transporte exigiria implementação e testes de contrato equivalentes.
 - `Heartbeater`: capacidade opcional para transporte que suporta Ping/Pong.
 - `RoomReader` / `RoomCreator` / `RoomDeleter`: repositórios PostgreSQL e memória implementam os contratos exigidos pelos casos de uso.
+- Autenticação: o verificador OIDC atual é uma implementação; o futuro autenticador composto poderá reconhecer também tokens opacos de dispositivo.
 - Distribuição de áudio: o fan-out atual é local ao processo; uma solução entre instâncias deverá ser introduzida atrás de uma abstração apropriada quando necessária.
 
 ### 3.3 Liskov Substitution Principle (LSP)
@@ -242,7 +274,9 @@ Casos de uso dependem de abstrações definidas pelo projeto. Bibliotecas extern
 
 ```mermaid
 flowchart TB
-    subgraph Terminal[PTT Terminal — Go]
+    Identity[Fieldlink Identity / OIDC]
+    Dashboard[Dashboard TanStack Start]
+    subgraph Terminal[PTT Terminal Go]
         CLI[CLI / Room Registry]
         Supervisor[Connection Supervisor]
         Session[Session + Ping/Pong]
@@ -253,14 +287,14 @@ flowchart TB
         Decoders[Decoders Opus por Sala]
         Mixer[Mixagem PCM]
         Output[oto Audio Output]
-
         CLI --> Supervisor --> Session --> WSClient
         CLI --> Capture
         Capture --> Encoder --> Session
         Session --> Buffers --> Decoders --> Mixer --> Output
     end
 
-    subgraph Server[PTT Server — Go]
+    subgraph Server[PTT Server Go]
+        Auth[OIDC Auth Middleware]
         Gateway[WebSocket Gateway]
         Control[Control Handler / Session State]
         Audio[Audio Handler / Authorization]
@@ -270,10 +304,11 @@ flowchart TB
         EventBus[Event Bus por Sala]
         Recording[RecordingService / OGG Opus]
         Files[(Filesystem de áudio)]
-        HTTP[HTTP: Health / Rooms / Recordings]
+        HTTP[HTTP: Health / Rooms / Recordings / Organizations]
         Repositories[PostgreSQL Repositories]
         DB[(PostgreSQL)]
-
+        Auth --> HTTP
+        Auth --> Gateway
         Gateway --> Control
         Gateway --> Audio
         Control --> UseCases --> Domain
@@ -288,13 +323,17 @@ flowchart TB
         HTTP --> Repositories
     end
 
-    Session <-->|WebSocket: controle JSON + áudio binário + Ping/Pong| Gateway
-    Dashboard[Dashboard TanStack Start] -->|HTTP JSON / áudio| HTTP
+    Identity --> Auth
+    WSClient <-->|WebSocket: controle JSON + áudio binário + Ping/Pong| Gateway
+    Dashboard -->|OAuth/OIDC| Identity
+    Dashboard -->|HTTP JSON / áudio autenticado| HTTP
 ```
 
-O grafo de dependências do servidor é montado em `cmd/server/dependencies.go` e `cmd/server/main.go`.
+O middleware de autenticação valida o Access Token recebido antes de encaminhar requisições HTTP ou o handshake WebSocket. A configuração do grafo está em `cmd/server/dependencies.go`, `cmd/server/authentication.go` e `cmd/server/main.go`.
 
 O terminal compõe o `ConnectionSupervisor`, a fábrica de sessões, o roteador de sessão e os recursos de áudio em `cmd/terminal/main.go`.
+
+O diagrama representa a arquitetura atual. O futuro autenticador de tokens opacos e a autorização por escopo de salas serão adicionados sem colocar lógica de identidade no domínio de áudio.
 
 ### 4.2 Plano de controle e plano de mídia
 
@@ -344,26 +383,25 @@ O servidor não cria uma gravação separada por frame e não deve gravar áudio
 2. Abrir o pool PostgreSQL e validar a conexão.
 3. Construir os repositórios PostgreSQL, o armazenamento de gravações no filesystem e as dependências de aplicação.
 4. Construir o event bus, o `AudioHub`, os handlers HTTP/WebSocket e o gateway.
-5. Escutar no endereço definido por `LINKPTT_SERVER_ADDR`; o default atual é `127.0.0.1:8080`.
-6. Encerrar o servidor de forma controlada quando receber sinal de interrupção ou término.
+5. Inicializar o verificador de Access Token do Fieldlink Identity usando `LINKPTT_IDENTITY_ISSUER` e `LINKPTT_IDENTITY_RESOURCE`.
+6. Registrar `/health` como público e proteger `/api/*` e `/ws` com autenticação.
+7. Escutar no endereço definido por `LINKPTT_SERVER_ADDR`; o default atual é `127.0.0.1:8080`.
+8. Encerrar o servidor de forma controlada quando receber sinal de interrupção ou término.
 
 O processo não carrega automaticamente um arquivo `.env`. As variáveis devem ser fornecidas pelo ambiente, Compose, gerenciador de processos ou carregadas explicitamente no shell durante desenvolvimento.
 
 ### 5.2 Inicialização do terminal
 
-1. Ler o endpoint WebSocket pela flag `-server`; o default local é `ws://127.0.0.1:8080/ws`.
-2. Criar uma fábrica de sessões e iniciar o `ConnectionSupervisor`.
-3. Cada nova conexão cria uma nova `Session`, que inicia leitura de mensagens e heartbeat.
-4. Inicializar uma única saída de áudio para o ciclo de vida do processo, além dos buffers de jitter e decoders por sala.
-5. Quando uma sessão fica disponível, restaurar as salas desejadas.
-6. Somente depois da restauração, liberar o roteador para os comandos de rede.
-7. Manter a CLI disponível enquanto a conexão estiver indisponível.
+1. Ler o endpoint WebSocket pela flag `-server`; o default atual é `wss://linkptt.fieldlink.net.br/ws`, podendo ser substituído por `ws://127.0.0.1:8080/ws` no desenvolvimento.
+2. Ler `LINKPTT_ACCESS_TOKEN` do ambiente. **No código atual, esse valor deve ser um Access Token JWT válido do Fieldlink Identity**, com audience/resource e scope exigidos pelo servidor.
+3. Criar uma fábrica de sessões e iniciar o `ConnectionSupervisor`.
+4. Cada nova conexão cria uma nova `Session` e envia o bearer token no handshake WebSocket; a Session inicia leitura de mensagens e heartbeat.
+5. Inicializar uma única saída de áudio para o ciclo de vida do processo, além dos buffers de jitter e decoders por sala.
+6. Quando uma sessão fica disponível, restaurar as salas desejadas.
+7. Somente depois da restauração, liberar o roteador para os comandos de rede.
+8. Manter a CLI disponível enquanto a conexão estiver indisponível.
 
-O endpoint pode ser substituído, por exemplo, por:
-
-```bash
-./bin/ptt-terminal -server wss://linkptt.fieldlink.net.br/ws
-```
+**Evolução planejada:** após a implementação dos tokens opacos, o terminal Go usará o mesmo `LINKPTT_ACCESS_TOKEN` com um segredo `lptt_...` emitido pelo Dashboard. O servidor reconhecerá essa credencial, resolverá o subject, o `token_id` e o escopo de salas, e o terminal descobrirá/ingressará automaticamente nas salas concedidas. Não exigir OAuth interativo, senha do Identity ou `room_id` manual na configuração do dispositivo.
 
 ### 5.3 Entrada em múltiplas salas
 
@@ -375,6 +413,8 @@ O endpoint pode ser substituído, por exemplo, por:
 6. O mesmo fluxo pode ser repetido para outras salas sem abrir outra conexão WebSocket.
 
 O `participant_id` é associado à participação daquela conexão em uma sala; não deve ser tratado como identidade de usuário ou dispositivo autenticado.
+
+**Evolução planejada:** antes de executar `JoinRoom`, o servidor também verificará que a sala está ativa e incluída no escopo da identidade/token. A descoberta via `/api/v1/me/rooms` deverá permitir ao terminal preencher sua lista desejada sem configuração manual.
 
 ### 5.4 Transmitir áudio em uma sala
 
@@ -410,6 +450,7 @@ Se não houver frame disponível de uma sala em um tick, ela não contribui áud
 - A autoridade sobre o floor é do servidor.
 - Toda solicitação deve validar a participação do terminal na sala.
 - Todo pacote de áudio recebido deve ser validado contra a sala e o lease ativo do participante.
+- Na futura autorização por token, essas verificações também exigirão que a sala pertença ao escopo concedido.
 - A renovação automática deve parar quando o lease for liberado, expirar ou apresentar erro.
 - O floor deve ser liberado em `ptt.release`, saída da sala, desconexão ou expiração do lease.
 - Um terminal não deve retomar transmissão automaticamente após reconexão; deve solicitar um novo floor.
@@ -433,7 +474,7 @@ O terminal trata cada WebSocket como uma sessão substituível.
 
 A lista de salas desejadas existe apenas na memória do processo. Reiniciar o terminal não restaura automaticamente as salas da execução anterior.
 
-Heartbeat detecta indisponibilidade do transporte; não mede qualidade do áudio nem substitui telemetria de rede.
+**Evolução planejada:** após implementar o token opaco, cada nova conexão deverá validar novamente o token e redescobrir as salas autorizadas. A revogação ou expiração do token deve impedir reconexão e encerrar conexões ainda ativas.
 
 ---
 
@@ -567,6 +608,8 @@ O servidor não deve aceitar o `RoomID` de um frame como prova de autorização.
 
 Para V1, que não carrega `RoomID`, o servidor usa a sala transmissora associada ao estado de controle da sessão. A V2 é o formato usado pelo terminal multi-room.
 
+**Evolução planejada:** a validação do token e de seu escopo de salas será feita antes de admitir `room.join` e será mantida no estado autenticado da sessão. O handler de áudio deve validar o escopo além da participação e do lease.
+
 ### 6.6 Validação geral do protocolo
 
 - Validar o tipo de mensagem (texto ou binária) antes de processar.
@@ -633,12 +676,14 @@ linkptt/
 │       │   │   ├── participants/
 │       │   │   ├── recordings/
 │       │   │   ├── rooms/
+│       │   │   ├── organizations/
 │       │   │   └── shared/
 │       │   ├── lib/api/
 │       │   └── routes/
 │       └── Dockerfile
 ├── cmd/
 │   ├── server/
+│   │   ├── authentication.go
 │   │   ├── dependencies.go
 │   │   └── main.go
 │   └── terminal/
@@ -650,19 +695,11 @@ linkptt/
 ├── internal/
 │   ├── server/
 │   │   ├── domain/
-│   │   │   └── transmission_recording.go
 │   │   ├── application/
-│   │   │   ├── recording_service.go
-│   │   │   ├── recording_ports.go
-│   │   │   └── ...
 │   │   ├── adapters/
 │   │   │   └── websocket/
-│   │   │       ├── audio_handler.go
-│   │   │       ├── audio_hub.go
-│   │   │       ├── control_handler.go
-│   │   │       ├── connection.go
-│   │   │       └── gateway.go
 │   │   └── infrastructure/
+│   │       ├── authn/
 │   │       ├── clock/
 │   │       ├── eventbus/
 │   │       ├── filesystem/
@@ -673,16 +710,13 @@ linkptt/
 │   │       └── recording/
 │   └── terminal/
 │       ├── application/
-│       │   ├── connection_supervisor.go
-│       │   ├── session.go
-│       │   ├── session_options.go
-│       │   └── ...
 │       ├── ports/
 │       └── adapters/
 │           ├── audio/
 │           │   ├── malgo/
 │           │   ├── opus/
-│           │   └── oto/
+│           │   ├── oto/
+│           │   └── processing/
 │           └── transport/websocket/
 ├── migrations/
 │   └── server/
@@ -702,14 +736,14 @@ linkptt/
 └── ARCHITECTURE.md
 ```
 
-A árvore destaca os diretórios e arquivos relevantes para a arquitetura; testes e arquivos auxiliares foram omitidos.
+A árvore destaca diretórios e arquivos relevantes para a arquitetura; testes e arquivos auxiliares foram omitidos.
 
 ### 7.3 Regras de dependência
 
 - `internal/server/domain` não importa `application`, `adapters`, bibliotecas de banco ou WebSocket.
 - `internal/server/application` pode importar `domain`; contém casos de uso e as interfaces requeridas por eles.
 - `internal/server/adapters/websocket` adapta mensagens e conexões às operações de aplicação.
-- `internal/server/infrastructure` implementa persistência, relógio, event bus, HTTP e armazenamento de gravações.
+- `internal/server/infrastructure` implementa persistência, relógio, event bus, HTTP, autenticação e armazenamento de gravações.
 - `internal/terminal/application` coordena sessão, reconexão, transmissão, leases, jitter e reprodução sem depender diretamente de dispositivos concretos.
 - `internal/terminal/ports` contém abstrações para áudio, codec e transporte.
 - `internal/terminal/adapters` implementa essas portas com bibliotecas externas.
@@ -727,39 +761,49 @@ Os exemplos desta seção são contratos conceituais. A assinatura real deve ser
 
 Entidades principais:
 
-- `Room`: agregado que contém ID, participantes, floor lease e estado de fechamento; sincroniza seu estado interno.
-- `Participant`: participação identificada dentro de uma sala.
+- `Room`: agregado que contém atualmente ID, participantes, floor lease e estado de fechamento; sincroniza seu estado interno. A evolução adicionará nome, descrição e estado de arquivamento, sem confundir arquivamento persistente com o estado transitório de fechamento.
+- `Participant`: participação identificada dentro de uma sala e associada ao `user_id` autenticado.
 - `FloorLease`: concessão temporária que associa lease, participante e expiração.
-- `TransmissionRecording`: registro de uma transmissão PTT, com identificação da sala, participante, lease, horários, status e metadados do artefato.
+- `TransmissionRecording`: registro de uma transmissão PTT, com identificação da sala, participante, lease, horários, status e `user_id` do Identity.
 
 Casos de uso atuais incluem:
 
-- `CreateRoom`
-- `CloseRoom`
-- `JoinRoom`
-- `LeaveRoom`
-- `RequestFloor`
-- `RenewFloor`
-- `ReleaseFloor`
-- `AuthorizeAudio`
-- `ListRoomRecordings`
-- `GetRecording`
-- `OpenRecordingAudio`
+- `CreateRoom` e `CloseRoom`.
+- `JoinRoom` e `LeaveRoom`.
+- `RequestFloor`, `RenewFloor`, `ReleaseFloor` e `AuthorizeAudio`.
+- `ListRoomRecordings`, `GetRecording` e `OpenRecordingAudio`.
+- Casos de uso de organizações: criação, consulta, associação de membros, alteração de papéis/estados, remoção, transferência de propriedade, suspensão e reativação.
+
+Evoluções de aplicação planejadas:
+
+- `UpdateRoom` e `ArchiveRoom`, mantendo regras de domínio fora dos handlers.
+- `ListMyRooms` / `ResolveAuthorizedRooms` para descobrir as salas acessíveis ao subject ou ao token.
+- `CreateAccessToken`, `ListAccessTokens`, `GetAccessToken` e `RevokeAccessToken`.
+- Uma política de autorização comum para operações HTTP, WebSocket, mídia e gravações.
+
+Não introduzir uma hierarquia paralela de papéis de organização para controlar salas globais. A primeira política administrativa será global e baseada nos subjects configurados como administradores.
 
 ### 8.2 Servidor — adaptadores e infraestrutura
 
 - `Gateway`: aceita conexão WebSocket e aplica limites de mensagem.
-- `ControlHandler`: processa controle da sessão; mantém participações múltiplas por conexão e uma única sala transmissora por vez.
+- `ControlHandler`: processa controle da sessão; mantém participações múltiplas por conexão e uma única sala transmissora por vez. Captura o `user_id` do contexto de autenticação.
 - `AudioHandler`: valida autorização de áudio, integra gravação e encaminha pacotes.
 - `AudioHub`: registra conexões por sala e encaminha aos participantes da mesma sala, exceto o remetente.
 - `EventBus`: distribui eventos de domínio por sala para os assinantes daquela sala.
-- `RoomHandler`: expõe endpoints HTTP de salas.
-- `RecordingHandler`: expõe endpoints HTTP para listagem, metadados e áudio de gravações.
+- `RoomHandler`: expõe endpoints HTTP de salas. Atualmente cria, lista, consulta e encerra/remove salas vazias; edição de metadados e autorização administrativa global ainda não existem.
+- `RecordingHandler`: expõe endpoints HTTP autenticados para listagem, metadados e áudio de gravações; filtros por proprietário e escopo de salas ainda precisam ser aplicados.
+- `OrganizationHandler` e `OrganizationManagementHandler`: expõem o fluxo atual de organizações e membros; devem permanecer independentes da evolução de salas.
+- `Access Token Verifier`: carrega OIDC Discovery/JWKS do Fieldlink Identity e valida assinatura, issuer, audience, tipo, expiração e scope.
+- `Authentication middleware`: exige `Authorization: Bearer` nas rotas `/api/*` e `/ws`, injeta `Principal` e `application.Identity` no contexto; `/health` é público.
 - `RoomRepository` PostgreSQL: persiste IDs e mantém cache dos agregados carregados.
-- `TransmissionRecordingRepository` PostgreSQL: persiste metadados das gravações.
+- `TransmissionRecordingRepository` PostgreSQL: persiste metadados, inclusive `user_id`.
 - `RecordingService`: cria e finaliza gravações por lease, persiste metadados e coordena o stream de áudio.
-- Storage de filesystem: cria, abre, confirma e aborta artefatos de gravação.
-- `OpusRecordingStream`: decodifica frames Opus autorizados, reconstrói intervalos DTX e produz OGG/Opus.
+
+Adaptadores planejados para tokens de dispositivo:
+
+- `AccessTokenRepository`: armazena metadados e hash do token opaco, nunca o segredo original.
+- `AccessTokenAuthenticator`: resolve token opaco para subject, `token_id` e conjunto autorizado de salas.
+- `ActiveSessionRegistry`: relaciona `token_id` às conexões WebSocket ativas para encerrá-las durante revogação ou expiração.
 
 ### 8.3 Terminal — aplicação e portas
 
@@ -773,6 +817,12 @@ Responsabilidades atuais:
 - `RoomAudioPlayback`: mantém decoder por sala, combina samples disponíveis e envia PCM à saída.
 - `terminalRoomRegistry`: mantém salas desejadas, sala selecionada, lease e estado local de transmissão.
 - `sessionRouter`: impede que comandos usem uma sessão antes da restauração das participações.
+
+Evolução planejada:
+
+- Manter a variável `LINKPTT_ACCESS_TOKEN` como configuração de credencial; depois da implementação, aceitará o token opaco `lptt_...`.
+- Consultar a API de salas permitidas após a autenticação e preencher o registry de salas sem configuração manual de IDs.
+- Ao reconectar, revalidar a credencial e redescobrir as salas permitidas antes de liberar comandos.
 
 As portas de terminal incluem abstrações de entrada e saída de áudio, codec e transporte. Adaptadores concretos não devem ser instanciados dentro dos casos de uso.
 
@@ -843,6 +893,7 @@ Escala horizontal exige decisões separadas para:
 - Distribuição de eventos.
 - Afinidade ou roteamento das conexões.
 - Expiração e recuperação após falha de nó.
+- Distribuição entre instâncias das notificações de revogação de tokens.
 
 ---
 
@@ -850,23 +901,33 @@ Escala horizontal exige decisões separadas para:
 
 ### 10.1 Endpoints HTTP implementados
 
-O servidor HTTP atual registra health check, API de salas, API de gravações e WebSocket no mesmo router.
+O health check é público. As rotas `/api/*` e o handshake de `/ws` exigem um Access Token Bearer válido do Fieldlink Identity.
 
 | Método | Endpoint | Finalidade | Resposta de sucesso |
 |---|---|---|---|
 | `GET` | `/health` | Health check básico do processo. | `200 OK` |
-| `POST` | `/api/v1/rooms` | Criar uma sala com ID gerado pelo servidor. | `201 Created` |
-| `GET` | `/api/v1/rooms` | Listar salas persistidas. | `200 OK` |
-| `GET` | `/api/v1/rooms/{roomID}` | Consultar uma sala pelo ID. | `200 OK` |
-| `DELETE` | `/api/v1/rooms/{roomID}` | Encerrar e remover uma sala vazia. | `204 No Content` |
+| `POST` | `/api/v1/rooms` | Criar sala com ID gerado pelo servidor; atualmente sem metadados. | `201 Created` |
+| `GET` | `/api/v1/rooms` | Listar salas. Atualmente não filtra por permissões. | `200 OK` |
+| `GET` | `/api/v1/rooms/{roomID}` | Consultar sala pelo ID. | `200 OK` |
+| `DELETE` | `/api/v1/rooms/{roomID}` | Encerrar e remover fisicamente uma sala vazia. | `204 No Content` |
 | `GET` | `/api/v1/rooms/{roomID}/recordings` | Listar gravações da sala com `limit` e `offset`. | `200 OK` |
 | `GET` | `/api/v1/recordings/{recordingID}` | Consultar metadados de uma gravação. | `200 OK` |
 | `GET` | `/api/v1/recordings/{recordingID}/audio` | Reproduzir ou baixar OGG/Opus; suporta HTTP Range. | `200 OK` ou `206 Partial Content` |
-| `GET` | `/ws` | Upgrade para sessão WebSocket de controle e mídia. | Handshake WebSocket |
+| `POST` | `/api/v1/organizations` | Criar organização. | `201 Created` |
+| `GET` | `/api/v1/organizations` | Listar organizações do usuário autenticado. | `200 OK` |
+| `GET` | `/api/v1/organizations/{organizationID}` | Consultar organização e membros. | `200 OK` |
+| `POST` | `/api/v1/organizations/{organizationID}/members` | Associar usuário à organização com papel. | `201 Created` |
+| `PATCH` | `/api/v1/organizations/{organizationID}/members/{userID}/role` | Alterar papel de membro. | `200 OK` |
+| `PATCH` | `/api/v1/organizations/{organizationID}/members/{userID}/status` | Ativar ou suspender associação. | `200 OK` |
+| `DELETE` | `/api/v1/organizations/{organizationID}/members/{userID}` | Remover associação. | `204 No Content` |
+| `POST` | `/api/v1/organizations/{organizationID}/transfer-ownership` | Transferir propriedade. | `200 OK` |
+| `POST` | `/api/v1/organizations/{organizationID}/suspend` | Suspender organização. | `204 No Content` |
+| `POST` | `/api/v1/organizations/{organizationID}/reactivate` | Reativar organização. | `204 No Content` |
+| `GET` | `/ws` | Upgrade para sessão WebSocket de controle e mídia; exige autenticação. | Handshake WebSocket |
 
-A listagem retorna as salas em ordem determinística por ID. Quando não há salas, retorna array vazio (`[]`), não `null`.
+A listagem atual de salas retorna as salas em ordem determinística por ID. Quando não há salas, retorna array vazio (`[]`), não `null`.
 
-### 10.2 Representação de sala
+### 10.2 Representação atual de sala
 
 A consulta individual e a listagem utilizam a mesma representação:
 
@@ -874,123 +935,260 @@ A consulta individual e a listagem utilizam a mesma representação:
 {
   "id": "room-uuid",
   "status": "open",
-  "participants": [
-    "participant-id"
-  ],
+  "participants": ["participant-id"],
   "floor": {
     "participant_id": "participant-id",
-    "expires_at": "2026-12-07T12:00:30Z"
+    "expires_at": "2026-12-18T12:00:30Z"
   }
 }
 ```
 
-`floor` é omitido quando não existe uma concessão ativa.
+O campo `floor` é omitido quando não existe uma concessão ativa. O campo `participants` representa participações atualmente conhecidas pelo agregado em memória, não um histórico persistido.
 
-O campo `participants` representa as participações atualmente conhecidas pelo agregado em memória, não um histórico persistido.
-
-O endpoint de encerramento rejeita sala não vazia com conflito. Após encerramento e exclusão, uma consulta posterior pelo ID retorna sala não encontrada.
+O endpoint DELETE atual rejeita sala não vazia com conflito. Após encerramento e exclusão, uma consulta posterior pelo ID retorna sala não encontrada.
 
 ### 10.3 Gravações de transmissão
 
-A listagem por sala retorna:
+A listagem por sala retorna `recordings`, `total`, `limit` e `offset`. O tamanho padrão da página é 50 itens e o máximo é 100.
 
-- `recordings`
-- `total`
-- `limit`
-- `offset`
+Os metadados incluem ID da gravação, sala, participante, `user_id`, lease, horários, duração, amostras, tamanho do arquivo, status e motivo do encerramento.
 
-O tamanho padrão da página é 50 itens e o máximo é 100.
+O endpoint de áudio usa `http.ServeContent`, informa `Content-Type: audio/ogg` e suporta requisições `Range`.
 
-Os metadados incluem:
-
-- ID da gravação.
-- ID da sala.
-- ID do participante.
-- Horários de início e término.
-- Duração.
-- Quantidade de amostras.
-- Tamanho do arquivo.
-- Status.
-- Motivo do encerramento.
-
-O endpoint de áudio usa `http.ServeContent`, informa `Content-Type: audio/ogg` e suporta requisições `Range`. Isso permite reprodução e busca no player quando o cliente suporta requisições parciais.
-
-O áudio só é servido quando há artefato disponível e os metadados correspondem a uma gravação consultável.
-
-**Importante:** a API ainda não possui autenticação/autorização. Os endpoints administrativos e de gravação precisam ser protegidos por controles de rede ou perímetro antes de serem expostos publicamente. Não expor gravações sensíveis sem controle de acesso.
+**Estado de autorização:** os endpoints de gravação exigem um Access Token válido do Identity, mas ainda não filtram os resultados pelo `user_id` nem pelas salas autorizadas do usuário. O vínculo `user_id` já está persistido e deve ser usado na próxima etapa para aplicar a política de acesso. Não considerar a autenticação atual suficiente para compartilhar gravações sensíveis com qualquer usuário autenticado.
 
 ### 10.4 Erros HTTP
 
 O handler converte erros de aplicação/domínio para respostas JSON com código estável. Entre os casos relevantes:
 
 - `400 Bad Request`: identificador, comando ou paginação inválidos.
-- `404 Not Found`: sala ou gravação não encontrada.
+- `401 Unauthorized`: bearer ausente ou Access Token inválido.
+- `403 Forbidden`: operação não autorizada quando a política correspondente é aplicada.
+- `404 Not Found`: sala, organização ou gravação não encontrada.
 - `409 Conflict`: sala não vazia ou áudio indisponível.
 - `408 Request Timeout`: contexto cancelado ou deadline excedido durante a operação.
 - `500 Internal Server Error`: falha não classificada como erro de entrada ou domínio.
 
-Não expor detalhes internos ou credenciais na resposta pública.
+Não expor detalhes internos, tokens ou segredos na resposta pública.
 
-### 10.5 Evolução da API
+### 10.5 Evolução planejada da API de salas e tokens
 
-Os itens abaixo ainda não devem ser apresentados como implementados:
+Os endpoints abaixo são propostas; não estão implementados:
 
-- Autenticação e autorização administrativa.
-- Listagem de conexões WebSocket individuais.
-- Monitoramento de conexões em tempo real e métricas operacionais.
-- Filtros administrativos adicionais.
-- Eventos administrativos por SSE ou WebSocket separado.
+| Método | Endpoint proposto | Finalidade |
+|---|---|---|
+| `PATCH` | `/api/v1/rooms/{roomID}` | Editar nome e descrição da sala; somente administrador global. |
+| `DELETE` | `/api/v1/rooms/{roomID}` | Arquivar logicamente a sala; somente administrador global. |
+| `GET` | `/api/v1/me/rooms` | Retornar as salas autorizadas para a identidade ou para o token atual. |
+| `POST` | `/api/v1/access-tokens` | Criar token para usuário cadastrado no Identity e uma ou mais salas; somente administrador global. |
+| `GET` | `/api/v1/access-tokens` | Listar tokens e metadados sem revelar segredos; somente administrador global. |
+| `GET` | `/api/v1/access-tokens/{tokenID}` | Consultar detalhes e escopo do token; somente administrador global. |
+| `DELETE` | `/api/v1/access-tokens/{tokenID}` | Revogar token e encerrar sessões WebSocket associadas; somente administrador global. |
 
-### 10.6 Dashboard
+O `POST /api/v1/access-tokens` receberá, no mínimo, `name`, `user_id` (subject do Identity), `room_ids` e expiração opcional. O segredo completo será mostrado uma única vez após a criação. Uma chamada posterior nunca recuperará o segredo original.
 
-O dashboard implementado em `apps/dashboard` utiliza TanStack Start, React e TypeScript. Consome a API Go por cliente HTTP tipado e permanece fora do plano de mídia.
+O POST atual de criação de sala será estendido para receber `name` e `description`. O PATCH permitirá atualizar esses campos. O ID continuará sendo gerado no servidor.
 
-Features funcionais no MVP:
+A criação de token precisa associar uma conta real do Identity. Como o LinkPTT atualmente não possui diretório de usuários do Identity, a implementação deve definir como verificar/localizar o subject (por exemplo, integração administrativa suportada pelo Identity ou seleção/entrada controlada do `sub`). Não persistir silenciosamente um identificador que não possa ser validado como usuário existente.
+
+O endpoint `/api/v1/rooms` será reservado à administração global. Usuários comuns e terminais consultarão `/api/v1/me/rooms`. Um usuário TS obterá a união das salas concedidas por tokens ativos vinculados ao seu `user_id`; um token Go verá somente as salas associadas a ele.
+
+A listagem de tokens nunca retornará o segredo original. Deve retornar metadados como nome, usuário, salas, criação, expiração, última utilização, prefixo identificador e estado ativo/revogado.
+
+### 10.6 Política de ciclo de vida das salas
+
+A tabela `rooms` atual contém somente `id` e `created_at`. Uma migração futura deverá adicionar pelo menos `name`, `description` e `archived_at` (ou estado equivalente); o agregado `Room` e seus casos de uso acompanharão os campos persistentes.
+
+Regras planejadas:
+
+- Somente administradores globais criam, editam e arquivam salas.
+- Nome é obrigatório; descrição é opcional.
+- Uma sala arquivada não aparece na descoberta normal e não aceita novas participações.
+- Não arquivar uma sala com participantes ou floor lease ativos.
+- A ação de excluir no Dashboard será arquivamento lógico, preservando o `room_id` e as referências das gravações históricas.
+- Remoção física será uma rotina separada de retenção/expurgo, depois de verificar gravações e dependências.
+- Toda operação WebSocket valida que a sala está ativa e incluída no escopo do usuário ou token.
+- O isolamento multi-room e a regra de um único transmissor por conexão terminal permanecem inalterados.
+
+O estado operacional atual de `Room.Close()` não deve ser confundido com arquivamento persistente. A implementação deverá distinguir fechamento do agregado/limpeza de sessão de arquivamento da sala no catálogo.
+
+### 10.7 Dashboard
+
+O dashboard em `apps/dashboard` utiliza TanStack Start, React e TypeScript. Consome a API Go por cliente HTTP tipado e permanece fora do plano de mídia.
+
+Features atuais:
 
 - **Overview:** estado básico retornado por `/health`, contagem de salas, participações e transmissores ativos.
 - **Rooms:** listagem, criação e encerramento de salas.
 - **Participants:** visão das participações disponíveis por meio dos dados das salas.
 - **Recordings:** listagem paginada por sala, metadados, player OGG/Opus e download.
+- **Organizations:** consulta e gestão de organizações e membros, conforme as permissões `owner`/`admin` implementadas.
 
 A rota `monitoring` ainda é placeholder. Não representa telemetria WebSocket, métricas de rede ou alertas.
 
-A visão geral utiliza somente os dados disponíveis na API e não deve ser interpretada como painel de métricas abrangentes.
+Evolução planejada do Dashboard:
 
-A reprodução utiliza uma rota do próprio dashboard que encaminha a requisição ao endpoint de áudio do servidor.
+- Gestão global de salas com nome, descrição, edição e arquivamento.
+- Gestão de tokens, exibindo nome, usuário, salas, criação, validade, última utilização e estado ativo/revogado.
+- Exibição do segredo do token somente no momento da criação.
+- Seleção de usuários a partir de contas já cadastradas no Fieldlink Identity, sem criar senha no LinkPTT.
+- A gestão atual de organizações permanece disponível e não será migrada nem removida nesta etapa.
 
 ---
 
-## 11. Segurança e limites atuais
+## 11. Segurança e autorização
 
-A autorização de transmissão no servidor é baseada na participação registrada na sala e na validade do floor lease. Isso protege o caminho de mídia contra participantes não registrados ou sem concessão válida, mas não substitui autenticação de identidade.
+### 11.1 Autenticação implementada com Fieldlink Identity
 
-### 11.1 Implementado no caminho de mídia
+O LinkPTT utiliza o Fieldlink Identity como provedor OIDC. O cadastro e a senha do usuário pertencem ao Identity; o servidor LinkPTT não recebe nem armazena a senha.
 
-- Validação de que a sessão está registrada na sala.
-- Validação de lease ativo para autorização de áudio.
-- Validação do `RoomID` V2 contra o estado transmissor da sessão.
-- Gravação vinculada a uma participação e a um lease autorizados.
-- Limites de tamanho de mensagens.
-- Validação do envelope e rejeição de mensagens malformadas.
-- Isolamento do fan-out por sala.
+Configuração atual do servidor:
 
-### 11.2 Pendências de segurança antes de exposição pública
+- `LINKPTT_IDENTITY_ISSUER`: issuer OIDC esperado.
+- `LINKPTT_IDENTITY_RESOURCE`: audience/resource destinado ao LinkPTT.
+- Scope obrigatório: `linkptt:access`.
 
-- Autenticar usuários ou dispositivos antes de permitir participação em salas.
-- Definir autorização explícita para criar, listar, consultar e encerrar salas.
-- Proteger a API administrativa com autenticação e autorização próprias.
-- Proteger os endpoints de listagem, metadados e áudio de gravações.
-- Usar WSS/TLS fora de ambiente local confiável.
-- Definir política de CORS/Origin adequada ao dashboard e aos clientes.
-- Aplicar limites de taxa para eventos de controle e requisições HTTP.
-- Definir rotação, expiração e armazenamento seguro de credenciais.
-- Não registrar tokens, segredos ou payloads de áudio.
-- Não aceitar `room_id`, `participant_id`, `speaker_id` ou permissões informadas pelo cliente como prova de identidade ou autorização.
-- Definir política de retenção, backup e expurgo de gravações.
+O verifier carrega o documento OIDC Discovery e o JWKS do issuer. Para aceitar um token, valida:
 
-Os identificadores e metadados das gravações também podem revelar atividade de comunicação. O acesso aos endpoints e volumes de áudio deve ser controlado antes de compartilhar a implantação fora de uma rede confiável.
+- Assinatura EdDSA e `kid` publicado no JWKS.
+- Tipo JWT `at+jwt`.
+- Issuer esperado.
+- Audience/resource configurado.
+- Expiração e `issued-at`.
+- Subject e `client_id` obrigatórios.
+- `azp`, quando presente, compatível com `client_id`.
+- Presença do scope `linkptt:access`.
 
-As variáveis presentes em `.env.example` são configuração; a presença de uma variável de token no exemplo não significa que autenticação esteja efetivamente conectada aos handlers atuais.
+O middleware `RequireAuthentication` exige `Authorization: Bearer`, valida o token e injeta `Principal` e `application.Identity` no contexto. O subject validado é usado pelo `ControlHandler` como identidade da sessão WebSocket e como `UserID` das participações e gravações.
+
+Rotas protegidas: `/api/*` e `/ws`. A rota `/health` permanece pública.
+
+### 11.2 Limites atuais da autorização
+
+Autenticação e autorização são conceitos separados. O estado atual já confirma a identidade, mas ainda não aplica toda a política de permissões proposta:
+
+- As rotas de salas exigem autenticação, porém `RoomHandler` ainda não verifica se o subject é administrador global. Portanto, não assumir que somente administradores podem criar ou encerrar salas.
+- `GET /api/v1/rooms` ainda não filtra o resultado por usuário ou dispositivo.
+- Não existe edição de nome/descrição de salas.
+- `DELETE` de sala atualmente remove fisicamente a sala vazia; a semântica de arquivamento ainda precisa ser implementada.
+- As rotas de gravação exigem autenticação OIDC, mas não verificam ainda a propriedade `user_id` nem o escopo de sala do solicitante.
+- O terminal Go atualmente usa um JWT emitido pelo Identity em `LINKPTT_ACCESS_TOKEN`. Não existe ainda credencial opaca `lptt_`.
+- A revogação de um consentimento/token no Identity e a revogação de um futuro token de dispositivo do LinkPTT são mecanismos distintos. O token opaco deverá ter estado próprio no PostgreSQL e revogação imediata.
+- O módulo de organizações aplica seus próprios papéis e regras. Ele permanece implementado e não será alterado pela administração global de salas.
+
+Não expor gravações ou salas a usuários finais até que as verificações de autorização por usuário, token e sala estejam aplicadas nos endpoints correspondentes.
+
+### 11.3 Administração global simplificada
+
+A primeira versão não criará papéis `owner`/`admin`/`operator`/`viewer` para administrar salas globais. A política será:
+
+- **Usuários comuns:** autenticam no Identity e acessam somente as salas autorizadas.
+- **Administradores globais:** podem criar, editar e arquivar salas, além de criar e revogar tokens.
+- **Credenciais de dispositivo:** podem ingressar, sair, solicitar/renovar/liberar PTT e enviar/receber áudio somente nas salas autorizadas.
+
+Como mecanismo inicial simples, os subjects dos administradores poderão ser configurados em `LINKPTT_ADMIN_USER_IDS`, por exemplo como uma lista separada por vírgulas. Essa variável é uma proposta e ainda não existe na configuração atual.
+
+A verificação de administrador deve ser centralizada em uma política/middleware reutilizável e aplicada às operações administrativas. Não confiar em flags enviadas pelo browser nem no conteúdo livre de um token de usuário.
+
+O acesso administrativo às organizações continuará regido pelo modelo atual de organização e seus membros. Administração global de salas não concede automaticamente papéis dentro de uma organização, nem depende de uma organização.
+
+### 11.4 Tokens opacos revogáveis para terminais Go
+
+O token de dispositivo será um segredo aleatório e opaco, não um JWT autossuficiente. Formato visual sugerido: `lptt_` seguido de material aleatório de alta entropia.
+
+Modelo PostgreSQL planejado:
+
+**`access_tokens`**
+
+| Campo | Finalidade |
+|---|---|
+| `id` | Identificador interno do token. |
+| `user_id` | Subject do usuário cadastrado no Fieldlink Identity. |
+| `name` | Nome amigável do dispositivo ou finalidade. |
+| `token_hash` | Hash SHA-256 do segredo aleatório; segredo original nunca é persistido. |
+| `token_prefix` | Prefixo/fingerprint não secreto para localizar o token na interface. |
+| `created_by_user_id` | Subject do administrador que emitiu o token. |
+| `created_at` | Data de criação. |
+| `expires_at` | Expiração opcional. |
+| `revoked_at` | Data da revogação; nulo enquanto ativo. |
+| `last_used_at` | Última utilização registrada. |
+
+**`access_token_rooms`**
+
+| Campo | Finalidade |
+|---|---|
+| `token_id` | Referência ao token. |
+| `room_id` | Sala concedida ao token. |
+
+Restrições e comportamento:
+
+- Gerar o segredo com fonte criptograficamente segura e entropia suficiente.
+- Mostrar o segredo completo uma única vez; permitir copiar no Dashboard durante a criação.
+- Armazenar apenas o hash e um prefixo/fingerprint não secreto.
+- Associar cada token a um subject real do Identity e a uma ou mais salas existentes e não arquivadas.
+- Permitir expiração opcional e revogação manual.
+- Nunca registrar o segredo em logs, eventos ou respostas posteriores.
+- Um token de dispositivo não possui permissões administrativas.
+- Não armazenar senha do Identity nem reutilizar refresh token OIDC como token de dispositivo.
+- A listagem posterior exibe metadados, nunca o segredo.
+
+A sessão Go autenticada por token opaco recebe o subject do usuário, o ID interno do token e o conjunto de salas daquele token. O terminal usa o segredo no `Authorization: Bearer` e obtém suas salas por `/api/v1/me/rooms`; não precisa configurar vários `room_id` nem executar login interativo.
+
+Para usuários TS autenticados por JWT OIDC, a política inicial será a união das salas associadas aos tokens ativos cujo `user_id` corresponda ao subject do usuário. Para o terminal Go, vale somente o escopo do token apresentado na conexão. Essa diferença mantém o usuário humano autenticado pelo Identity e limita cada dispositivo ao conjunto que recebeu.
+
+### 11.5 Revogação e autorização durante a sessão
+
+A validação somente no handshake não é suficiente para uma credencial revogável. O servidor deverá:
+
+1. Validar o hash do token e seu estado (ativo, não expirado e não revogado) no início da conexão.
+2. Registrar `token_id` em todas as sessões WebSocket autenticadas por credencial opaca.
+3. Validar o escopo da sala em `room.join`, operações PTT e autorização de cada frame de áudio; `RoomID` informado pelo cliente nunca é prova de permissão.
+4. Ao revogar um token, persistir `revoked_at` e encerrar imediatamente todas as conexões vinculadas ao `token_id`.
+5. Ao encerrar a conexão, remover as participações, liberar o floor, finalizar gravações em andamento com o motivo adequado e descartar estado de sessão.
+6. Encerrar sessões quando `expires_at` for alcançado, mesmo sem novas mensagens do cliente.
+7. Ao reconectar, validar novamente no PostgreSQL; uma sessão antiga nunca deve ser restaurada com autorização anterior.
+
+Na implantação de instância única, um registro em memória de `token_id` para sessões ativas pode coordenar o encerramento imediato. Se o LinkPTT evoluir para múltiplas instâncias, a revogação precisará de distribuição entre nós; não presumir que um mapa local seja suficiente em cluster.
+
+O servidor não precisa consultar o banco para cada frame se a sessão estiver registrada e houver mecanismo confiável de revogação e expiração que encerre aquela sessão. A autorização do `room_id` e do lease continua sendo validada no caminho de mídia.
+
+### 11.6 Autorização de salas e gravações
+
+As seguintes regras devem ser aplicadas de forma consistente em HTTP e WebSocket:
+
+- `room.join` verifica se a sala existe, não está arquivada e está no escopo concedido.
+- `ptt.request`, `ptt.renew`, `ptt.release` e áudio dependem de uma participação válida e de uma sala autorizada.
+- O servidor valida o `RoomID` do frame binário contra a sala da participação autorizada.
+- `GET /api/v1/me/rooms` retorna somente salas autorizadas para a credencial atual.
+- Usuário TS consulta gravações somente nas salas permitidas e conforme a política de propriedade adotada.
+- Token Go consulta gravações somente nas salas vinculadas ao token; nunca recebe acesso administrativo.
+- `user_id` persistido na gravação deve ser usado para filtrar ou auditar o usuário responsável.
+- Não considerar `participant_id`, `room_id` ou `user_id` enviados livremente pelo cliente como identidade confiável.
+
+A política de visibilidade das gravações deverá ser definida explicitamente: acesso de usuários comuns às gravações das salas autorizadas ou somente às transmissões que eles próprios iniciaram. A implementação precisa refletir uma única regra consistente em listagem, metadados e endpoint de áudio.
+
+### 11.7 Evolução do modelo de salas
+
+O gerenciamento de salas será global e independente das organizações.
+
+A tabela `rooms` atual contém somente `id` e `created_at`. Uma migração futura deverá adicionar pelo menos `name`, `description` e `archived_at` (ou estado equivalente); o agregado `Room` e seus casos de uso acompanharão os campos persistentes.
+
+Regras planejadas:
+
+- Somente administradores globais criam, editam e arquivam salas.
+- Nome é obrigatório; descrição é opcional.
+- Uma sala arquivada não aparece na descoberta normal e não aceita novas participações.
+- Não arquivar uma sala com participantes ou floor lease ativos.
+- A ação de excluir no Dashboard será arquivamento lógico, preservando o room ID e o relacionamento com gravações históricas.
+- Remoção física será uma rotina de retenção/expurgo separada, depois de verificar gravações e dependências.
+- Toda operação WebSocket valida que a sala está ativa e incluída no escopo do usuário ou token.
+- O isolamento multi-room e a regra de um único transmissor por conexão terminal permanecem inalterados.
+
+### 11.8 Organizações — escopo preservado
+
+O módulo de organizações é uma funcionalidade existente, com domínio, persistência, endpoints e políticas próprias de membros e papéis. Ele não será removido, convertido nem alterado pela implementação de tokens de dispositivo e administração global de salas.
+
+Na arquitetura atual, organizações não são pré-requisito para criar salas, emitir tokens ou autorizar os terminais. Uma associação futura entre organizações, salas e tokens poderá ser considerada em uma etapa separada, caso surja uma necessidade concreta de produto.
 
 ---
 
@@ -1005,6 +1203,7 @@ Uma camada padronizada de métricas Prometheus, logs estruturados, alertas e pai
 ### 12.1 Eventos úteis para logs
 
 - Conexão aceita, encerrada ou recusada.
+- Falha de autenticação e motivo classificado, sem registrar token.
 - Entrada e saída de sala.
 - Concessão, renovação, liberação ou expiração do floor.
 - Encerramento inesperado de sessão.
@@ -1014,8 +1213,9 @@ Uma camada padronizada de métricas Prometheus, logs estruturados, alertas e pai
 - Falha de entrega e saturação de fila.
 - Início, finalização e falha de gravação.
 - Erro de captura, reprodução ou codec.
+- Criação, expiração ou revogação de token, sem registrar o segredo.
 
-Incluir IDs de sala, participação, lease e gravação quando disponíveis. Nunca incluir tokens, segredos ou bytes de áudio.
+Incluir IDs de sala, participação, lease, gravação, usuário e token quando disponíveis e apropriados. Nunca incluir tokens, segredos ou bytes de áudio.
 
 ### 12.2 Métricas candidatas
 
@@ -1037,7 +1237,9 @@ As seguintes métricas são propostas; não presumir que já estejam instrumenta
 - `ptt_room_participants`
 - `ptt_recordings_completed_total`
 - `ptt_recordings_failed_total`
-- `ptt_audio_processing_duration_seconds`
+- `ptt_access_tokens_created_total`
+- `ptt_access_tokens_revoked_total`
+- `ptt_access_token_auth_failures_total`
 
 Medir latência percebida em testes ponta a ponta, desde a captura até a reprodução. Não confundir tempo de processamento do servidor com latência total da rede.
 
@@ -1047,16 +1249,7 @@ Medir latência percebida em testes ponta a ponta, desde a captura até a reprod
 
 Não definir capacidade máxima de conexões com base apenas em estimativas.
 
-Criar benchmarks e testes de carga variando:
-
-- Conexões simultâneas.
-- Quantidade de salas.
-- Quantidade de ouvintes por sala.
-- Taxa de mensagens por segundo.
-- Quantidade de transmissores ativos (um por sala).
-- Clientes lentos e congestionamento.
-- CPU, memória, filas e latência.
-- Taxa de criação e finalização de gravações.
+Criar benchmarks e testes de carga variando conexões simultâneas, quantidade de salas, ouvintes por sala, taxa de mensagens por segundo, quantidade de transmissores ativos, clientes lentos, CPU, memória, filas, latência e taxa de gravações.
 
 Uma meta de latência p95 pode ser definida após medições em LAN e redes reais. Não tratar metas experimentais como SLO validado.
 
@@ -1139,7 +1332,24 @@ Cobrir:
 - Suporte a requisições HTTP Range.
 - Finalização e preservação de gravações incompletas.
 
-### 13.6 Testes ponta a ponta manuais
+### 13.6 Testes futuros de autorização e tokens
+
+- Usuário sem Access Token não acessa `/api/*` nem `/ws`.
+- Token OIDC com issuer, audience, assinatura, tipo, expiração ou scope inválido é rejeitado.
+- Usuário autenticado comum não cria, edita ou arquiva salas.
+- Administrador global consegue administrar salas; subject fora da lista não consegue.
+- Usuário TS vê somente a união das salas concedidas pelos tokens ativos vinculados ao seu subject.
+- Token Go vê somente as salas vinculadas a ele.
+- Token revogado ou expirado não abre nova conexão.
+- Revogar token encerra WebSocket existente e remove todas as participações associadas.
+- Revogação durante uma transmissão libera floor e finaliza gravação.
+- Sala fora do escopo não permite `room.join`, PTT nem áudio.
+- Listagem e reprodução de gravações respeitam a política de usuário e salas.
+- O segredo é exibido somente na criação e nunca persistido em texto puro nem registrado em logs.
+- Revogar um token não revoga outros tokens do mesmo usuário.
+- Organizações continuam funcionando sem regressão e sem dependência da nova autorização de salas.
+
+### 13.7 Testes ponta a ponta manuais
 
 Cenário multi-room mínimo:
 
@@ -1156,7 +1366,17 @@ Cenário multi-room mínimo:
 
 Repetir com dois transmissores distintos em salas diferentes para validar que o floor é exclusivo por sala, não global ao servidor.
 
-**Cenário de gravação e resiliência:**
+**Cenário futuro de token e revogação:**
+
+1. Criar um usuário no Fieldlink Identity.
+2. Como administrador global, criar um token para esse subject e selecionar duas salas.
+3. Copiar o segredo uma única vez e configurar `LINKPTT_ACCESS_TOKEN` no terminal Go.
+4. Iniciar o terminal e confirmar que ele descobre/entra somente nas duas salas autorizadas.
+5. Tentar ingressar em uma terceira sala não autorizada e confirmar a rejeição.
+6. Iniciar uma transmissão PTT e revogar o token pelo Dashboard.
+7. Confirmar encerramento da conexão, liberação do floor, finalização da gravação e impossibilidade de reconexão usando o token revogado.
+
+**Cenário de gravação e resiliência atual:**
 
 1. Solicitar PTT e transmitir áudio; confirmar metadados e arquivo OGG/Opus.
 2. Liberar PTT e validar status `completed` e reprodução pelo endpoint HTTP/dashboard.
@@ -1166,7 +1386,7 @@ Repetir com dois transmissores distintos em salas diferentes para validar que o 
 6. Confirmar que PTT e microfone não são retomados e que um novo lease precisa ser solicitado.
 7. Confirmar que uma gravação ativa é finalizada quando sua participação se desconecta.
 
-### 13.7 Qualidade no desenvolvimento e CI
+### 13.8 Qualidade no desenvolvimento e CI
 
 Comandos Go utilizados no projeto:
 
@@ -1178,124 +1398,97 @@ go vet ./...
 make build
 ```
 
-Comandos de conveniência disponíveis no Makefile:
-
-- `make fmt`
-- `make test`
-- `make test-race`
-- `make vet`
-- `make check`
-- `make build`
-- `make clean`
-
-O dashboard já possui páginas funcionais de overview, salas, participantes e gravações. Manter `typecheck` e build com Bun nos fluxos de validação; ampliar testes de componentes e integração conforme a superfície administrativa crescer.
-
-A tela de monitoramento continua pendente.
+Comandos do dashboard devem incluir typecheck e build Bun conforme os scripts definidos em `apps/dashboard/package.json`.
 
 ---
 
 ## 14. Estado e plano de implementação
 
-As fases abaixo registram o estado atual e os próximos incrementos. Uma fase parcialmente concluída não deve ser descrita como finalizada por completo.
+As fases abaixo distinguem o que existe no código do que está planejado. Uma fase parcialmente concluída não deve ser descrita como finalizada por completo.
 
 ### Fase 1 — Fundação do monorepo
 
-**Estado: base implementada.**
-
-- Módulo Go na raiz.
-- Estrutura de servidor e terminal.
-- Makefile e Bun para dependências JavaScript.
-- Comandos de build e testes Go.
-- Diretórios reservados para contratos e dashboard.
-
-**Pendências:** amadurecer CI e completar contratos externos conforme necessário.
+**Estado: base implementada.** Módulo Go na raiz, estrutura de servidor e terminal, Makefile, Bun e comandos de build/testes.
 
 ### Fase 2 — Domínio e floor control
 
-**Estado: implementada no fluxo atual.**
-
-- Entidades de sala, participante e floor lease.
-- Casos de uso de entrada, saída, solicitação, renovação, liberação e autorização.
-- Testes de domínio, aplicação, concorrência e expiração.
+**Estado: implementada no fluxo atual.** Entidades de sala, participante e floor lease; casos de uso de entrada, saída, solicitação, renovação, liberação e autorização; testes de domínio, aplicação, concorrência e expiração.
 
 ### Fase 3 — Protocolo e servidor WebSocket
 
-**Estado: implementada.**
-
-- Mensagens de controle JSON.
-- Envelope binário de áudio V1/V2.
-- Gateway WebSocket.
-- Controle de sessões multi-room.
-- Validação do lease e fan-out por sala.
-- Filas e conexões com limites definidos nos adaptadores.
+**Estado: implementada.** Controle JSON, áudio V1/V2, gateway, sessões multi-room, validação de lease, fan-out por sala e limites de filas/conexões.
 
 ### Fase 4 — Codec e áudio no terminal
 
-**Estado: implementada e validada manualmente.**
+**Estado: implementada e validada manualmente.** Captura PCM com `malgo`, Opus com `gopus`, saída com `oto`, transmissão, reprodução, buffers de jitter e mixagem por sala.
 
-- Captura PCM com `malgo`.
-- Codificação/decodificação Opus com `gopus`.
-- Saída PCM com `oto`.
-- Transmissão do microfone e reprodução.
-- Buffers de jitter e playback por sala.
-- Mixagem de áudio recebido de múltiplas salas.
-
-**Pendências:** validar mais sistemas operacionais, dispositivos e hardware Raspberry Pi.
+**Pendência:** validar mais sistemas operacionais, dispositivos e hardware Raspberry Pi.
 
 ### Fase 5 — Persistência e API de salas
 
-**Estado: implementada.**
+**Estado: implementação básica concluída.** Repositório PostgreSQL para IDs de sala; criar, listar, consultar e encerrar sala.
 
-- Repositório PostgreSQL para identificadores de salas.
-- Migração de criação da tabela de salas.
-- `POST /api/v1/rooms`.
-- `GET /api/v1/rooms`.
-- `GET /api/v1/rooms/{roomID}`.
-- `DELETE /api/v1/rooms/{roomID}`.
-- `GET /health`.
-
-**Limite:** participantes, leases, sessões e eventos continuam em memória.
+**Pendências:** metadados editáveis, autorização administrativa global, descoberta por usuário/token e arquivamento lógico.
 
 ### Fase 6 — Dashboard administrativo
 
-**Estado: MVP implementado; monitoramento ainda pendente.**
+**Estado: MVP implementado.** Overview, salas, participantes, gravações, player/download e gestão de organizações/membros.
 
-- Cliente HTTP tipado e integração com API Go.
-- Overview com estado básico de saúde e contagens disponíveis.
-- Gerenciamento de salas: listar, criar e encerrar.
-- Visualização de participantes.
-- Histórico de gravações, detalhes, reprodução e download.
-
-**Pendências:** tela de monitoramento com telemetria real, listagem de conexões individuais, autenticação/autorização e testes de interface mais abrangentes.
+**Pendências:** CRUD completo de metadados de salas, gestão de tokens e monitoramento com telemetria real.
 
 ### Fase 7 — Gravação de transmissões
 
-**Estado: implementada.**
+**Estado: implementada.** Metadados no PostgreSQL, arquivos OGG/Opus no filesystem, reconstrução de DTX, finalização do ciclo de vida, API de gravações e integração no Dashboard. O `user_id` do Identity já é persistido.
 
-- Metadados iniciados quando um novo lease PTT é concedido.
-- Captura de frames Opus autorizados no servidor.
-- Arquivos OGG/Opus no filesystem e metadados no PostgreSQL.
-- Reconstrução de intervalos DTX na linha do tempo.
-- Finalização em liberação, expiração, saída de sala ou desconexão.
-- API HTTP de listagem, metadados e áudio com suporte a Range.
-- Player e download no dashboard.
-
-**Limites:** sem transcrição, busca por conteúdo, política de retenção/expurgo ou autenticação própria para endpoints de gravação.
+**Pendência de segurança:** aplicar filtro de proprietário e escopo de sala nos endpoints de gravação.
 
 ### Fase 8 — Heartbeat e reconexão do terminal
 
-**Estado: implementada.**
+**Estado: implementada.** Ping/Pong, supervisor com backoff e jitter, restauração das salas desejadas, novos `participant_id` após reconexão e limpeza de leases, microfone e buffers antigos.
 
-- Heartbeat WebSocket Ping/Pong com intervalo de 40 segundos e timeout de 10 segundos.
-- Supervisor com tentativas indefinidas, backoff exponencial, teto e jitter.
-- Restauração das salas desejadas com novos `participant_id`.
-- Limpeza de microfone, leases, buffers e frames não enviados ao perder a conexão.
-- Não retoma automaticamente o PTT após reconectar.
-- Testes automatizados de heartbeat, reconexão e encerramento de sessão.
+### Fase 9 — Autenticação OIDC e organizações
 
-**Limite:** salas desejadas são mantidas apenas durante a execução do processo; não há persistência local entre reinícios do terminal.
+**Estado: implementação base concluída.** Verificador de Access Token do Fieldlink Identity, middleware protegendo `/api/*` e `/ws`, subject propagado para aplicação/sessão/gravação e gestão de organizações/membros.
 
-### Fase 9 — Observabilidade e endurecimento
+**Pendências:** autorização global de salas e filtros de gravações. O modelo de organizações permanece como funcionalidade existente e possível ponto de evolução futura.
+
+### Fase 10 — Administração global de salas
+
+**Estado: planejada.**
+
+- Definir os subjects administradores por `LINKPTT_ADMIN_USER_IDS`.
+- Centralizar a política de administrador global.
+- Adicionar `name`, `description` e arquivamento persistente ao agregado/tabela `rooms`.
+- Implementar atualização de sala e arquivamento lógico.
+- Bloquear criação/edição/arquivamento para usuários comuns.
+- Criar `GET /api/v1/me/rooms` para devolver somente as salas permitidas.
+- Preservar gravações e referências históricas quando uma sala for arquivada.
+
+### Fase 11 — Tokens de dispositivo revogáveis
+
+**Estado: planejada.**
+
+- Criar migrations e repositórios `access_tokens` e `access_token_rooms`.
+- Criar, listar, consultar e revogar tokens pela API/Dashboard.
+- Vincular token a `user_id` do Identity e uma ou mais salas.
+- Definir como localizar/validar que o subject informado corresponde a usuário existente no Identity.
+- Armazenar hash, nunca o segredo original; exibir o token uma única vez.
+- Autenticar JWT OIDC para usuários TS e token opaco para terminais Go.
+- Adaptar `/ws` e `/api/v1/me/rooms` para reconhecer ambos os tipos de credencial.
+- Vincular `token_id` às sessões ativas e encerrar conexões na revogação/expiração.
+- Fazer o terminal Go descobrir e ingressar nas salas do token sem configuração manual de room IDs.
+- Testar a revogação com conexão WebSocket e transmissão PTT ativas.
+
+### Fase 12 — Autorização de gravações
+
+**Estado: planejada.**
+
+- Filtrar listagem, metadados e áudio pelas salas autorizadas.
+- Aplicar política de propriedade/visibilidade por `user_id`.
+- Assegurar que o token Go só consulte gravações das salas associadas ao token.
+- Testar que autenticação válida sem permissão não revela gravações.
+
+### Fase 13 — Observabilidade e endurecimento
 
 **Estado: parcial / planejada.**
 
@@ -1303,10 +1496,9 @@ As fases abaixo registram o estado atual e os próximos incrementos. Uma fase pa
 - Adicionar métricas e benchmarks.
 - Testar carga, clientes lentos, desconexões e concorrência.
 - Medir latência ponta a ponta e consumo de recursos.
-- Documentar build e execução nos sistemas operacionais suportados.
-- Realizar teste em Raspberry Pi e registrar resultados.
-- Validar TLS, autenticação e autorização antes de implantação exposta.
-- Implementar monitoramento operacional no dashboard.
+- Validar build no Raspberry Pi.
+- Implementar monitoramento operacional no Dashboard.
+- Definir retenção/expurgo de gravações, backup e recuperação.
 
 ---
 
@@ -1316,30 +1508,40 @@ Esta seção deve ser lida antes de implementar novas funcionalidades ou alterar
 
 ### 15.1 Regras obrigatórias
 
-1. **Preservar os limites de dependência.** Domínio não importa bibliotecas de infraestrutura.
-2. **Não colocar regra de negócio em handlers.** Handlers adaptam protocolos para casos de uso.
-3. **Não transmitir PCM pela rede.** O plano de mídia transporta pacotes Opus, salvo decisão arquitetural formal.
-4. **Não usar JSON/Base64 para áudio.** Áudio é mensagem WebSocket binária.
-5. **Não decodificar ou transcodificar no servidor no fluxo normal de distribuição.** O servidor valida e encaminha os bytes Opus. A gravação possui pipeline separado de decodificação.
-6. **Não confiar no cliente para decidir quem fala.** O servidor valida participação, sala e floor lease.
-7. **Manter exclusividade de transmissão por conexão terminal.** Um terminal pode participar de várias salas, mas transmite em uma só por vez.
-8. **Isolar estado de mídia por sala.** Buffers, decoders, sequência, timestamp e encaminhamento não devem vazar entre salas.
-9. **Não compartilhar instâncias mutáveis de encoder/decoder entre streams ou goroutines.**
-10. **Não fazer I/O de rede no callback do dispositivo de áudio.** Usar filas limitadas e processamento assíncrono.
-11. **Não criar filas ilimitadas.** Toda fila de áudio deve ter capacidade e política de saturação definidas.
-12. **Distinguir persistência de sala de estado de sessão.** IDs de sala e metadados de gravações persistem; participantes e leases atualmente não.
-13. **Não introduzir Redis, NATS ou cluster sem requisito comprovado.** Primeiro medir os limites da instância única.
-14. **Não acoplar dashboard ao WebSocket de áudio.** Dashboard usa a API HTTP administrativa.
-15. **Não adicionar interfaces genéricas sem motivo concreto.** Portas devem refletir necessidades reais do consumidor.
-16. **Manter contratos versionados.** Alterações incompatíveis exigem versão nova ou migração explícita.
-17. **Adicionar testes ao alterar domínio, protocolo, persistência ou concorrência.**
-18. **Atualizar fakes e mocks quando uma interface mudar.** A compilação de testes deve ser mantida como parte da alteração.
-19. **Medir antes de otimizar ou afirmar capacidade de conexões.**
-20. **Documentar o estado real.** Marcar explicitamente o que está implementado, parcial ou planejado.
-21. **Reconectar sem restaurar autorização.** Uma nova sessão recebe novos IDs de participação; nenhum floor lease ou estado de transmissão é válido após a perda da conexão.
-22. **Não retransmitir frames antigos.** Frames produzidos para uma sessão interrompida são descartados.
-23. **Preservar a separação de gravação.** O servidor grava somente frames autorizados, mantém metadados no PostgreSQL e artefatos no storage configurado.
-24. **Proteger gravações.** Não assumir que endpoints HTTP estão autenticados; definir autorização e política de retenção antes de expor arquivos.
+1. Preservar os limites de dependência. Domínio não importa bibliotecas de infraestrutura.
+2. Não colocar regra de negócio em handlers. Handlers adaptam protocolos para casos de uso.
+3. Não transmitir PCM pela rede. O plano de mídia transporta pacotes Opus.
+4. Não usar JSON/Base64 para áudio. Áudio é mensagem WebSocket binária.
+5. Não decodificar ou transcodificar no servidor no fluxo normal de distribuição. A gravação possui pipeline separado.
+6. Não confiar no cliente para decidir quem fala. O servidor valida participação, sala e floor lease.
+7. Manter exclusividade de transmissão por conexão terminal. Um terminal pode participar de várias salas, mas transmite em uma só por vez.
+8. Isolar estado de mídia por sala. Buffers, decoders, sequência, timestamp e encaminhamento não devem vazar entre salas.
+9. Não compartilhar instâncias mutáveis de encoder/decoder entre streams ou goroutines.
+10. Não fazer I/O de rede no callback do dispositivo de áudio. Usar filas limitadas e processamento assíncrono.
+11. Não criar filas ilimitadas. Toda fila de áudio deve ter capacidade e política de saturação definidas.
+12. Distinguir persistência de sala de estado de sessão. IDs, metadados de gravações e organizações persistem; participantes e leases atualmente não.
+13. Não introduzir Redis, NATS ou cluster sem requisito comprovado. Primeiro medir os limites da instância única.
+14. Não acoplar dashboard ao WebSocket de áudio. Dashboard usa API HTTP.
+15. Não adicionar interfaces genéricas sem motivo concreto. Portas devem refletir necessidades reais.
+16. Manter contratos versionados. Alterações incompatíveis exigem versão nova ou migração explícita.
+17. Adicionar testes ao alterar domínio, protocolo, persistência ou concorrência.
+18. Atualizar fakes e mocks quando uma interface mudar.
+19. Medir antes de otimizar ou afirmar capacidade de conexões.
+20. Documentar o estado real. Marcar explicitamente o que está implementado, parcial ou planejado.
+21. Reconectar sem restaurar autorização. Uma nova sessão recebe novos IDs de participação; nenhum floor lease ou estado de transmissão é válido após a perda da conexão.
+22. Não retransmitir frames antigos. Frames produzidos para uma sessão interrompida são descartados.
+23. Preservar a separação de gravação. O servidor grava somente frames autorizados, mantém metadados no PostgreSQL e artefatos no storage configurado.
+24. Proteger gravações com autenticação e autorização por usuário/sala; exigir apenas autenticação não basta.
+25. Fieldlink Identity é a fonte de identidade humana. LinkPTT nunca armazena senha de usuário.
+26. O JWT OIDC identifica usuários; o futuro token opaco identifica um dispositivo/credencial e seu escopo de salas. Não confundir os dois tipos.
+27. Token opaco deve ter entropia alta, segredo exibido uma única vez e hash persistido; nunca registrar o segredo.
+28. Aplicar escopo em `room.join`, operações de PTT, autorização de áudio e consultas de gravações. Nunca confiar no `room_id` enviado pelo cliente.
+29. Revogar um token deve encerrar as sessões WebSocket associadas, liberar leases e finalizar gravações em andamento.
+30. Tokens de dispositivo nunca concedem privilégios administrativos.
+31. Administração global de salas é independente das organizações. Não remover ou alterar o módulo de organizações sem uma decisão arquitetural futura específica.
+32. Exclusão de sala no Dashboard deve preservar gravações e referências históricas; preferir arquivamento lógico à remoção física.
+33. Não declarar tokens opacos, autorização por escopo ou edição de salas como implementados até que código, migrações e testes existam.
+34. Não considerar que o acesso a uma sala autoriza automaticamente a consulta a qualquer gravação histórica; validar a política de gravações separadamente.
 
 ### 15.2 Como adicionar um novo dispositivo de áudio
 
@@ -1360,6 +1562,7 @@ Exemplo futuro: implementar uma entrada PTT via GPIO para botão físico no Rasp
 4. Isolar recursos e assinaturas por sala.
 5. Adicionar testes para duas salas distintas e para a tentativa de cruzar estado entre elas.
 6. Verificar cleanup de saída de sala e desconexão da sessão inteira.
+7. Se a operação for protegida por token, validar o escopo no servidor antes de executar o caso de uso.
 
 ### 15.4 Como substituir o transporte
 
@@ -1375,8 +1578,9 @@ Exemplo futuro: implementar uma entrada PTT via GPIO para botão físico no Rasp
 2. Definir consistência e atomicidade necessárias para floor control.
 3. Implementar coordenação compartilhada para participações, leases e eventos.
 4. Definir roteamento de áudio entre nós e afinidade das conexões.
-5. Testar expiração de lease, falha de nó, reconexão e duplicidade de eventos.
-6. Documentar garantias de consistência e modos de falha.
+5. Distribuir eventos de revogação de tokens para todas as instâncias.
+6. Testar expiração de lease, falha de nó, reconexão e duplicidade de eventos.
+7. Documentar garantias de consistência e modos de falha.
 
 ### 15.6 Formato de uma decisão arquitetural
 
@@ -1397,6 +1601,7 @@ Não reescrever o documento para esconder decisões antigas: registrar a mudanç
 
 - [RFC 6716 — Definition of the Opus Audio Codec](https://www.rfc-editor.org/rfc/rfc6716.html)
 - [RFC 7587 — RTP Payload Format for the Opus Speech and Audio Codec](https://www.rfc-editor.org/rfc/rfc7587.html)
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html)
 - [coder/websocket — Go WebSocket library](https://github.com/coder/websocket)
 - [gopus — Go Opus codec](https://github.com/thesyncim/gopus)
 - [malgo — Go bindings for miniaudio](https://github.com/gen2brain/malgo)
@@ -1411,16 +1616,20 @@ Não reescrever o documento para esconder decisões antigas: registrar a mudanç
 
 O LinkPTT possui um fluxo funcional de comunicação PTT entre servidor Go e terminais Go. O terminal participa de várias salas pela mesma conexão WebSocket, seleciona uma sala para transmitir e recebe áudio das salas em que participa. Cada sala mantém estado de participação, floor e roteamento isolados; cada terminal transmite em somente uma sala por vez.
 
-O terminal captura PCM, codifica Opus e envia mensagens WebSocket binárias. O envelope V2 inclui `RoomID`, permitindo ao servidor validar e encaminhar o áudio aos participantes corretos. O terminal mantém buffers de jitter e decoders independentes por sala e combina os frames recebidos em uma única saída de áudio.
+O servidor valida participação, sala e floor lease antes do encaminhamento do áudio. O envelope V2 inclui `RoomID` e permite ao servidor validar e rotear o pacote para os participantes corretos. O terminal mantém buffers de jitter e decoders independentes por sala e combina os frames recebidos em uma única saída de áudio.
 
-O servidor persiste IDs de salas e metadados de gravações no PostgreSQL. Arquivos OGG/Opus são armazenados no filesystem configurado. Participantes, conexões, leases, inscrições e fan-out permanecem em memória e são recriados após reinicialização. A API HTTP oferece health check, operações de sala e consultas/reprodução de gravações.
+O PostgreSQL persiste IDs de salas, metadados de gravações com `user_id` do Identity e dados de organizações/membros. Arquivos OGG/Opus são armazenados no filesystem. Participantes, conexões, leases, inscrições e fan-out permanecem em memória e são recriados após reinicialização.
 
-O dashboard possui overview, gerenciamento de salas, participantes e histórico de gravações; a tela de monitoramento ainda é placeholder.
+O Fieldlink Identity é a fonte de identidade. O servidor já valida Access Tokens OIDC/JWT e exige autenticação nas rotas `/api/*` e no WebSocket `/ws`; `/health` permanece público. O subject validado é propagado à sessão e aos metadados das gravações. A gestão de organizações e membros também está implementada e permanece inalterada.
 
-O terminal mantém heartbeat Ping/Pong e reconexão automática com backoff exponencial e jitter. Após reconectar, cria uma nova sessão, restaura as salas desejadas com novos `participant_id` e descarta leases, microfone e frames da conexão anterior. PTT nunca é retomado automaticamente. A lista de salas desejadas existe apenas durante a execução do terminal.
+O dashboard possui overview, gerenciamento básico de salas, participantes, gravações e organizações. O terminal Go atualmente usa um JWT do Identity configurado em `LINKPTT_ACCESS_TOKEN`.
 
-A regra arquitetural mais importante é: **o domínio conhece salas, participantes, leases e estados de gravação; a aplicação orquestra casos de uso; os adaptadores conhecem hardware, codec, rede, HTTP e banco de dados.**
+A próxima evolução aprovada simplifica a autorização operacional sem remover organizações: administração global de salas, usuários humanos autenticados pelo Identity e tokens opacos revogáveis para dispositivos Go. Um token de dispositivo será associado a um usuário e a uma ou mais salas, e servirá como configuração de acesso do terminal Go. O terminal descobrirá suas salas autorizadas e continuará usando o modelo multi-room existente.
 
-O servidor controla autorização, gravação e roteamento; o terminal controla captura, codificação, decodificação, reprodução e resiliência da conexão; o dashboard administra por HTTP e não participa do plano de mídia.
+Tokens opacos não serão JWTs autossuficientes. O servidor armazenará somente o hash do segredo, verificará expiração/revogação e encerrará sessões WebSocket ativas quando o token for revogado. Cada operação de sala, PTT, áudio e gravação deverá respeitar o escopo correspondente. Tokens de dispositivo nunca terão poderes administrativos.
 
-Essa separação preserva um MVP executável e testável, com pontos de extensão explícitos para autenticação, telemetria operacional, novos dispositivos, transporte alternativo, persistência adicional, políticas de retenção e escala horizontal.
+A exclusão de salas deverá evoluir para arquivamento lógico, preservando IDs e gravações históricas. A autorização de gravações deverá considerar `user_id` e salas permitidas. As organizações continuam como funcionalidade atual, independente, e poderão futuramente ser relacionadas às salas caso exista necessidade real.
+
+A regra arquitetural central permanece: **o domínio conhece salas, participantes, leases e estados de gravação; a aplicação orquestra casos de uso; os adaptadores conhecem hardware, codec, rede, HTTP, identidade e banco de dados.**
+
+O servidor controla autorização, gravação e roteamento; o terminal controla captura, codificação, decodificação, reprodução e resiliência da conexão; o dashboard administra por HTTP e não participa do plano de mídia. A documentação deve continuar separando capacidades implementadas de decisões planejadas.

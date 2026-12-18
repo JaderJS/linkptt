@@ -341,6 +341,34 @@ func writeOrganizationError(
 	err error,
 ) {
 	switch {
+
+	case errors.Is(err, domain.ErrOrganizationMemberAlreadyExists):
+		writeAPIError(
+			w,
+			http.StatusConflict,
+			"organization_member_already_exists",
+		)
+
+	case errors.Is(err, domain.ErrOrganizationOwnerProtected):
+		writeAPIError(
+			w,
+			http.StatusConflict,
+			"organization_owner_protected",
+		)
+
+	case errors.Is(err, domain.ErrOrganizationMemberSuspended):
+		writeAPIError(
+			w,
+			http.StatusConflict,
+			"organization_member_suspended",
+		)
+
+	case errors.Is(err, domain.ErrOrganizationSuspended):
+		writeAPIError(
+			w,
+			http.StatusConflict,
+			"organization_suspended",
+		)
 	case errors.Is(err, application.ErrOrganizationNotFound):
 		writeAPIError(
 			w,
@@ -369,7 +397,11 @@ func writeOrganizationError(
 			"unauthorized",
 		)
 
-	case errors.Is(err, application.ErrInvalidCommand),
+	case
+		errors.Is(err, application.ErrInvalidCommand),
+		errors.Is(err, domain.ErrInvalidUserID),
+		errors.Is(err, domain.ErrInvalidOrganizationID),
+		errors.Is(err, application.ErrInvalidCommand),
 		errors.Is(err, domain.ErrInvalidOrganizationID),
 		errors.Is(err, domain.ErrInvalidOrganizationName),
 		errors.Is(err, domain.ErrInvalidOrganizationRole),

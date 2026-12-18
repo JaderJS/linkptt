@@ -78,6 +78,18 @@ function getApiErrorMessage(
     case 'organization_member_not_found':
       return 'O membro solicitado não foi encontrado.'
 
+    case 'organization_member_already_exists':
+      return 'Este usuário já pertence à organização.'
+
+    case 'organization_owner_protected':
+      return 'O proprietário não pode ser removido, suspenso ou rebaixado.'
+
+    case 'organization_member_suspended':
+      return 'O novo proprietário precisa ter uma associação ativa.'
+
+    case 'organization_suspended':
+      return 'A organização está suspensa e não pode receber novos membros.'
+
     default:
       return `Erro na API LinkPTT (HTTP ${status}).`
   }
