@@ -87,4 +87,25 @@ var (
 	ErrInvalidRoomName = errors.New(
 		"Invalid room name",
 	)
+	ErrInvalidAccessTokenID = errors.New(
+		"Invalid access token ID",
+	)
+	ErrInvalidAccessTokenName = errors.New(
+		"Invalid access token name",
+	)
+	ErrInvalidAccessTokenHash = errors.New(
+		"Invalid access token hash",
+	)
+	ErrInvalidAccessTokenPrefix = errors.New(
+		"Invalid access token prefix",
+	)
+	ErrInvalidAccessTokenRooms = errors.New(
+		"Invalid access token rooms",
+	)
+	ErrAccessTokenExpired = errors.New(
+		"Access token has expired",
+	)
+	ErrAccessTokenRevoked = errors.New(
+		"Access token has been revoked",
+	)
 )
