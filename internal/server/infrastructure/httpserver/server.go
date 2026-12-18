@@ -25,6 +25,7 @@ func NewRouterWithWebSocket(
 		nil,
 		nil,
 		nil,
+		nil,
 		recordingHandlers...,
 	)
 }
@@ -47,6 +48,7 @@ func NewAuthenticatedRouterWithWebSocket(
 		nil,
 		nil,
 		websocketHandler,
+		authentication,
 		authentication,
 		nil,
 		nil,
@@ -73,6 +75,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizations(
 		organizationHandler,
 		nil,
 		websocketHandler,
+		authentication,
 		authentication,
 		nil,
 		nil,
@@ -101,6 +104,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagement(
 		managementHandler,
 		websocketHandler,
 		authentication,
+		authentication,
 		nil,
 		nil,
 		recordingHandlers...,
@@ -112,7 +116,8 @@ func newRouterWithWebSocket(
 	organizationHandler *OrganizationHandler,
 	organizationManagementHandler *OrganizationManagementHandler,
 	websocketHandler http.Handler,
-	authentication func(http.Handler) http.Handler,
+	apiAuthentication func(http.Handler) http.Handler,
+	websocketAuthentication func(http.Handler) http.Handler,
 	roomAdministratorIDs []string,
 	accessTokenHandler *AccessTokenHandler,
 	recordingHandlers ...*RecordingHandler,
@@ -170,16 +175,16 @@ func newRouterWithWebSocket(
 
 	var apiHandler http.Handler = apiMux
 
-	if authentication != nil {
-		apiHandler = authentication(apiHandler)
+	if apiAuthentication != nil {
+		apiHandler = apiAuthentication(apiHandler)
 	}
 
 	mux.Handle("/api/", apiHandler)
 
-	// WebSocket também exige autenticação quando configurada.
+	// WebSocket utiliza seu próprio middleware de autenticação.
 	if websocketHandler != nil {
-		if authentication != nil {
-			websocketHandler = authentication(websocketHandler)
+		if websocketAuthentication != nil {
+			websocketHandler = websocketAuthentication(websocketHandler)
 		}
 
 		mux.Handle("GET /ws", websocketHandler)
@@ -234,6 +239,7 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndRoomAdminist
 		managementHandler,
 		websocketHandler,
 		authentication,
+		authentication,
 		administratorIDs,
 		nil,
 		recordingHandlers...,
@@ -265,6 +271,52 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokens
 		managementHandler,
 		websocketHandler,
 		authentication,
+		authentication,
+		administratorIDs,
+		accessTokenHandler,
+		recordingHandlers...,
+	), nil
+}
+
+// NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenAuthentication
+// mantém JWT nas APIs HTTP e aceita JWT ou tokens lptt_ no WebSocket.
+func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenAuthentication(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	deviceAuthenticator AuthenticateAccessTokenExecutor,
+	userAccessTokenLister ListAccessTokensExecutor,
+	organizationHandler *OrganizationHandler,
+	managementHandler *OrganizationManagementHandler,
+	accessTokenHandler *AccessTokenHandler,
+	administratorIDs []string,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	apiAuthentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	websocketAuthentication, err := RequireWebSocketAuthentication(
+		verifier,
+		deviceAuthenticator,
+		userAccessTokenLister,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if administratorIDs == nil {
+		administratorIDs = []string{}
+	}
+
+	return newRouterWithWebSocket(
+		roomHandler,
+		organizationHandler,
+		managementHandler,
+		websocketHandler,
+		apiAuthentication,
+		websocketAuthentication,
 		administratorIDs,
 		accessTokenHandler,
 		recordingHandlers...,
