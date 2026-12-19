@@ -281,13 +281,6 @@ func (h *ControlHandler) Serve(
 
 			if err != nil {
 				switch {
-				case protocol.ControlTypeRoomAccessList:
-					err = h.handleRoomAccessList(
-						ctx,
-						connection,
-						controlMessage,
-						&state,
-					)
 
 				case errors.Is(err, ErrAudioNotAuthorized):
 					h.finishRecording(
@@ -349,6 +342,14 @@ func (h *ControlHandler) Serve(
 		}
 
 		switch controlMessage.Type {
+
+		case protocol.ControlTypeRoomAccessList:
+			err = h.handleRoomAccessList(
+				ctx,
+				connection,
+				controlMessage,
+				&state,
+			)
 		case protocol.ControlTypeRoomJoin:
 			err = h.handleJoin(
 				ctx,
