@@ -8,6 +8,8 @@ import type {
   AccessTokenListResponse,
   CreateAccessTokenInput,
   CreateAccessTokenResponse,
+  CreateRoomInput,
+  CreateRoomResponse,
 } from './linkptt.types'
 import { getDashboardAuthContext } from '../auth.server'
 
@@ -205,11 +207,15 @@ export function getRoomsFromApi() {
   )
 }
 
-export function createRoomInApi() {
-  return request<import('@/lib/api/linkptt.types.ts').CreateRoomResponse>(
+export function createRoomInApi(input: CreateRoomInput) {
+  return request<CreateRoomResponse>(
     '/api/v1/rooms',
     {
       method: 'POST',
+      body: JSON.stringify({
+        name: input.name,
+        description: input.description,
+      }),
     },
   )
 }

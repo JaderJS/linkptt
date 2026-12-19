@@ -4,6 +4,7 @@ import {
   useMutation,
   useQueryClient,
 } from '@tanstack/react-query'
+import type { CreateRoomInput } from '#/lib/api/linkptt.types'
 
 
 
@@ -12,7 +13,10 @@ export function useCreateRoomMutation() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: () => createRoom(),
+    mutationFn: (input: CreateRoomInput) =>
+      createRoom({
+        data: input,
+      }),
 
     onSuccess: async () => {
       await queryClient.invalidateQueries({
@@ -21,7 +25,6 @@ export function useCreateRoomMutation() {
     },
   })
 }
-
 export function useCloseRoomMutation() {
   const queryClient = useQueryClient()
 

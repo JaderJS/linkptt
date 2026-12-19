@@ -4,6 +4,7 @@ import type {
   AssignableOrganizationRole,
   OrganizationMemberStatus,
   CreateAccessTokenInput,
+  CreateRoomInput,
 } from './linkptt.types'
 
 import {
@@ -42,9 +43,20 @@ export const getRooms = createServerFn({
 
 export const createRoom = createServerFn({
   method: 'POST',
-}).handler(async () => {
-  return createRoomInApi()
 })
+  .validator((data: CreateRoomInput) => {
+    const name = data.name.trim()
+    const description = data.description.trim()
+
+    if (!name) {
+      throw new Error('O nome da sala é obrigatório.')
+    }
+
+    return { name, description }
+  })
+  .handler(async ({ data }) => {
+    return createRoomInApi(data)
+  })
 
 export const closeRoom = createServerFn({
   method: 'POST',

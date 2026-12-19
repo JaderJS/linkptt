@@ -1,7 +1,8 @@
 
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import {
   AlertCircle,
+  Archive,
   LoaderCircle,
   Plus,
   Radio,
@@ -9,6 +10,8 @@ import {
   Users,
   X,
 } from 'lucide-react'
+
+
 
 import {
   AlertDialog,
@@ -42,6 +45,7 @@ import {
 import type { RoomResponse } from '@/lib/api/linkptt.types'
 import { useRoomsQuery } from '../hooks/use.rooms'
 import { useCloseRoomMutation, useCreateRoomMutation } from '../hooks/use.rooms.mutations'
+import { Input } from '#/components/ui/input'
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -56,6 +60,12 @@ function ErrorMessage({ message }: { message: string }) {
 }
 
 function RoomStatus({ status }: { status: RoomResponse['status'] }) {
+  const labels: Record<RoomResponse['status'], string> = {
+    open: 'Aberta',
+    closed: 'Fechada',
+    archived: 'Arquivada',
+  }
+
   return (
     <Badge variant={status === 'open' ? 'secondary' : 'outline'}>
       <span
@@ -65,7 +75,7 @@ function RoomStatus({ status }: { status: RoomResponse['status'] }) {
             : 'mr-1.5 size-1.5 rounded-full bg-muted-foreground'
         }
       />
-      {status === 'open' ? 'Aberta' : 'Encerrada'}
+      {labels[status]}
     </Badge>
   )
 }
@@ -97,6 +107,9 @@ export function RoomsPage() {
   const closeMutation = useCloseRoomMutation()
 
   const [roomToClose, setRoomToClose] = useState<RoomResponse | null>(null)
+  const [isCreateFormOpen, setIsCreateFormOpen] = useState(false)
+  const [newRoomName, setNewRoomName] = useState('')
+  const [newRoomDescription, setNewRoomDescription] = useState('')
 
   const rooms = roomsQuery.data ?? []
   const openRooms = rooms.filter((room) => room.status === 'open')
@@ -105,8 +118,32 @@ export function RoomsPage() {
     0,
   )
 
-  function handleCreateRoom() {
-    createMutation.mutate()
+  function openCreateForm() {
+    createMutation.reset()
+    setIsCreateFormOpen(true)
+  }
+
+  function handleCreateRoom(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    const name = newRoomName.trim()
+    const description = newRoomDescription.trim()
+
+    if (!name) return
+
+    createMutation.mutate(
+      {
+        name,
+        description,
+      },
+      {
+        onSuccess: () => {
+          setNewRoomName('')
+          setNewRoomDescription('')
+          setIsCreateFormOpen(false)
+        },
+      },
+    )
   }
 
   function handleCloseRoom() {
@@ -152,15 +189,23 @@ export function RoomsPage() {
           </Button>
 
           <Button
-            onClick={handleCreateRoom}
+            onClick={() => {
+              if (isCreateFormOpen) {
+                setIsCreateFormOpen(false)
+                createMutation.reset()
+              } else {
+                openCreateForm()
+              }
+            }}
             disabled={createMutation.isPending}
           >
-            {createMutation.isPending ? (
-              <LoaderCircle className="size-4 animate-spin" />
+            {isCreateFormOpen ? (
+              <X className="size-4" />
             ) : (
               <Plus className="size-4" />
             )}
-            Criar sala
+
+            {isCreateFormOpen ? 'Cancelar' : 'Criar sala'}
           </Button>
         </div>
       </section>
@@ -177,6 +222,93 @@ export function RoomsPage() {
             }
           />
         )}
+
+      {isCreateFormOpen && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Nova sala</CardTitle>
+            <CardDescription>
+              Informe os dados da sala de comunicação.
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent>
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={handleCreateRoom}
+            >
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="room-name"
+                  className="text-sm font-medium"
+                >
+                  Nome da sala
+                </label>
+
+                <Input
+                  id="room-name"
+                  value={newRoomName}
+                  onChange={(event) => setNewRoomName(event.target.value)}
+                  placeholder="Ex.: Operações"
+                  maxLength={120}
+                  required
+                  disabled={createMutation.isPending}
+                />
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="room-description"
+                  className="text-sm font-medium"
+                >
+                  Descrição
+                </label>
+
+                <Input
+                  id="room-description"
+                  value={newRoomDescription}
+                  onChange={(event) =>
+                    setNewRoomDescription(event.target.value)
+                  }
+                  placeholder="Descreva a finalidade desta sala"
+                  maxLength={500}
+                  disabled={createMutation.isPending}
+                />
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setIsCreateFormOpen(false)
+                    createMutation.reset()
+                  }}
+                  disabled={createMutation.isPending}
+                >
+                  Cancelar
+                </Button>
+
+                <Button
+                  type="submit"
+                  disabled={
+                    !newRoomName.trim() ||
+                    createMutation.isPending
+                  }
+                >
+                  {createMutation.isPending ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <Plus className="size-4" />
+                  )}
+
+                  Criar sala
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       {createMutation.isSuccess && (
         <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm">
@@ -263,7 +395,7 @@ export function RoomsPage() {
               </p>
               <Button
                 className="mt-2"
-                onClick={handleCreateRoom}
+                onClick={openCreateForm}
                 disabled={createMutation.isPending}
               >
                 <Plus className="size-4" />
@@ -289,9 +421,21 @@ export function RoomsPage() {
                   {rooms.map((room) => (
                     <TableRow key={room.id}>
                       <TableCell>
-                        <span className="font-mono text-xs">
-                          {room.id}
-                        </span>
+                        <div className="flex min-w-48 flex-col gap-1">
+                          <span className="font-medium">
+                            {room.name}
+                          </span>
+
+                          {room.description && (
+                            <span className="text-xs text-muted-foreground">
+                              {room.description}
+                            </span>
+                          )}
+
+                          <span className="break-all font-mono text-xs text-muted-foreground">
+                            {room.id}
+                          </span>
+                        </div>
                       </TableCell>
 
                       <TableCell>
@@ -321,7 +465,7 @@ export function RoomsPage() {
                           }
                           onClick={() => setRoomToClose(room)}
                         >
-                          <X className="size-4 text-destructive" />
+                          <Archive className="size-4 text-destructive" aria-label={`Arquivar sala ${room.id}`} />
                         </Button>
                       </TableCell>
                     </TableRow>

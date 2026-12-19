@@ -18,10 +18,6 @@ export type RoomResponse = {
   floor?: FloorResponse
 }
 
-export type CreateRoomResponse = {
-  id: string
-  status: 'open'
-}
 
 export type RoomParticipant = {
   id: string
@@ -130,4 +126,15 @@ export type CreateAccessTokenInput = {
   name: string
   roomIds: string[]
   expiresAt?: string
+}
+export type CreateRoomInput = {
+  name: string
+  description: string
+}
+
+export type CreateRoomResponse = {
+  id: string
+  name: string
+  description: string
+  status: 'open'
 }
