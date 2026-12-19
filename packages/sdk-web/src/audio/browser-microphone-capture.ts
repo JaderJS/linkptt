@@ -1,18 +1,21 @@
-import type { Unsubscribe } from '@linkptt/sdk';
-import { DEFAULT_AUDIO_FRAME_SIZE, DEFAULT_AUDIO_SAMPLE_RATE } from './audio-format.js';
+import type { Unsubscribe } from "@linkptt/sdk";
+import {
+  DEFAULT_AUDIO_FRAME_SIZE,
+  DEFAULT_AUDIO_SAMPLE_RATE,
+} from "./audio-format.js";
 
 export const DEFAULT_MICROPHONE_SAMPLE_RATE = DEFAULT_AUDIO_SAMPLE_RATE;
 export const DEFAULT_MICROPHONE_FRAME_SIZE = DEFAULT_AUDIO_FRAME_SIZE;
-export const MICROPHONE_WORKLET_PROCESSOR_NAME = 'linkptt-microphone-capture';
+export const MICROPHONE_WORKLET_PROCESSOR_NAME = "linkptt-microphone-capture";
 
 export type MicrophoneCaptureStatus =
-  | 'idle'
-  | 'starting'
-  | 'capturing'
-  | 'stopping'
-  | 'stopped'
-  | 'failed'
-  | 'disposed';
+  | "idle"
+  | "starting"
+  | "capturing"
+  | "stopping"
+  | "stopped"
+  | "failed"
+  | "disposed";
 
 export interface MicrophoneCaptureSnapshot {
   readonly status: MicrophoneCaptureStatus;
@@ -96,25 +99,25 @@ export interface BrowserMicrophoneCaptureOptions {
 }
 
 export class MicrophoneCaptureError extends Error {
-  readonly code = 'MICROPHONE_CAPTURE_FAILED';
+  readonly code = "MICROPHONE_CAPTURE_FAILED";
 
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
-    this.name = 'MicrophoneCaptureError';
+    this.name = "MicrophoneCaptureError";
   }
 }
 
 export class MicrophoneCaptureUnsupportedError extends MicrophoneCaptureError {
   constructor(feature: string) {
     super(`${feature} is not available in this browser.`);
-    this.name = 'MicrophoneCaptureUnsupportedError';
+    this.name = "MicrophoneCaptureUnsupportedError";
   }
 }
 
 export class MicrophoneCaptureDisposedError extends MicrophoneCaptureError {
   constructor() {
-    super('The microphone capture has been disposed.');
-    this.name = 'MicrophoneCaptureDisposedError';
+    super("The microphone capture has been disposed.");
+    this.name = "MicrophoneCaptureDisposedError";
   }
 }
 
@@ -176,9 +179,12 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
   private readonly frameSize: number;
   private readonly runtime: BrowserMicrophoneCaptureRuntime;
   private readonly onListenerError: (error: unknown) => void;
-  private readonly listeners = new Map<keyof BrowserMicrophoneCaptureEvents, Set<(payload: never) => void>>();
+  private readonly listeners = new Map<
+    keyof BrowserMicrophoneCaptureEvents,
+    Set<(payload: never) => void>
+  >();
 
-  private status: MicrophoneCaptureStatus = 'idle';
+  private status: MicrophoneCaptureStatus = "idle";
   private stream: MediaStream | undefined;
   private context: AudioContextLike | undefined;
   private source: AudioNodeLike | undefined;
@@ -192,10 +198,10 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
     this.sampleRate = options.sampleRate ?? DEFAULT_MICROPHONE_SAMPLE_RATE;
     this.frameSize = options.frameSize ?? DEFAULT_MICROPHONE_FRAME_SIZE;
     if (!Number.isInteger(this.sampleRate) || this.sampleRate <= 0) {
-      throw new RangeError('sampleRate must be a positive integer.');
+      throw new RangeError("sampleRate must be a positive integer.");
     }
     if (!Number.isInteger(this.frameSize) || this.frameSize <= 0) {
-      throw new RangeError('frameSize must be a positive integer.');
+      throw new RangeError("frameSize must be a positive integer.");
     }
     this.runtime = options.runtime ?? createBrowserRuntime();
     this.onListenerError = options.onListenerError ?? (() => undefined);
@@ -219,35 +225,37 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
   }
 
   start(signal?: AbortSignal): Promise<void> {
-    if (this.disposed) return Promise.reject(new MicrophoneCaptureDisposedError());
-    if (this.status === 'capturing') return Promise.resolve();
+    if (this.disposed)
+      return Promise.reject(new MicrophoneCaptureDisposedError());
+    if (this.status === "capturing") return Promise.resolve();
     if (this.startPromise) return this.startPromise;
     if (signal?.aborted) return Promise.reject(abortReason(signal));
 
-    this.setStatus('starting');
+    this.setStatus("starting");
     const controller = new AbortController();
     this.lifecycleController = controller;
     const abortFromCaller = () => controller.abort(abortReason(signal!));
-    signal?.addEventListener('abort', abortFromCaller, { once: true });
+    signal?.addEventListener("abort", abortFromCaller, { once: true });
 
     const starting = this.startInternal(controller.signal)
       .then(() => {
         if (this.disposed) throw new MicrophoneCaptureDisposedError();
         if (controller.signal.aborted) throw abortReason(controller.signal);
-        this.setStatus('capturing');
+        this.setStatus("capturing");
       })
       .catch(async (error: unknown) => {
         await this.releaseResources();
         if (!this.disposed) {
           const wasCancelled = controller.signal.aborted;
-          this.setStatus(wasCancelled ? 'stopped' : 'failed');
-          if (!wasCancelled) this.emit('error', { error });
+          this.setStatus(wasCancelled ? "stopped" : "failed");
+          if (!wasCancelled) this.emit("error", { error });
         }
         throw error;
       })
       .finally(() => {
-        signal?.removeEventListener('abort', abortFromCaller);
-        if (this.lifecycleController === controller) this.lifecycleController = undefined;
+        signal?.removeEventListener("abort", abortFromCaller);
+        if (this.lifecycleController === controller)
+          this.lifecycleController = undefined;
         if (this.startPromise === starting) this.startPromise = undefined;
       });
 
@@ -257,23 +265,29 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
 
   async stop(): Promise<void> {
     if (this.disposed) return;
-    this.lifecycleController?.abort(new DOMException('Microphone capture stopped.', 'AbortError'));
-    if (this.status === 'stopped' || this.status === 'idle' || this.status === 'failed') {
+    this.lifecycleController?.abort(
+      new DOMException("Microphone capture stopped.", "AbortError"),
+    );
+    if (
+      this.status === "stopped" ||
+      this.status === "idle" ||
+      this.status === "failed"
+    ) {
       await this.releaseResources();
-      if (!this.disposed) this.setStatus('stopped');
+      if (!this.disposed) this.setStatus("stopped");
       return;
     }
 
-    this.setStatus('stopping');
+    this.setStatus("stopping");
     await this.releaseResources();
-    if (!this.disposed) this.setStatus('stopped');
+    if (!this.disposed) this.setStatus("stopped");
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return;
     await this.stop();
     this.disposed = true;
-    this.setStatus('disposed');
+    this.setStatus("disposed");
     this.listeners.clear();
   }
 
@@ -294,7 +308,7 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
 
     const context = this.runtime.createAudioContext({
       sampleRate: this.sampleRate,
-      latencyHint: 'interactive',
+      latencyHint: "interactive",
     });
     this.context = context;
     if (context.sampleRate !== this.sampleRate) {
@@ -302,12 +316,15 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
         `The browser created an AudioContext at ${context.sampleRate} Hz; ${this.sampleRate} Hz is required.`,
       );
     }
-    if (!context.audioWorklet || typeof context.audioWorklet.addModule !== 'function') {
-      throw new MicrophoneCaptureUnsupportedError('AudioWorklet');
+    if (
+      !context.audioWorklet ||
+      typeof context.audioWorklet.addModule !== "function"
+    ) {
+      throw new MicrophoneCaptureUnsupportedError("AudioWorklet");
     }
 
     const moduleUrl = this.runtime.createObjectURL(
-      new Blob([WORKLET_SOURCE], { type: 'text/javascript' }),
+      new Blob([WORKLET_SOURCE], { type: "text/javascript" }),
     );
     try {
       await context.audioWorklet.addModule(moduleUrl);
@@ -324,15 +341,18 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
         numberOfOutputs: 1,
         outputChannelCount: [1],
         channelCount: 1,
-        channelCountMode: 'explicit',
+        channelCountMode: "explicit",
         processorOptions: { frameSize: this.frameSize },
       },
     );
     this.worklet = worklet;
     worklet.port.onmessage = (event) => this.handleWorkletMessage(event.data);
     worklet.port.onmessageerror = (error) => {
-      const wrapped = new MicrophoneCaptureError('The microphone worklet returned an unreadable PCM frame.', { cause: error });
-      this.emit('error', { error: wrapped });
+      const wrapped = new MicrophoneCaptureError(
+        "The microphone worklet returned an unreadable PCM frame.",
+        { cause: error },
+      );
+      this.emit("error", { error: wrapped });
       void this.stop();
     };
 
@@ -346,12 +366,12 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
     worklet.connect(muteGain);
     muteGain.connect(context.destination);
 
-    if (context.state === 'suspended') await context.resume();
+    if (context.state === "suspended") await context.resume();
     assertNotAborted(signal);
   }
 
   private handleWorkletMessage(data: unknown): void {
-    if (this.status !== 'capturing' && this.status !== 'starting') return;
+    if (this.status !== "capturing" && this.status !== "starting") return;
 
     let samples: Float32Array | undefined;
     if (data instanceof ArrayBuffer) {
@@ -364,27 +384,39 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
       const error = new MicrophoneCaptureError(
         `The microphone worklet returned an invalid PCM frame; expected ${this.frameSize} samples.`,
       );
-      this.emit('error', { error });
+      this.emit("error", { error });
       void this.stop();
       return;
     }
 
-    this.emit('frame', { samples: samples.slice() });
+    this.emit("frame", { samples: samples.slice() });
   }
 
   private async releaseResources(): Promise<void> {
     if (this.worklet) {
       this.worklet.port.onmessage = null;
       this.worklet.port.onmessageerror = null;
-      try { this.worklet.disconnect(); } catch { /* already disconnected */ }
+      try {
+        this.worklet.disconnect();
+      } catch {
+        /* already disconnected */
+      }
       this.worklet = undefined;
     }
     if (this.source) {
-      try { this.source.disconnect(); } catch { /* already disconnected */ }
+      try {
+        this.source.disconnect();
+      } catch {
+        /* already disconnected */
+      }
       this.source = undefined;
     }
     if (this.muteGain) {
-      try { this.muteGain.disconnect(); } catch { /* already disconnected */ }
+      try {
+        this.muteGain.disconnect();
+      } catch {
+        /* already disconnected */
+      }
       this.muteGain = undefined;
     }
     if (this.stream) {
@@ -394,15 +426,19 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
     if (this.context) {
       const context = this.context;
       this.context = undefined;
-      if (context.state !== 'closed') {
-        try { await context.close(); } catch { /* release is best effort */ }
+      if (context.state !== "closed") {
+        try {
+          await context.close();
+        } catch {
+          /* release is best effort */
+        }
       }
     }
   }
 
   private setStatus(status: MicrophoneCaptureStatus): void {
     this.status = status;
-    this.emit('state', this.state);
+    this.emit("state", this.state);
   }
 
   private emit<TKey extends keyof BrowserMicrophoneCaptureEvents>(
@@ -413,9 +449,15 @@ export class BrowserMicrophoneCapture implements MicrophoneCapture {
     if (!listeners) return;
     for (const listener of [...listeners]) {
       try {
-        (listener as (value: BrowserMicrophoneCaptureEvents[TKey]) => void)(payload);
+        (listener as (value: BrowserMicrophoneCaptureEvents[TKey]) => void)(
+          payload,
+        );
       } catch (error) {
-        try { this.onListenerError(error); } catch { /* listener reporting is isolated */ }
+        try {
+          this.onListenerError(error);
+        } catch {
+          /* listener reporting is isolated */
+        }
       }
     }
   }
@@ -436,20 +478,22 @@ function createBrowserRuntime(): BrowserMicrophoneCaptureRuntime {
   return {
     getUserMedia(constraints) {
       const mediaDevices = globalThis.navigator?.mediaDevices;
-      if (!mediaDevices || typeof mediaDevices.getUserMedia !== 'function') {
-        throw new MicrophoneCaptureUnsupportedError('getUserMedia');
+      if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
+        throw new MicrophoneCaptureUnsupportedError("getUserMedia");
       }
       return mediaDevices.getUserMedia(constraints);
     },
     createAudioContext(options) {
-      if (typeof globalThis.AudioContext !== 'function') {
-        throw new MicrophoneCaptureUnsupportedError('AudioContext');
+      if (typeof globalThis.AudioContext !== "function") {
+        throw new MicrophoneCaptureUnsupportedError("AudioContext");
       }
-      return new globalThis.AudioContext(options) as unknown as AudioContextLike;
+      return new globalThis.AudioContext(
+        options,
+      ) as unknown as AudioContextLike;
     },
     createAudioWorkletNode(context, processorName, options) {
-      if (typeof globalThis.AudioWorkletNode !== 'function') {
-        throw new MicrophoneCaptureUnsupportedError('AudioWorkletNode');
+      if (typeof globalThis.AudioWorkletNode !== "function") {
+        throw new MicrophoneCaptureUnsupportedError("AudioWorkletNode");
       }
       return new globalThis.AudioWorkletNode(
         context as unknown as AudioContext,
@@ -471,5 +515,8 @@ function assertNotAborted(signal?: AbortSignal): void {
 }
 
 function abortReason(signal: AbortSignal): unknown {
-  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+  return (
+    signal.reason ??
+    new DOMException("The operation was aborted.", "AbortError")
+  );
 }

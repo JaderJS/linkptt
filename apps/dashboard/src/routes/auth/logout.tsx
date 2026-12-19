@@ -6,8 +6,7 @@ export const Route = createFileRoute("/auth/logout")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const redirectURI =
-          process.env.LINKPTT_IDENTITY_REDIRECT_URI;
+        const redirectURI = process.env.LINKPTT_IDENTITY_REDIRECT_URI;
 
         if (!redirectURI) {
           return new Response(null, { status: 500 });

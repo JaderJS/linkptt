@@ -23,20 +23,14 @@ function LoginPage() {
             L
           </div>
 
-          <h1 className="text-2xl font-semibold tracking-tight">
-            LinkPTT
-          </h1>
+          <h1 className="text-2xl font-semibold tracking-tight">LinkPTT</h1>
 
-          <p className="text-sm text-muted-foreground">
-            Management Console
-          </p>
+          <p className="text-sm text-muted-foreground">Management Console</p>
         </div>
 
         <div className="space-y-4">
           <div className="text-center">
-            <h2 className="font-medium">
-              Acesse sua conta
-            </h2>
+            <h2 className="font-medium">Acesse sua conta</h2>
 
             <p className="mt-1 text-sm text-muted-foreground">
               Utilize sua conta Fieldlink para acessar o painel.

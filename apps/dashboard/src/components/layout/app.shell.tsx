@@ -1,16 +1,13 @@
-import type { ReactNode, CSSProperties } from 'react'
+import type { ReactNode, CSSProperties } from "react";
 
-import { AppHeader } from '#/components/layout/app.header'
-import { AppSidebar } from '#/components/layout/app.sidebar'
+import { AppHeader } from "#/components/layout/app.header";
+import { AppSidebar } from "#/components/layout/app.sidebar";
 
-import {
-  SidebarInset,
-  SidebarProvider,
-} from '@/components/ui/sidebar'
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 
 type AppShellProps = {
-  children: ReactNode
-}
+  children: ReactNode;
+};
 
 export function AppShell({ children }: AppShellProps) {
   return (
@@ -18,8 +15,8 @@ export function AppShell({ children }: AppShellProps) {
       defaultOpen
       style={
         {
-          '--sidebar-width': '17rem',
-          '--sidebar-width-icon': '3.5rem',
+          "--sidebar-width": "17rem",
+          "--sidebar-width-icon": "3.5rem",
         } as CSSProperties
       }
     >
@@ -37,5 +34,5 @@ export function AppShell({ children }: AppShellProps) {
         </footer>
       </SidebarInset>
     </SidebarProvider>
-  )
+  );
 }

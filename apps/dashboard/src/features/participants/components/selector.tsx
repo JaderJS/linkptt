@@ -1,11 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery } from "@tanstack/react-query";
 
-import type {
-  RoomParticipant,
-  RoomResponse,
-} from '@/lib/api/linkptt.types'
-import { roomsQueryOptions } from '#/features/rooms/queries'
-
+import type { RoomParticipant, RoomResponse } from "@/lib/api/linkptt.types";
+import { roomsQueryOptions } from "#/features/rooms/queries";
 
 export function selectRoomParticipants(
   rooms: RoomResponse[],
@@ -15,8 +11,7 @@ export function selectRoomParticipants(
       room.participants.map((participantId) => ({
         id: participantId,
         roomId: room.id,
-        isTransmitting:
-          room.floor?.participant_id === participantId,
+        isTransmitting: room.floor?.participant_id === participantId,
         floorExpiresAt:
           room.floor?.participant_id === participantId
             ? room.floor.expires_at
@@ -24,19 +19,19 @@ export function selectRoomParticipants(
       })),
     )
     .sort((a, b) => {
-      const roomComparison = a.roomId.localeCompare(b.roomId)
+      const roomComparison = a.roomId.localeCompare(b.roomId);
 
       if (roomComparison !== 0) {
-        return roomComparison
+        return roomComparison;
       }
 
-      return a.id.localeCompare(b.id)
-    })
+      return a.id.localeCompare(b.id);
+    });
 }
 
 export function useParticipantsQuery() {
   return useQuery({
     ...roomsQueryOptions,
     select: selectRoomParticipants,
-  })
+  });
 }

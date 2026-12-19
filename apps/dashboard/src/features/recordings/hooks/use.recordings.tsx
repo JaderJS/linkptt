@@ -1,13 +1,9 @@
+import { queryOptions } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { getRecording, getRoomRecordings } from "#/lib/api/linkptt.functions";
+import { KEYS } from "#/core/keys";
 
-import { queryOptions } from '@tanstack/react-query'
-import { useQuery } from '@tanstack/react-query'
-import {
-  getRecording,
-  getRoomRecordings,
-} from '#/lib/api/linkptt.functions'
-import { KEYS } from '#/core/keys'
-
-export const RECORDINGS_PAGE_SIZE = 20
+export const RECORDINGS_PAGE_SIZE = 20;
 
 export function roomRecordingsQueryOptions(
   roomId: string,
@@ -29,7 +25,7 @@ export function roomRecordingsQueryOptions(
     enabled: roomId.length > 0,
     staleTime: 5_000,
     refetchOnWindowFocus: true,
-  })
+  });
 }
 
 export function recordingQueryOptions(recordingId: string) {
@@ -43,21 +39,17 @@ export function recordingQueryOptions(recordingId: string) {
 
     enabled: recordingId.length > 0,
     staleTime: 15_000,
-  })
+  });
 }
-
-
 
 export function useRoomRecordingsQuery(
   roomId: string,
   limit: number,
   offset: number,
 ) {
-  return useQuery(
-    roomRecordingsQueryOptions(roomId, limit, offset),
-  )
+  return useQuery(roomRecordingsQueryOptions(roomId, limit, offset));
 }
 
 export function useRecordingQuery(recordingId: string) {
-  return useQuery(recordingQueryOptions(recordingId))
+  return useQuery(recordingQueryOptions(recordingId));
 }

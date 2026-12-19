@@ -1,7 +1,7 @@
-import { expect, test } from 'bun:test';
-import { createLibOpusEncoder } from '../src/index.js';
+import { expect, test } from "bun:test";
+import { createLibOpusEncoder } from "../src/index.js";
 
-test('creates a Go-compatible 48 kHz mono voice encoder and emits a raw Opus packet', async () => {
+test("creates a Go-compatible 48 kHz mono voice encoder and emits a raw Opus packet", async () => {
   const encoder = await createLibOpusEncoder({ dtx: false });
   try {
     expect(encoder.sampleRate).toBe(48_000);
@@ -22,7 +22,7 @@ test('creates a Go-compatible 48 kHz mono voice encoder and emits a raw Opus pac
   }
 });
 
-test('validates PCM frame lengths and rejects use after dispose', async () => {
+test("validates PCM frame lengths and rejects use after dispose", async () => {
   const encoder = await createLibOpusEncoder({ dtx: false });
   expect(() => encoder.encodeFrame(new Float32Array(120))).toThrow(RangeError);
   encoder.dispose();

@@ -1,4 +1,8 @@
-import type { ControlMessage, ControlTransport, TransportCloseInfo } from '../src/index.js';
+import type {
+  ControlMessage,
+  ControlTransport,
+  TransportCloseInfo,
+} from "../src/index.js";
 
 export class FakeControlTransport implements ControlTransport {
   readonly protocolVersion = 1;
@@ -6,16 +10,24 @@ export class FakeControlTransport implements ControlTransport {
   connected = false;
   closed = false;
 
-  private readonly messageListeners = new Set<(message: ControlMessage) => void>();
-  private readonly closeListeners = new Set<(info: TransportCloseInfo) => void>();
+  private readonly messageListeners = new Set<
+    (message: ControlMessage) => void
+  >();
+  private readonly closeListeners = new Set<
+    (info: TransportCloseInfo) => void
+  >();
 
   async connect(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) throw signal.reason;
     this.connected = true;
   }
 
-  async sendControl(message: ControlMessage, signal?: AbortSignal): Promise<void> {
-    if (!this.connected || this.closed) throw new Error('transport is not connected');
+  async sendControl(
+    message: ControlMessage,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!this.connected || this.closed)
+      throw new Error("transport is not connected");
     if (signal?.aborted) throw signal.reason;
     this.sent.push(message);
   }

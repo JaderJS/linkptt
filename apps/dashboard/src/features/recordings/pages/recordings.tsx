@@ -1,6 +1,5 @@
-
-import { useEffect, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { useEffect, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   AlertCircle,
   AudioLines,
@@ -8,18 +7,18 @@ import {
   ChevronRight,
   Clock3,
   RefreshCw,
-} from 'lucide-react'
+} from "lucide-react";
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
+} from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -27,14 +26,15 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from "@/components/ui/table";
 
-import type {
-  RecordingResponse,
-} from '#/lib/api/linkptt.types'
-import { useRoomsQuery } from '#/features/rooms/hooks/use.rooms'
+import type { RecordingResponse } from "#/lib/api/linkptt.types";
+import { useRoomsQuery } from "#/features/rooms/hooks/use.rooms";
 
-import { RECORDINGS_PAGE_SIZE, useRoomRecordingsQuery } from '../hooks/use.recordings'
+import {
+  RECORDINGS_PAGE_SIZE,
+  useRoomRecordingsQuery,
+} from "../hooks/use.recordings";
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -45,83 +45,68 @@ function ErrorMessage({ message }: { message: string }) {
       <AlertCircle className="mt-0.5 size-4 shrink-0" />
       <span>{message}</span>
     </div>
-  )
+  );
 }
 
 function formatDate(value: string) {
-  return new Intl.DateTimeFormat('pt-BR', {
-    dateStyle: 'short',
-    timeStyle: 'medium',
-  }).format(new Date(value))
+  return new Intl.DateTimeFormat("pt-BR", {
+    dateStyle: "short",
+    timeStyle: "medium",
+  }).format(new Date(value));
 }
 
 function formatDuration(durationMS: number) {
-  const totalSeconds = Math.floor(durationMS / 1000)
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
+  const totalSeconds = Math.floor(durationMS / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
 
   if (hours > 0) {
     return [
       hours,
-      String(minutes).padStart(2, '0'),
-      String(seconds).padStart(2, '0'),
-    ].join(':')
+      String(minutes).padStart(2, "0"),
+      String(seconds).padStart(2, "0"),
+    ].join(":");
   }
 
-  return [
-    minutes,
-    String(seconds).padStart(2, '0'),
-  ].join(':')
+  return [minutes, String(seconds).padStart(2, "0")].join(":");
 }
 
 function formatFileSize(bytes: number) {
-  if (bytes <= 0) return '—'
+  if (bytes <= 0) return "—";
 
-  return new Intl.NumberFormat('pt-BR', {
-    style: 'unit',
-    unit: 'byte',
-    notation: 'compact',
+  return new Intl.NumberFormat("pt-BR", {
+    style: "unit",
+    unit: "byte",
+    notation: "compact",
     maximumFractionDigits: 1,
-  }).format(bytes)
+  }).format(bytes);
 }
 
-function RecordingStatus({
-  status,
-}: {
-  status: RecordingResponse['status']
-}) {
-  const labels: Record<RecordingResponse['status'], string> = {
-    recording: 'Gravando',
-    completed: 'Concluída',
-    no_audio: 'Sem áudio',
-    incomplete: 'Incompleta',
-    failed: 'Falhou',
-  }
+function RecordingStatus({ status }: { status: RecordingResponse["status"] }) {
+  const labels: Record<RecordingResponse["status"], string> = {
+    recording: "Gravando",
+    completed: "Concluída",
+    no_audio: "Sem áudio",
+    incomplete: "Incompleta",
+    failed: "Falhou",
+  };
 
   const variants: Record<
-    RecordingResponse['status'],
-    'default' | 'secondary' | 'outline' | 'destructive'
+    RecordingResponse["status"],
+    "default" | "secondary" | "outline" | "destructive"
   > = {
-    recording: 'default',
-    completed: 'secondary',
-    no_audio: 'outline',
-    incomplete: 'outline',
-    failed: 'destructive',
-  }
+    recording: "default",
+    completed: "secondary",
+    no_audio: "outline",
+    incomplete: "outline",
+    failed: "destructive",
+  };
 
-  return (
-    <Badge variant={variants[status]}>
-      {labels[status]}
-    </Badge>
-  )
+  return <Badge variant={variants[status]}>{labels[status]}</Badge>;
 }
 
-function RecordingRow({
-  recording,
-}: {
-  recording: RecordingResponse
-}) {
+function RecordingRow({ recording }: { recording: RecordingResponse }) {
   return (
     <TableRow>
       <TableCell>
@@ -136,9 +121,7 @@ function RecordingRow({
       </TableCell>
 
       <TableCell>
-        <span className="font-mono text-xs">
-          {recording.participant_id}
-        </span>
+        <span className="font-mono text-xs">{recording.participant_id}</span>
       </TableCell>
 
       <TableCell>
@@ -173,58 +156,47 @@ function RecordingRow({
         </Button>
       </TableCell>
     </TableRow>
-  )
+  );
 }
 
 export function RecordingsPage() {
-  const roomsQuery = useRoomsQuery()
+  const roomsQuery = useRoomsQuery();
 
-  const [selectedRoomId, setSelectedRoomId] = useState('')
-  const [page, setPage] = useState(0)
+  const [selectedRoomId, setSelectedRoomId] = useState("");
+  const [page, setPage] = useState(0);
 
-  const rooms = roomsQuery.data ?? []
+  const rooms = roomsQuery.data ?? [];
 
   useEffect(() => {
-    if (
-      selectedRoomId === '' &&
-      rooms.length > 0
-    ) {
-      setSelectedRoomId(rooms[0]!.id)
+    if (selectedRoomId === "" && rooms.length > 0) {
+      setSelectedRoomId(rooms[0]!.id);
     }
-  }, [rooms, selectedRoomId])
+  }, [rooms, selectedRoomId]);
 
-  const limit = RECORDINGS_PAGE_SIZE
-  const offset = page * limit
+  const limit = RECORDINGS_PAGE_SIZE;
+  const offset = page * limit;
 
-  const recordingsQuery = useRoomRecordingsQuery(
-    selectedRoomId,
-    limit,
-    offset,
-  )
+  const recordingsQuery = useRoomRecordingsQuery(selectedRoomId, limit, offset);
 
-  const recordings = recordingsQuery.data?.recordings ?? []
-  const total = recordingsQuery.data?.total ?? 0
-  const totalPages = Math.ceil(total / limit)
+  const recordings = recordingsQuery.data?.recordings ?? [];
+  const total = recordingsQuery.data?.total ?? 0;
+  const totalPages = Math.ceil(total / limit);
 
-  const firstItem = total === 0 ? 0 : offset + 1
-  const lastItem = Math.min(offset + recordings.length, total)
+  const firstItem = total === 0 ? 0 : offset + 1;
+  const lastItem = Math.min(offset + recordings.length, total);
 
   function handleRoomChange(roomId: string) {
-    setSelectedRoomId(roomId)
-    setPage(0)
+    setSelectedRoomId(roomId);
+    setPage(0);
   }
 
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div className="flex flex-col gap-1">
-          <p className="text-sm text-muted-foreground">
-            LINKPTT / HISTÓRICO
-          </p>
+          <p className="text-sm text-muted-foreground">LINKPTT / HISTÓRICO</p>
 
-          <h2 className="text-2xl font-semibold tracking-tight">
-            Gravações
-          </h2>
+          <h2 className="text-2xl font-semibold tracking-tight">Gravações</h2>
 
           <p className="text-sm text-muted-foreground">
             Consulte e reproduza o histórico de transmissões PTT.
@@ -237,16 +209,11 @@ export function RecordingsPage() {
             size="icon"
             aria-label="Atualizar gravações"
             onClick={() => recordingsQuery.refetch()}
-            disabled={
-              !selectedRoomId ||
-              recordingsQuery.isFetching
-            }
+            disabled={!selectedRoomId || recordingsQuery.isFetching}
           >
             <RefreshCw
               className={
-                recordingsQuery.isFetching
-                  ? 'size-4 animate-spin'
-                  : 'size-4'
+                recordingsQuery.isFetching ? "size-4 animate-spin" : "size-4"
               }
             />
           </Button>
@@ -262,22 +229,20 @@ export function RecordingsPage() {
             <select
               id="recording-room"
               value={selectedRoomId}
-              onChange={(event) =>
-                handleRoomChange(event.target.value)
-              }
+              onChange={(event) => handleRoomChange(event.target.value)}
               disabled={roomsQuery.isPending || rooms.length === 0}
               className="h-9 min-w-64 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             >
               <option value="" disabled>
                 {roomsQuery.isPending
-                  ? 'Carregando salas...'
-                  : 'Selecione uma sala'}
+                  ? "Carregando salas..."
+                  : "Selecione uma sala"}
               </option>
 
               {rooms.map((room) => (
                 <option key={room.id} value={room.id}>
                   {room.id}
-                  {room.status === 'closed' ? ' (encerrada)' : ''}
+                  {room.status === "closed" ? " (encerrada)" : ""}
                 </option>
               ))}
             </select>
@@ -290,7 +255,7 @@ export function RecordingsPage() {
           message={
             roomsQuery.error?.message ??
             recordingsQuery.error?.message ??
-            'Não foi possível carregar as gravações.'
+            "Não foi possível carregar as gravações."
           }
         />
       )}
@@ -306,9 +271,7 @@ export function RecordingsPage() {
             {recordingsQuery.isPending && selectedRoomId ? (
               <Skeleton className="h-8 w-16" />
             ) : (
-              <div className="text-2xl font-semibold tabular-nums">
-                {total}
-              </div>
+              <div className="text-2xl font-semibold tabular-nums">{total}</div>
             )}
           </CardContent>
         </Card>
@@ -320,9 +283,7 @@ export function RecordingsPage() {
           </CardHeader>
 
           <CardContent>
-            <div className="text-2xl font-semibold tabular-nums">
-              {limit}
-            </div>
+            <div className="text-2xl font-semibold tabular-nums">{limit}</div>
           </CardContent>
         </Card>
 
@@ -351,9 +312,8 @@ export function RecordingsPage() {
         </CardHeader>
 
         <CardContent>
-          {roomsQuery.isPending || (
-            recordingsQuery.isPending && selectedRoomId
-          ) ? (
+          {roomsQuery.isPending ||
+          (recordingsQuery.isPending && selectedRoomId) ? (
             <div className="flex flex-col gap-3">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-12 w-full" />
@@ -367,10 +327,7 @@ export function RecordingsPage() {
               <p className="text-sm text-muted-foreground">
                 Crie uma sala antes de consultar o histórico.
               </p>
-              <Button
-                variant="outline"
-                render={<Link to="/rooms" />}
-              >
+              <Button variant="outline" render={<Link to="/rooms" />}>
                 Ir para salas
               </Button>
             </div>
@@ -381,9 +338,7 @@ export function RecordingsPage() {
           ) : recordings.length === 0 ? (
             <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center">
               <AudioLines className="size-8 text-muted-foreground" />
-              <p className="font-medium">
-                Nenhuma gravação encontrada
-              </p>
+              <p className="font-medium">Nenhuma gravação encontrada</p>
               <p className="text-sm text-muted-foreground">
                 Esta sala ainda não possui transmissões gravadas.
               </p>
@@ -399,18 +354,13 @@ export function RecordingsPage() {
                       <TableHead>Duração</TableHead>
                       <TableHead>Arquivo</TableHead>
                       <TableHead>Status</TableHead>
-                      <TableHead className="text-right">
-                        Ações
-                      </TableHead>
+                      <TableHead className="text-right">Ações</TableHead>
                     </TableRow>
                   </TableHeader>
 
                   <TableBody>
                     {recordings.map((recording) => (
-                      <RecordingRow
-                        key={recording.id}
-                        recording={recording}
-                      />
+                      <RecordingRow key={recording.id} recording={recording} />
                     ))}
                   </TableBody>
                 </Table>
@@ -436,8 +386,7 @@ export function RecordingsPage() {
                     variant="outline"
                     size="sm"
                     disabled={
-                      page + 1 >= totalPages ||
-                      recordingsQuery.isFetching
+                      page + 1 >= totalPages || recordingsQuery.isFetching
                     }
                     onClick={() => setPage((current) => current + 1)}
                   >
@@ -451,5 +400,5 @@ export function RecordingsPage() {
         </CardContent>
       </Card>
     </div>
-  )
+  );
 }

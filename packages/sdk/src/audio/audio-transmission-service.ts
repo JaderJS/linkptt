@@ -1,27 +1,36 @@
-import { TypedEventEmitter, type ListenerErrorHandler } from '../events/typed-event-emitter.js';
-import type { ConnectionSupervisorSnapshot } from '../connection/connection-supervisor.js';
-import type { LinkPTTClient } from '../client/linkptt-client.js';
-import { LinkPTTError } from '../errors.js';
-import type { AudioTransport } from '../ports/audio-transport.js';
-import type { Unsubscribe } from '../ports/unsubscribe.js';
-import type { FloorControlSnapshot, FloorLease } from '../floor-control/floor-types.js';
-import type { SessionManager } from '../sessions/session-manager.js';
+import {
+  TypedEventEmitter,
+  type ListenerErrorHandler,
+} from "../events/typed-event-emitter.js";
+import type { ConnectionSupervisorSnapshot } from "../connection/connection-supervisor.js";
+import type { LinkPTTClient } from "../client/linkptt-client.js";
+import { LinkPTTError } from "../errors.js";
+import type { AudioTransport } from "../ports/audio-transport.js";
+import type { Unsubscribe } from "../ports/unsubscribe.js";
+import type {
+  FloorControlSnapshot,
+  FloorLease,
+} from "../floor-control/floor-types.js";
+import type { SessionManager } from "../sessions/session-manager.js";
 import type {
   AudioTransmissionEvents,
   AudioTransmissionSnapshot,
   OpusAudioFrame,
-} from './audio-types.js';
+} from "./audio-types.js";
 
 export class AudioTransmissionNotAuthorizedError extends LinkPTTError {
   constructor() {
-    super('AUDIO_TRANSMISSION_NOT_AUTHORIZED', 'The current connection does not hold a valid floor lease.');
+    super(
+      "AUDIO_TRANSMISSION_NOT_AUTHORIZED",
+      "The current connection does not hold a valid floor lease.",
+    );
   }
 }
 
 export class AudioRoomMismatchError extends LinkPTTError {
   constructor(frameRoomId: string, leaseRoomId: string) {
     super(
-      'AUDIO_ROOM_MISMATCH',
+      "AUDIO_ROOM_MISMATCH",
       `Audio frame targets room "${frameRoomId}" but the active floor lease belongs to room "${leaseRoomId}".`,
     );
   }
@@ -29,44 +38,59 @@ export class AudioRoomMismatchError extends LinkPTTError {
 
 export class AudioRoomNotJoinedError extends LinkPTTError {
   constructor(roomId: string) {
-    super('AUDIO_ROOM_NOT_JOINED', `Join room "${roomId}" before sending audio.`);
+    super(
+      "AUDIO_ROOM_NOT_JOINED",
+      `Join room "${roomId}" before sending audio.`,
+    );
   }
 }
 
 export class InvalidOpusAudioFrameError extends LinkPTTError {
   constructor(message: string) {
-    super('INVALID_OPUS_AUDIO_FRAME', message);
+    super("INVALID_OPUS_AUDIO_FRAME", message);
   }
 }
 
 export class AudioTransportUnavailableError extends LinkPTTError {
   constructor() {
-    super('AUDIO_TRANSPORT_UNAVAILABLE', 'The active LinkPTT connection does not provide an audio transport.');
+    super(
+      "AUDIO_TRANSPORT_UNAVAILABLE",
+      "The active LinkPTT connection does not provide an audio transport.",
+    );
   }
 }
 
 export class AudioTransmissionDisposedError extends LinkPTTError {
   constructor() {
-    super('AUDIO_TRANSMISSION_DISPOSED', 'The audio transmission service has been disposed.');
+    super(
+      "AUDIO_TRANSMISSION_DISPOSED",
+      "The audio transmission service has been disposed.",
+    );
   }
 }
 
 export interface AudioFloorAuthorization {
   readonly canTransmit: boolean;
   readonly currentLease: FloorLease | undefined;
-  on(event: 'state', listener: (snapshot: FloorControlSnapshot) => void): Unsubscribe;
+  on(
+    event: "state",
+    listener: (snapshot: FloorControlSnapshot) => void,
+  ): Unsubscribe;
 }
 
 export interface AudioConnectionSource {
   readonly state: ConnectionSupervisorSnapshot;
   readonly currentClient: LinkPTTClient | undefined;
-  on(event: 'state', listener: (snapshot: ConnectionSupervisorSnapshot) => void): Unsubscribe;
+  on(
+    event: "state",
+    listener: (snapshot: ConnectionSupervisorSnapshot) => void,
+  ): Unsubscribe;
 }
 
 export interface AudioTransmissionServiceOptions {
   readonly supervisor: AudioConnectionSource;
   readonly floorControl: AudioFloorAuthorization;
-  readonly sessions: Pick<SessionManager, 'getRoom'>;
+  readonly sessions: Pick<SessionManager, "getRoom">;
   readonly onListenerError?: ListenerErrorHandler;
 }
 
@@ -80,7 +104,7 @@ export interface AudioTransmissionServiceOptions {
 export class AudioTransmissionService {
   private readonly supervisor: AudioConnectionSource;
   private readonly floorControl: AudioFloorAuthorization;
-  private readonly sessions: Pick<SessionManager, 'getRoom'>;
+  private readonly sessions: Pick<SessionManager, "getRoom">;
   private readonly events: TypedEventEmitter<AudioTransmissionEvents>;
   private unsubscribeAudio?: Unsubscribe;
   private readonly unsubscribeFloorState: Unsubscribe;
@@ -89,34 +113,44 @@ export class AudioTransmissionService {
   private disposed = false;
 
   constructor(options: AudioTransmissionServiceOptions) {
-    if (!options?.supervisor) throw new TypeError('A ConnectionSupervisor is required.');
-    if (!options.floorControl) throw new TypeError('A FloorControlService is required.');
-    if (!options.sessions) throw new TypeError('A SessionManager is required.');
+    if (!options?.supervisor)
+      throw new TypeError("A ConnectionSupervisor is required.");
+    if (!options.floorControl)
+      throw new TypeError("A FloorControlService is required.");
+    if (!options.sessions) throw new TypeError("A SessionManager is required.");
 
     this.supervisor = options.supervisor;
     this.floorControl = options.floorControl;
     this.sessions = options.sessions;
     this.events = new TypedEventEmitter(options.onListenerError);
 
-    this.unsubscribeFloorState = this.floorControl.on('state', () => this.publishState());
-    this.unsubscribeSupervisor = this.supervisor.on('state', (snapshot) => {
+    this.unsubscribeFloorState = this.floorControl.on("state", () =>
+      this.publishState(),
+    );
+    this.unsubscribeSupervisor = this.supervisor.on("state", (snapshot) => {
       this.handleSupervisorState(snapshot);
     });
     this.handleSupervisorState(this.supervisor.state);
   }
 
   get state(): AudioTransmissionSnapshot {
-    if (this.disposed) return Object.freeze({ canTransmit: false, disposed: true });
+    if (this.disposed)
+      return Object.freeze({ canTransmit: false, disposed: true });
 
     const lease = this.floorControl.currentLease;
-    const canTransmit = this.floorControl.canTransmit && lease !== undefined && this.activeAudioTransport !== undefined;
+    const canTransmit =
+      this.floorControl.canTransmit &&
+      lease !== undefined &&
+      this.activeAudioTransport !== undefined;
 
     return Object.freeze({
       canTransmit,
-      ...(canTransmit && lease ? {
-        roomId: lease.roomId,
-        leaseExpiresAt: lease.expiresAt,
-      } : {}),
+      ...(canTransmit && lease
+        ? {
+            roomId: lease.roomId,
+            leaseExpiresAt: lease.expiresAt,
+          }
+        : {}),
       disposed: false,
     });
   }
@@ -144,7 +178,10 @@ export class AudioTransmissionService {
     validateFrame(frame);
 
     if (signal?.aborted) {
-      throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+      throw (
+        signal.reason ??
+        new DOMException("The operation was aborted.", "AbortError")
+      );
     }
 
     const lease = this.floorControl.currentLease;
@@ -154,14 +191,16 @@ export class AudioTransmissionService {
 
     const roomId = frame.roomId.trim();
     if (!roomId || roomId !== frame.roomId) {
-      throw new InvalidOpusAudioFrameError('Outbound audio requires a non-empty, trimmed roomId (protocol V2).');
+      throw new InvalidOpusAudioFrameError(
+        "Outbound audio requires a non-empty, trimmed roomId (protocol V2).",
+      );
     }
     if (roomId !== lease.roomId) {
       throw new AudioRoomMismatchError(roomId, lease.roomId);
     }
 
     const room = this.sessions.getRoom(roomId);
-    if (!room || room.status !== 'joined' || !room.desired) {
+    if (!room || room.status !== "joined" || !room.desired) {
       throw new AudioRoomNotJoinedError(roomId);
     }
 
@@ -176,9 +215,9 @@ export class AudioTransmissionService {
 
     try {
       await transport.sendAudio(safeFrame, signal);
-      this.events.emit('audio.frame.sent', { frame: cloneFrame(safeFrame) });
+      this.events.emit("audio.frame.sent", { frame: cloneFrame(safeFrame) });
     } catch (error) {
-      this.events.emit('audio.error', { direction: 'send', roomId, error });
+      this.events.emit("audio.error", { direction: "send", roomId, error });
       throw error;
     }
   }
@@ -191,7 +230,7 @@ export class AudioTransmissionService {
     this.unsubscribeFloorState();
     this.unsubscribeSupervisor();
     this.activeAudioTransport = undefined;
-    this.events.emit('state', this.state);
+    this.events.emit("state", this.state);
     this.events.removeAllListeners();
   }
 
@@ -200,7 +239,7 @@ export class AudioTransmissionService {
   }
 
   private publishState(): void {
-    if (!this.disposed) this.events.emit('state', this.state);
+    if (!this.disposed) this.events.emit("state", this.state);
   }
 
   private handleSupervisorState(snapshot: ConnectionSupervisorSnapshot): void {
@@ -217,8 +256,9 @@ export class AudioTransmissionService {
 
     if (nextTransport) {
       this.unsubscribeAudio = nextTransport.onAudio((frame) => {
-        if (this.disposed || this.activeAudioTransport !== nextTransport) return;
-        this.events.emit('audio.frame.received', { frame: cloneFrame(frame) });
+        if (this.disposed || this.activeAudioTransport !== nextTransport)
+          return;
+        this.events.emit("audio.frame.received", { frame: cloneFrame(frame) });
       });
     }
     this.publishState();
@@ -226,23 +266,47 @@ export class AudioTransmissionService {
 }
 
 function validateFrame(frame: OpusAudioFrame): void {
-  if (!frame || typeof frame !== 'object') {
-    throw new InvalidOpusAudioFrameError('An audio frame object is required.');
+  if (!frame || typeof frame !== "object") {
+    throw new InvalidOpusAudioFrameError("An audio frame object is required.");
   }
-  if (!Number.isInteger(frame.flags) || frame.flags < 0 || frame.flags > 0xffff) {
-    throw new InvalidOpusAudioFrameError('Audio flags must be an unsigned 16-bit integer.');
+  if (
+    !Number.isInteger(frame.flags) ||
+    frame.flags < 0 ||
+    frame.flags > 0xffff
+  ) {
+    throw new InvalidOpusAudioFrameError(
+      "Audio flags must be an unsigned 16-bit integer.",
+    );
   }
-  if (!Number.isInteger(frame.sequence) || frame.sequence < 0 || frame.sequence > 0xffff_ffff) {
-    throw new InvalidOpusAudioFrameError('Audio sequence must be an unsigned 32-bit integer.');
+  if (
+    !Number.isInteger(frame.sequence) ||
+    frame.sequence < 0 ||
+    frame.sequence > 0xffff_ffff
+  ) {
+    throw new InvalidOpusAudioFrameError(
+      "Audio sequence must be an unsigned 32-bit integer.",
+    );
   }
-  if (!Number.isInteger(frame.timestamp) || frame.timestamp < 0 || frame.timestamp > 0xffff_ffff) {
-    throw new InvalidOpusAudioFrameError('Audio timestamp must be an unsigned 32-bit integer.');
+  if (
+    !Number.isInteger(frame.timestamp) ||
+    frame.timestamp < 0 ||
+    frame.timestamp > 0xffff_ffff
+  ) {
+    throw new InvalidOpusAudioFrameError(
+      "Audio timestamp must be an unsigned 32-bit integer.",
+    );
   }
-  if (!(frame.payload instanceof Uint8Array) || frame.payload.byteLength === 0 || frame.payload.byteLength > 0xffff) {
-    throw new InvalidOpusAudioFrameError('Opus payload must contain between 1 and 65535 bytes.');
+  if (
+    !(frame.payload instanceof Uint8Array) ||
+    frame.payload.byteLength === 0 ||
+    frame.payload.byteLength > 0xffff
+  ) {
+    throw new InvalidOpusAudioFrameError(
+      "Opus payload must contain between 1 and 65535 bytes.",
+    );
   }
-  if (typeof frame.roomId !== 'string') {
-    throw new InvalidOpusAudioFrameError('Audio roomId must be a string.');
+  if (typeof frame.roomId !== "string") {
+    throw new InvalidOpusAudioFrameError("Audio roomId must be a string.");
   }
 }
 

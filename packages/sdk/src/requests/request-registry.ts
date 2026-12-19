@@ -2,15 +2,15 @@ import {
   CONTROL_ERROR_TYPE,
   type ControlErrorPayload,
   type ControlMessage,
-} from '../contracts/control-message.js';
+} from "../contracts/control-message.js";
 import {
   RemoteError,
   RequestAbortedError,
   RequestTimeoutError,
   UnexpectedResponseError,
-} from '../errors.js';
-import type { TimerScheduler } from '../ports/timer-scheduler.js';
-import { systemTimerScheduler } from '../ports/timer-scheduler.js';
+} from "../errors.js";
+import type { TimerScheduler } from "../ports/timer-scheduler.js";
+import { systemTimerScheduler } from "../ports/timer-scheduler.js";
 
 export interface RegisterRequestOptions {
   readonly requestId: string;
@@ -33,25 +33,36 @@ interface PendingRequest {
 export class RequestRegistry {
   private readonly pending = new Map<string, PendingRequest>();
 
-  constructor(private readonly scheduler: TimerScheduler = systemTimerScheduler) {}
+  constructor(
+    private readonly scheduler: TimerScheduler = systemTimerScheduler,
+  ) {}
 
   register(options: RegisterRequestOptions): Promise<ControlMessage> {
     const { requestId, expectedTypes, timeoutMs, signal } = options;
 
     if (!requestId.trim()) {
-      return Promise.reject(new Error('requestId is required.'));
+      return Promise.reject(new Error("requestId is required."));
     }
 
     if (this.pending.has(requestId)) {
-      return Promise.reject(new Error(`Request ID "${requestId}" is already pending.`));
+      return Promise.reject(
+        new Error(`Request ID "${requestId}" is already pending.`),
+      );
     }
 
-    if (expectedTypes.length === 0 || expectedTypes.some((type) => !type.trim())) {
-      return Promise.reject(new Error('At least one non-empty expected response type is required.'));
+    if (
+      expectedTypes.length === 0 ||
+      expectedTypes.some((type) => !type.trim())
+    ) {
+      return Promise.reject(
+        new Error("At least one non-empty expected response type is required."),
+      );
     }
 
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      return Promise.reject(new Error('timeoutMs must be a positive finite number.'));
+      return Promise.reject(
+        new Error("timeoutMs must be a positive finite number."),
+      );
     }
 
     if (signal?.aborted) {
@@ -68,7 +79,11 @@ export class RequestRegistry {
 
     let cancelTimeout: () => void = () => undefined;
     const abortListener = signal
-      ? () => this.reject(requestId, new RequestAbortedError(requestId, signal.reason))
+      ? () =>
+          this.reject(
+            requestId,
+            new RequestAbortedError(requestId, signal.reason),
+          )
       : undefined;
 
     const pending: PendingRequest = {
@@ -84,12 +99,13 @@ export class RequestRegistry {
     this.pending.set(requestId, pending);
 
     cancelTimeout = this.scheduler.schedule(
-      () => this.reject(requestId, new RequestTimeoutError(requestId, timeoutMs)),
+      () =>
+        this.reject(requestId, new RequestTimeoutError(requestId, timeoutMs)),
       timeoutMs,
     );
 
     if (signal && abortListener) {
-      signal.addEventListener('abort', abortListener, { once: true });
+      signal.addEventListener("abort", abortListener, { once: true });
     }
 
     return promise;
@@ -114,11 +130,9 @@ export class RequestRegistry {
     if (!pending.expectedTypes.has(message.type)) {
       this.reject(
         requestId,
-        new UnexpectedResponseError(
-          requestId,
-          message.type,
-          [...pending.expectedTypes],
-        ),
+        new UnexpectedResponseError(requestId, message.type, [
+          ...pending.expectedTypes,
+        ]),
       );
       return true;
     }
@@ -159,7 +173,7 @@ export class RequestRegistry {
     pending.cancelTimeout();
 
     if (pending.signal && pending.abortListener) {
-      pending.signal.removeEventListener('abort', pending.abortListener);
+      pending.signal.removeEventListener("abort", pending.abortListener);
     }
 
     return pending;
@@ -167,14 +181,14 @@ export class RequestRegistry {
 }
 
 function isControlErrorPayload(value: unknown): value is ControlErrorPayload {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
 
   const payload = value as Record<string, unknown>;
   return (
-    (payload.code === undefined || typeof payload.code === 'string') &&
-    (payload.message === undefined || typeof payload.message === 'string') &&
-    (payload.retryable === undefined || typeof payload.retryable === 'boolean')
+    (payload.code === undefined || typeof payload.code === "string") &&
+    (payload.message === undefined || typeof payload.message === "string") &&
+    (payload.retryable === undefined || typeof payload.retryable === "boolean")
   );
 }

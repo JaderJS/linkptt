@@ -1,5 +1,4 @@
-
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from "react";
 import {
   AlertCircle,
   Archive,
@@ -9,9 +8,7 @@ import {
   RefreshCw,
   Users,
   X,
-} from 'lucide-react'
-
-
+} from "lucide-react";
 
 import {
   AlertDialog,
@@ -22,17 +19,17 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
+} from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -40,12 +37,15 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from "@/components/ui/table";
 
-import type { RoomResponse } from '@/lib/api/linkptt.types'
-import { useRoomsQuery } from '../hooks/use.rooms'
-import { useCloseRoomMutation, useCreateRoomMutation } from '../hooks/use.rooms.mutations'
-import { Input } from '#/components/ui/input'
+import type { RoomResponse } from "@/lib/api/linkptt.types";
+import { useRoomsQuery } from "../hooks/use.rooms";
+import {
+  useCloseRoomMutation,
+  useCreateRoomMutation,
+} from "../hooks/use.rooms.mutations";
+import { Input } from "#/components/ui/input";
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -56,37 +56,33 @@ function ErrorMessage({ message }: { message: string }) {
       <AlertCircle className="mt-0.5 size-4 shrink-0" />
       <span>{message}</span>
     </div>
-  )
+  );
 }
 
-function RoomStatus({ status }: { status: RoomResponse['status'] }) {
-  const labels: Record<RoomResponse['status'], string> = {
-    open: 'Aberta',
-    closed: 'Fechada',
-    archived: 'Arquivada',
-  }
+function RoomStatus({ status }: { status: RoomResponse["status"] }) {
+  const labels: Record<RoomResponse["status"], string> = {
+    open: "Aberta",
+    closed: "Fechada",
+    archived: "Arquivada",
+  };
 
   return (
-    <Badge variant={status === 'open' ? 'secondary' : 'outline'}>
+    <Badge variant={status === "open" ? "secondary" : "outline"}>
       <span
         className={
-          status === 'open'
-            ? 'mr-1.5 size-1.5 rounded-full bg-emerald-500'
-            : 'mr-1.5 size-1.5 rounded-full bg-muted-foreground'
+          status === "open"
+            ? "mr-1.5 size-1.5 rounded-full bg-emerald-500"
+            : "mr-1.5 size-1.5 rounded-full bg-muted-foreground"
         }
       />
       {labels[status]}
     </Badge>
-  )
+  );
 }
 
 function RoomFloor({ room }: { room: RoomResponse }) {
   if (!room.floor) {
-    return (
-      <span className="text-sm text-muted-foreground">
-        Livre
-      </span>
-    )
+    return <span className="text-sm text-muted-foreground">Livre</span>;
   }
 
   return (
@@ -98,38 +94,38 @@ function RoomFloor({ room }: { room: RoomResponse }) {
         {room.floor.participant_id}
       </span>
     </div>
-  )
+  );
 }
 
 export function RoomsPage() {
-  const roomsQuery = useRoomsQuery()
-  const createMutation = useCreateRoomMutation()
-  const closeMutation = useCloseRoomMutation()
+  const roomsQuery = useRoomsQuery();
+  const createMutation = useCreateRoomMutation();
+  const closeMutation = useCloseRoomMutation();
 
-  const [roomToClose, setRoomToClose] = useState<RoomResponse | null>(null)
-  const [isCreateFormOpen, setIsCreateFormOpen] = useState(false)
-  const [newRoomName, setNewRoomName] = useState('')
-  const [newRoomDescription, setNewRoomDescription] = useState('')
+  const [roomToClose, setRoomToClose] = useState<RoomResponse | null>(null);
+  const [isCreateFormOpen, setIsCreateFormOpen] = useState(false);
+  const [newRoomName, setNewRoomName] = useState("");
+  const [newRoomDescription, setNewRoomDescription] = useState("");
 
-  const rooms = roomsQuery.data ?? []
-  const openRooms = rooms.filter((room) => room.status === 'open')
+  const rooms = roomsQuery.data ?? [];
+  const openRooms = rooms.filter((room) => room.status === "open");
   const totalParticipants = rooms.reduce(
     (total, room) => total + room.participants.length,
     0,
-  )
+  );
 
   function openCreateForm() {
-    createMutation.reset()
-    setIsCreateFormOpen(true)
+    createMutation.reset();
+    setIsCreateFormOpen(true);
   }
 
   function handleCreateRoom(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+    event.preventDefault();
 
-    const name = newRoomName.trim()
-    const description = newRoomDescription.trim()
+    const name = newRoomName.trim();
+    const description = newRoomDescription.trim();
 
-    if (!name) return
+    if (!name) return;
 
     createMutation.mutate(
       {
@@ -138,22 +134,22 @@ export function RoomsPage() {
       },
       {
         onSuccess: () => {
-          setNewRoomName('')
-          setNewRoomDescription('')
-          setIsCreateFormOpen(false)
+          setNewRoomName("");
+          setNewRoomDescription("");
+          setIsCreateFormOpen(false);
         },
       },
-    )
+    );
   }
 
   function handleCloseRoom() {
-    if (!roomToClose) return
+    if (!roomToClose) return;
 
     closeMutation.mutate(roomToClose.id, {
       onSuccess: () => {
-        setRoomToClose(null)
+        setRoomToClose(null);
       },
-    })
+    });
   }
 
   return (
@@ -163,9 +159,7 @@ export function RoomsPage() {
           <p className="text-sm text-muted-foreground">
             LINKPTT / GERENCIAMENTO
           </p>
-          <h2 className="text-2xl font-semibold tracking-tight">
-            Salas
-          </h2>
+          <h2 className="text-2xl font-semibold tracking-tight">Salas</h2>
           <p className="text-sm text-muted-foreground">
             Crie e acompanhe as salas de comunicação.
           </p>
@@ -181,9 +175,7 @@ export function RoomsPage() {
           >
             <RefreshCw
               className={
-                roomsQuery.isFetching
-                  ? 'size-4 animate-spin'
-                  : 'size-4'
+                roomsQuery.isFetching ? "size-4 animate-spin" : "size-4"
               }
             />
           </Button>
@@ -191,10 +183,10 @@ export function RoomsPage() {
           <Button
             onClick={() => {
               if (isCreateFormOpen) {
-                setIsCreateFormOpen(false)
-                createMutation.reset()
+                setIsCreateFormOpen(false);
+                createMutation.reset();
               } else {
-                openCreateForm()
+                openCreateForm();
               }
             }}
             disabled={createMutation.isPending}
@@ -205,7 +197,7 @@ export function RoomsPage() {
               <Plus className="size-4" />
             )}
 
-            {isCreateFormOpen ? 'Cancelar' : 'Criar sala'}
+            {isCreateFormOpen ? "Cancelar" : "Criar sala"}
           </Button>
         </div>
       </section>
@@ -213,15 +205,15 @@ export function RoomsPage() {
       {(roomsQuery.isError ||
         createMutation.isError ||
         closeMutation.isError) && (
-          <ErrorMessage
-            message={
-              roomsQuery.error?.message ??
-              createMutation.error?.message ??
-              closeMutation.error?.message ??
-              'Ocorreu um erro inesperado.'
-            }
-          />
-        )}
+        <ErrorMessage
+          message={
+            roomsQuery.error?.message ??
+            createMutation.error?.message ??
+            closeMutation.error?.message ??
+            "Ocorreu um erro inesperado."
+          }
+        />
+      )}
 
       {isCreateFormOpen && (
         <Card>
@@ -233,15 +225,9 @@ export function RoomsPage() {
           </CardHeader>
 
           <CardContent>
-            <form
-              className="flex flex-col gap-4"
-              onSubmit={handleCreateRoom}
-            >
+            <form className="flex flex-col gap-4" onSubmit={handleCreateRoom}>
               <div className="flex flex-col gap-2">
-                <label
-                  htmlFor="room-name"
-                  className="text-sm font-medium"
-                >
+                <label htmlFor="room-name" className="text-sm font-medium">
                   Nome da sala
                 </label>
 
@@ -281,8 +267,8 @@ export function RoomsPage() {
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    setIsCreateFormOpen(false)
-                    createMutation.reset()
+                    setIsCreateFormOpen(false);
+                    createMutation.reset();
                   }}
                   disabled={createMutation.isPending}
                 >
@@ -291,17 +277,13 @@ export function RoomsPage() {
 
                 <Button
                   type="submit"
-                  disabled={
-                    !newRoomName.trim() ||
-                    createMutation.isPending
-                  }
+                  disabled={!newRoomName.trim() || createMutation.isPending}
                 >
                   {createMutation.isPending ? (
                     <LoaderCircle className="size-4 animate-spin" />
                   ) : (
                     <Plus className="size-4" />
                   )}
-
                   Criar sala
                 </Button>
               </div>
@@ -331,9 +313,7 @@ export function RoomsPage() {
             {roomsQuery.isPending ? (
               <Skeleton className="h-8 w-12" />
             ) : (
-              <div className="text-2xl font-semibold">
-                {rooms.length}
-              </div>
+              <div className="text-2xl font-semibold">{rooms.length}</div>
             )}
           </CardContent>
         </Card>
@@ -347,9 +327,7 @@ export function RoomsPage() {
             {roomsQuery.isPending ? (
               <Skeleton className="h-8 w-12" />
             ) : (
-              <div className="text-2xl font-semibold">
-                {openRooms.length}
-              </div>
+              <div className="text-2xl font-semibold">{openRooms.length}</div>
             )}
           </CardContent>
         </Card>
@@ -363,9 +341,7 @@ export function RoomsPage() {
             {roomsQuery.isPending ? (
               <Skeleton className="h-8 w-12" />
             ) : (
-              <div className="text-2xl font-semibold">
-                {totalParticipants}
-              </div>
+              <div className="text-2xl font-semibold">{totalParticipants}</div>
             )}
           </CardContent>
         </Card>
@@ -411,9 +387,7 @@ export function RoomsPage() {
                     <TableHead>Status</TableHead>
                     <TableHead>Participantes</TableHead>
                     <TableHead>Floor</TableHead>
-                    <TableHead className="text-right">
-                      Ações
-                    </TableHead>
+                    <TableHead className="text-right">Ações</TableHead>
                   </TableRow>
                 </TableHeader>
 
@@ -422,9 +396,7 @@ export function RoomsPage() {
                     <TableRow key={room.id}>
                       <TableCell>
                         <div className="flex min-w-48 flex-col gap-1">
-                          <span className="font-medium">
-                            {room.name}
-                          </span>
+                          <span className="font-medium">{room.name}</span>
 
                           {room.description && (
                             <span className="text-xs text-muted-foreground">
@@ -459,13 +431,16 @@ export function RoomsPage() {
                           size="icon"
                           aria-label={`Encerrar sala ${room.id}`}
                           disabled={
-                            room.status !== 'open' ||
+                            room.status !== "open" ||
                             room.participants.length > 0 ||
                             closeMutation.isPending
                           }
                           onClick={() => setRoomToClose(room)}
                         >
-                          <Archive className="size-4 text-destructive" aria-label={`Arquivar sala ${room.id}`} />
+                          <Archive
+                            className="size-4 text-destructive"
+                            aria-label={`Arquivar sala ${room.id}`}
+                          />
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -491,19 +466,17 @@ export function RoomsPage() {
         open={roomToClose !== null}
         onOpenChange={(open) => {
           if (!open && !closeMutation.isPending) {
-            setRoomToClose(null)
+            setRoomToClose(null);
           }
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              Encerrar esta sala?
-            </AlertDialogTitle>
+            <AlertDialogTitle>Encerrar esta sala?</AlertDialogTitle>
 
             <AlertDialogDescription>
-              A sala será removida do cadastro do servidor.
-              Esta operação não pode ser desfeita.
+              A sala será removida do cadastro do servidor. Esta operação não
+              pode ser desfeita.
               {roomToClose && (
                 <span className="mt-2 block break-all font-mono text-xs">
                   {roomToClose.id}
@@ -521,8 +494,8 @@ export function RoomsPage() {
               render={<Button variant="destructive" />}
               disabled={closeMutation.isPending}
               onClick={(event) => {
-                event.preventDefault()
-                handleCloseRoom()
+                event.preventDefault();
+                handleCloseRoom();
               }}
             >
               {closeMutation.isPending && (
@@ -534,5 +507,5 @@ export function RoomsPage() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  )
+  );
 }

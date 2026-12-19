@@ -1,27 +1,23 @@
 export type RoomSessionStatus =
-  | 'desired'
-  | 'joining'
-  | 'joined'
-  | 'leaving'
-  | 'failed';
+  "desired" | "joining" | "joined" | "leaving" | "failed";
 
-export type RoomFloorStatus = 'unknown' | 'free' | 'held'
+export type RoomFloorStatus = "unknown" | "free" | "held";
 
 export interface RoomFloorSnapshot {
-  readonly status: RoomFloorStatus
-  readonly participantId?: string
-  readonly leaseId?: string
-  readonly expiresAt?: string
+  readonly status: RoomFloorStatus;
+  readonly participantId?: string;
+  readonly leaseId?: string;
+  readonly expiresAt?: string;
 }
 
 export interface RoomJoinedParticipantPayload {
-  readonly participant_id: string
+  readonly participant_id: string;
 }
 
 export interface RoomJoinedFloorPayload {
-  readonly participant_id: string
-  readonly lease_id: string
-  readonly expires_at: string
+  readonly participant_id: string;
+  readonly lease_id: string;
+  readonly expires_at: string;
 }
 
 /**
@@ -30,13 +26,13 @@ export interface RoomJoinedFloorPayload {
  * whenever that connection is replaced.
  */
 export interface RoomSessionSnapshot {
-  readonly roomId: string
-  readonly desired: boolean
-  readonly status: RoomSessionStatus
-  readonly participantId?: string
-  readonly participants?: readonly string[]
-  readonly floor: RoomFloorSnapshot
-  readonly error?: unknown
+  readonly roomId: string;
+  readonly desired: boolean;
+  readonly status: RoomSessionStatus;
+  readonly participantId?: string;
+  readonly participants?: readonly string[];
+  readonly floor: RoomFloorSnapshot;
+  readonly error?: unknown;
 }
 
 export interface JoinRoomOptions {
@@ -50,10 +46,10 @@ export interface LeaveRoomOptions {
 }
 
 export interface RoomJoinedPayload {
-  readonly room_id: string
-  readonly participant_id: string
-  readonly participants?: readonly RoomJoinedParticipantPayload[]
-  readonly floor?: RoomJoinedFloorPayload | null
+  readonly room_id: string;
+  readonly participant_id: string;
+  readonly participants?: readonly RoomJoinedParticipantPayload[];
+  readonly floor?: RoomJoinedFloorPayload | null;
 }
 
 export interface RoomLeftPayload {

@@ -1,6 +1,5 @@
-
-import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   AlertCircle,
   ArrowLeft,
@@ -9,87 +8,87 @@ import {
   Download,
   FileAudio,
   RefreshCw,
-} from 'lucide-react'
+} from "lucide-react";
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
+} from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 
-import type { RecordingResponse } from '#/lib/api/linkptt.types'
-import { useRecordingQuery } from '../hooks/use.recordings'
+import type { RecordingResponse } from "#/lib/api/linkptt.types";
+import { useRecordingQuery } from "../hooks/use.recordings";
 
 function formatDate(value: string) {
-  return new Intl.DateTimeFormat('pt-BR', {
-    dateStyle: 'full',
-    timeStyle: 'medium',
-  }).format(new Date(value))
+  return new Intl.DateTimeFormat("pt-BR", {
+    dateStyle: "full",
+    timeStyle: "medium",
+  }).format(new Date(value));
 }
 
 function formatDuration(durationMS: number) {
-  const totalSeconds = Math.floor(durationMS / 1000)
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
+  const totalSeconds = Math.floor(durationMS / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
 
   if (hours > 0) {
     return [
       hours,
-      String(minutes).padStart(2, '0'),
-      String(seconds).padStart(2, '0'),
-    ].join(':')
+      String(minutes).padStart(2, "0"),
+      String(seconds).padStart(2, "0"),
+    ].join(":");
   }
 
-  return [
-    minutes,
-    String(seconds).padStart(2, '0'),
-  ].join(':')
+  return [minutes, String(seconds).padStart(2, "0")].join(":");
 }
 
 function formatFileSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / 1024).toFixed(1)} KB`;
   }
 
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function getStatus(status: RecordingResponse['status']) {
+function getStatus(status: RecordingResponse["status"]) {
   const values: Record<
-    RecordingResponse['status'],
-    { label: string; variant: 'default' | 'secondary' | 'outline' | 'destructive' }
+    RecordingResponse["status"],
+    {
+      label: string;
+      variant: "default" | "secondary" | "outline" | "destructive";
+    }
   > = {
-    recording: { label: 'Gravando', variant: 'default' },
-    completed: { label: 'Concluída', variant: 'secondary' },
-    no_audio: { label: 'Sem áudio', variant: 'outline' },
-    incomplete: { label: 'Incompleta', variant: 'outline' },
-    failed: { label: 'Falhou', variant: 'destructive' },
-  }
+    recording: { label: "Gravando", variant: "default" },
+    completed: { label: "Concluída", variant: "secondary" },
+    no_audio: { label: "Sem áudio", variant: "outline" },
+    incomplete: { label: "Incompleta", variant: "outline" },
+    failed: { label: "Falhou", variant: "destructive" },
+  };
 
-  return values[status]
+  return values[status];
 }
 
 function getEndReason(reason?: string) {
-  if (!reason) return '—'
+  if (!reason) return "—";
 
   const labels: Record<string, string> = {
-    released: 'PTT liberado',
-    expired: 'Tempo de transmissão expirado',
-    participant_left: 'Participante saiu da sala',
-    disconnected: 'Conexão encerrada',
-    audio_error: 'Falha no áudio',
-    server_shutdown: 'Servidor encerrado',
-    startup_recovery: 'Recuperação após reinicialização',
-  }
+    released: "PTT liberado",
+    expired: "Tempo de transmissão expirado",
+    participant_left: "Participante saiu da sala",
+    disconnected: "Conexão encerrada",
+    audio_error: "Falha no áudio",
+    server_shutdown: "Servidor encerrado",
+    startup_recovery: "Recuperação após reinicialização",
+  };
 
-  return labels[reason] ?? reason
+  return labels[reason] ?? reason;
 }
 
 function MetadataItem({
@@ -97,38 +96,27 @@ function MetadataItem({
   value,
   mono = false,
 }: {
-  label: string
-  value: string
-  mono?: boolean
+  label: string;
+  value: string;
+  mono?: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-xs text-muted-foreground">
-        {label}
-      </span>
+      <span className="text-xs text-muted-foreground">{label}</span>
 
       <span
-        className={
-          mono
-            ? 'break-all font-mono text-sm'
-            : 'text-sm font-medium'
-        }
+        className={mono ? "break-all font-mono text-sm" : "text-sm font-medium"}
       >
         {value}
       </span>
     </div>
-  )
+  );
 }
 
-function RecordingPlayer({
-  recordingId,
-}: {
-  recordingId: string
-}) {
-  const [audioError, setAudioError] = useState(false)
+function RecordingPlayer({ recordingId }: { recordingId: string }) {
+  const [audioError, setAudioError] = useState(false);
 
-  const audioURL =
-    `/api/recordings/${encodeURIComponent(recordingId)}/audio`
+  const audioURL = `/api/recordings/${encodeURIComponent(recordingId)}/audio`;
 
   return (
     <Card>
@@ -153,8 +141,8 @@ function RecordingPlayer({
           >
             <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span>
-              Não foi possível reproduzir o áudio. Verifique a conexão
-              com o servidor ou tente recarregar a página.
+              Não foi possível reproduzir o áudio. Verifique a conexão com o
+              servidor ou tente recarregar a página.
             </span>
           </div>
         )}
@@ -175,12 +163,7 @@ function RecordingPlayer({
           <Button
             variant="outline"
             size="sm"
-            render={
-              <a
-                href={audioURL}
-                download={`${recordingId}.ogg`}
-              />
-            }
+            render={<a href={audioURL} download={`${recordingId}.ogg`} />}
           >
             <Download className="size-4" />
             Baixar OGG
@@ -188,15 +171,11 @@ function RecordingPlayer({
         </div>
       </CardContent>
     </Card>
-  )
+  );
 }
 
-export function RecordingDetailsPage({
-  recordingId,
-}: {
-  recordingId: string
-}) {
-  const recordingQuery = useRecordingQuery(recordingId)
+export function RecordingDetailsPage({ recordingId }: { recordingId: string }) {
+  const recordingQuery = useRecordingQuery(recordingId);
 
   if (recordingQuery.isPending) {
     return (
@@ -205,7 +184,7 @@ export function RecordingDetailsPage({
         <Skeleton className="h-40 w-full" />
         <Skeleton className="h-48 w-full" />
       </div>
-    )
+    );
   }
 
   if (recordingQuery.isError || !recordingQuery.data) {
@@ -227,7 +206,7 @@ export function RecordingDetailsPage({
           <AlertCircle className="mt-0.5 size-4 shrink-0" />
           <span>
             {recordingQuery.error?.message ??
-              'Não foi possível localizar esta gravação.'}
+              "Não foi possível localizar esta gravação."}
           </span>
         </div>
 
@@ -240,11 +219,11 @@ export function RecordingDetailsPage({
           Tentar novamente
         </Button>
       </div>
-    )
+    );
   }
 
-  const recording = recordingQuery.data
-  const status = getStatus(recording.status)
+  const recording = recordingQuery.data;
+  const status = getStatus(recording.status);
 
   return (
     <div className="flex flex-col gap-6">
@@ -264,9 +243,7 @@ export function RecordingDetailsPage({
               Detalhes da gravação
             </h2>
 
-            <Badge variant={status.variant}>
-              {status.label}
-            </Badge>
+            <Badge variant={status.variant}>{status.label}</Badge>
           </div>
 
           <p className="break-all font-mono text-xs text-muted-foreground">
@@ -283,9 +260,7 @@ export function RecordingDetailsPage({
         >
           <RefreshCw
             className={
-              recordingQuery.isFetching
-                ? 'size-4 animate-spin'
-                : 'size-4'
+              recordingQuery.isFetching ? "size-4 animate-spin" : "size-4"
             }
           />
         </Button>
@@ -325,7 +300,7 @@ export function RecordingDetailsPage({
 
           <CardContent>
             <p className="text-2xl font-semibold tabular-nums">
-              {recording.audio_samples.toLocaleString('pt-BR')}
+              {recording.audio_samples.toLocaleString("pt-BR")}
             </p>
           </CardContent>
         </Card>
@@ -337,9 +312,7 @@ export function RecordingDetailsPage({
 
           <CardContent>
             <div className="pt-1">
-              <Badge variant={status.variant}>
-                {status.label}
-              </Badge>
+              <Badge variant={status.variant}>{status.label}</Badge>
             </div>
           </CardContent>
         </Card>
@@ -355,11 +328,7 @@ export function RecordingDetailsPage({
 
         <CardContent>
           <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2 xl:grid-cols-3">
-            <MetadataItem
-              label="Sala"
-              value={recording.room_id}
-              mono
-            />
+            <MetadataItem label="Sala" value={recording.room_id} mono />
 
             <MetadataItem
               label="Participante"
@@ -377,7 +346,7 @@ export function RecordingDetailsPage({
               value={
                 recording.ended_at
                   ? formatDate(recording.ended_at)
-                  : 'Em andamento'
+                  : "Em andamento"
               }
             />
 
@@ -386,24 +355,19 @@ export function RecordingDetailsPage({
               value={getEndReason(recording.end_reason)}
             />
 
-            <MetadataItem
-              label="Formato"
-              value="OGG / Opus · Mono · 48 kHz"
-            />
+            <MetadataItem label="Formato" value="OGG / Opus · Mono · 48 kHz" />
           </div>
         </CardContent>
       </Card>
 
-      {recording.status === 'completed' ? (
+      {recording.status === "completed" ? (
         <RecordingPlayer recordingId={recording.id} />
       ) : (
         <Card>
           <CardContent className="flex min-h-32 flex-col items-center justify-center gap-2 text-center">
             <AudioLines className="size-8 text-muted-foreground" />
 
-            <p className="font-medium">
-              Áudio indisponível
-            </p>
+            <p className="font-medium">Áudio indisponível</p>
 
             <p className="text-sm text-muted-foreground">
               Apenas gravações concluídas possuem reprodução disponível.
@@ -412,5 +376,5 @@ export function RecordingDetailsPage({
         </Card>
       )}
     </div>
-  )
+  );
 }

@@ -1,5 +1,5 @@
-import type { ControlMessage } from '../contracts/control-message.js';
-import type { Unsubscribe } from './unsubscribe.js';
+import type { ControlMessage } from "../contracts/control-message.js";
+import type { Unsubscribe } from "./unsubscribe.js";
 
 export interface TransportCloseInfo {
   readonly code?: number;

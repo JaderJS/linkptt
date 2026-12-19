@@ -1,34 +1,41 @@
-import { expect, test } from 'bun:test';
+import { expect, test } from "bun:test";
 import type {
   AudioTransmissionSnapshot,
   OpusAudioFrame,
   Unsubscribe,
-} from '@linkptt/sdk';
+} from "@linkptt/sdk";
 import {
   OPUS_AUDIO_FLAG_TALKSPURT_END,
   OPUS_AUDIO_FLAG_TALKSPURT_START,
-} from '@linkptt/sdk';
+} from "@linkptt/sdk";
 import {
   AudioPublisher,
   AudioPublisherNotAuthorizedError,
   type AudioPublisherEvents,
-} from '../src/index.js';
+} from "../src/index.js";
 import type {
   BrowserMicrophoneCaptureEvents,
   MicrophoneCapture,
-} from '../src/audio/browser-microphone-capture.js';
-import type { PcmOpusEncoder } from '../src/audio/libopus-encoder.js';
+} from "../src/audio/browser-microphone-capture.js";
+import type { PcmOpusEncoder } from "../src/audio/libopus-encoder.js";
 
 class FakeCapture implements MicrophoneCapture {
-  private currentState: MicrophoneCapture['state'] = {
-    status: 'idle', sampleRate: 48_000, frameSize: 960,
+  private currentState: MicrophoneCapture["state"] = {
+    status: "idle",
+    sampleRate: 48_000,
+    frameSize: 960,
   };
-  private readonly listeners = new Map<keyof BrowserMicrophoneCaptureEvents, Set<(value: never) => void>>();
+  private readonly listeners = new Map<
+    keyof BrowserMicrophoneCaptureEvents,
+    Set<(value: never) => void>
+  >();
   startCalls = 0;
   stopCalls = 0;
   disposeCalls = 0;
 
-  get state() { return this.currentState; }
+  get state() {
+    return this.currentState;
+  }
 
   on<TKey extends keyof BrowserMicrophoneCaptureEvents>(
     event: TKey,
@@ -46,32 +53,37 @@ class FakeCapture implements MicrophoneCapture {
   async start(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) throw signal.reason;
     this.startCalls += 1;
-    this.currentState = { ...this.currentState, status: 'capturing' };
+    this.currentState = { ...this.currentState, status: "capturing" };
   }
 
   async stop(): Promise<void> {
     this.stopCalls += 1;
-    this.currentState = { ...this.currentState, status: 'stopped' };
+    this.currentState = { ...this.currentState, status: "stopped" };
   }
 
   async dispose(): Promise<void> {
     this.disposeCalls += 1;
     await this.stop();
-    this.currentState = { ...this.currentState, status: 'disposed' };
+    this.currentState = { ...this.currentState, status: "disposed" };
   }
 
   frame(samples = new Float32Array(960)): void {
-    const listeners = this.listeners.get('frame');
+    const listeners = this.listeners.get("frame");
     for (const listener of [...(listeners ?? [])]) {
-      (listener as (value: BrowserMicrophoneCaptureEvents['frame']) => void)({ samples });
+      (listener as (value: BrowserMicrophoneCaptureEvents["frame"]) => void)({
+        samples,
+      });
     }
   }
 
   private _emit<TKey extends keyof BrowserMicrophoneCaptureEvents>(
-    event: TKey, payload: BrowserMicrophoneCaptureEvents[TKey],
+    event: TKey,
+    payload: BrowserMicrophoneCaptureEvents[TKey],
   ): void {
     for (const listener of [...(this.listeners.get(event) ?? [])]) {
-      (listener as (value: BrowserMicrophoneCaptureEvents[TKey]) => void)(payload);
+      (listener as (value: BrowserMicrophoneCaptureEvents[TKey]) => void)(
+        payload,
+      );
     }
   }
 }
@@ -87,30 +99,41 @@ class FakeEncoder implements PcmOpusEncoder {
   encodeFrame(): Uint8Array {
     return this.packets.shift() ?? new Uint8Array([0x41]);
   }
-  reset(): void { this.resetCalls += 1; }
-  dispose(): void { this.disposeCalls += 1; }
+  reset(): void {
+    this.resetCalls += 1;
+  }
+  dispose(): void {
+    this.disposeCalls += 1;
+  }
 }
 
 class FakeTransmission {
   private snapshot: AudioTransmissionSnapshot = {
     canTransmit: true,
-    roomId: 'room-1',
-    leaseExpiresAt: '2026-12-10T20:00:00.000Z',
+    roomId: "room-1",
+    leaseExpiresAt: "2026-12-10T20:00:00.000Z",
     disposed: false,
   };
-  private readonly stateListeners = new Set<(snapshot: AudioTransmissionSnapshot) => void>();
+  private readonly stateListeners = new Set<
+    (snapshot: AudioTransmissionSnapshot) => void
+  >();
   readonly sent: OpusAudioFrame[] = [];
 
-  get state() { return this.snapshot; }
+  get state() {
+    return this.snapshot;
+  }
 
-  on(event: 'state', listener: (snapshot: AudioTransmissionSnapshot) => void): Unsubscribe {
+  on(
+    event: "state",
+    listener: (snapshot: AudioTransmissionSnapshot) => void,
+  ): Unsubscribe {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
   }
 
   async sendFrame(frame: OpusAudioFrame): Promise<void> {
     if (!this.snapshot.canTransmit || this.snapshot.roomId !== frame.roomId) {
-      throw new Error('not authorized');
+      throw new Error("not authorized");
     }
     this.sent.push({ ...frame, payload: frame.payload.slice() });
   }
@@ -138,38 +161,42 @@ function createPublisher() {
   return { capture, encoder, transmission, publisher };
 }
 
-test('requires a valid floor lease before opening the microphone', async () => {
+test("requires a valid floor lease before opening the microphone", async () => {
   const capture = new FakeCapture();
   const encoder = new FakeEncoder();
   const transmission = new FakeTransmission();
   transmission.setAuthorization(false);
   const publisher = new AudioPublisher({ capture, encoder, transmission });
 
-  await expect(publisher.start('room-1')).rejects.toBeInstanceOf(AudioPublisherNotAuthorizedError);
+  await expect(publisher.start("room-1")).rejects.toBeInstanceOf(
+    AudioPublisherNotAuthorizedError,
+  );
   expect(capture.startCalls).toBe(0);
-  expect(publisher.state.status).toBe('idle');
+  expect(publisher.state.status).toBe("idle");
   await publisher.dispose();
 });
 
-test('reports microphone permission failures without leaving the publisher active', async () => {
+test("reports microphone permission failures without leaving the publisher active", async () => {
   const capture = new FakeCapture();
   capture.start = async () => {
     capture.startCalls += 1;
-    throw new Error('microphone permission denied');
+    throw new Error("microphone permission denied");
   };
   const encoder = new FakeEncoder();
   const transmission = new FakeTransmission();
   const publisher = new AudioPublisher({ capture, encoder, transmission });
 
-  await expect(publisher.start('room-1')).rejects.toThrow('microphone permission denied');
-  expect(publisher.state.status).toBe('failed');
+  await expect(publisher.start("room-1")).rejects.toThrow(
+    "microphone permission denied",
+  );
+  expect(publisher.state.status).toBe("failed");
   expect(capture.stopCalls).toBeGreaterThan(0);
   await publisher.dispose();
 });
 
-test('marks a one-frame talkspurt with both start and end flags on stop', async () => {
+test("marks a one-frame talkspurt with both start and end flags on stop", async () => {
   const { capture, encoder, transmission, publisher } = createPublisher();
-  await publisher.start('room-1');
+  await publisher.start("room-1");
   expect(capture.startCalls).toBe(1);
   expect(encoder.resetCalls).toBe(1);
 
@@ -180,21 +207,25 @@ test('marks a one-frame talkspurt with both start and end flags on stop', async 
 
   expect(transmission.sent).toHaveLength(1);
   expect(transmission.sent[0]).toMatchObject({
-    roomId: 'room-1',
+    roomId: "room-1",
     flags: OPUS_AUDIO_FLAG_TALKSPURT_START | OPUS_AUDIO_FLAG_TALKSPURT_END,
     sequence: 1,
     timestamp: 0,
   });
   expect(publisher.state.timestamp).toBe(960);
   expect(publisher.state.sentPackets).toBe(1);
-  expect(publisher.state.status).toBe('stopped');
+  expect(publisher.state.status).toBe("stopped");
   await publisher.dispose();
 });
 
-test('keeps packet sequence and media timestamps consistent across DTX silence', async () => {
+test("keeps packet sequence and media timestamps consistent across DTX silence", async () => {
   const { capture, encoder, transmission, publisher } = createPublisher();
-  encoder.packets.push(new Uint8Array([0x11]), new Uint8Array([0x22]), new Uint8Array());
-  await publisher.start('room-1');
+  encoder.packets.push(
+    new Uint8Array([0x11]),
+    new Uint8Array([0x22]),
+    new Uint8Array(),
+  );
+  await publisher.start("room-1");
 
   capture.frame();
   capture.frame();
@@ -226,9 +257,9 @@ test('keeps packet sequence and media timestamps consistent across DTX silence',
   await publisher.dispose();
 });
 
-test('stops capture and discards pending media immediately when the lease is lost', async () => {
+test("stops capture and discards pending media immediately when the lease is lost", async () => {
   const { capture, transmission, publisher } = createPublisher();
-  await publisher.start('room-1');
+  await publisher.start("room-1");
   capture.frame();
 
   transmission.setAuthorization(false);
@@ -237,26 +268,28 @@ test('stops capture and discards pending media immediately when the lease is los
 
   expect(capture.stopCalls).toBeGreaterThan(0);
   expect(transmission.sent).toHaveLength(0);
-  expect(publisher.state.status).toBe('stopped');
+  expect(publisher.state.status).toBe("stopped");
   await publisher.dispose();
 });
 
-test('reports encoding failures and closes the capture instead of retrying old PCM', async () => {
+test("reports encoding failures and closes the capture instead of retrying old PCM", async () => {
   const { capture, encoder, publisher } = createPublisher();
   encoder.packets.push(new Uint8Array([0x01]));
-  const errors: AudioPublisherEvents['error'][] = [];
-  publisher.on('error', (event) => errors.push(event));
-  await publisher.start('room-1');
+  const errors: AudioPublisherEvents["error"][] = [];
+  publisher.on("error", (event) => errors.push(event));
+  await publisher.start("room-1");
 
   // Corrupt the encoder after construction to simulate a codec failure.
-  encoder.encodeFrame = () => { throw new Error('codec failure'); };
+  encoder.encodeFrame = () => {
+    throw new Error("codec failure");
+  };
   capture.frame();
   await flushMicrotasks();
   await flushMicrotasks();
 
   expect(errors).toHaveLength(1);
-  expect(errors[0]?.direction).toBe('encode');
+  expect(errors[0]?.direction).toBe("encode");
   expect(capture.stopCalls).toBeGreaterThan(0);
-  expect(publisher.state.status).toBe('failed');
+  expect(publisher.state.status).toBe("failed");
   await publisher.dispose();
 });

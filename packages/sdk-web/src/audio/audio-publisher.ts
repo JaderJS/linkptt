@@ -4,23 +4,23 @@ import {
   type AudioTransmissionSnapshot,
   type OpusAudioFrame,
   type Unsubscribe,
-} from '@linkptt/sdk';
+} from "@linkptt/sdk";
 import type {
   BrowserMicrophoneCaptureEvents,
   CapturedPcmFrameEvent,
   MicrophoneCapture,
   MicrophoneCaptureErrorEvent,
-} from './browser-microphone-capture.js';
-import type { PcmOpusEncoder } from './libopus-encoder.js';
+} from "./browser-microphone-capture.js";
+import type { PcmOpusEncoder } from "./libopus-encoder.js";
 
 export type AudioPublisherStatus =
-  | 'idle'
-  | 'starting'
-  | 'publishing'
-  | 'stopping'
-  | 'stopped'
-  | 'failed'
-  | 'disposed';
+  | "idle"
+  | "starting"
+  | "publishing"
+  | "stopping"
+  | "stopped"
+  | "failed"
+  | "disposed";
 
 export interface AudioPublisherSnapshot {
   readonly status: AudioPublisherStatus;
@@ -34,7 +34,7 @@ export interface AudioPublisherSnapshot {
 }
 
 export interface AudioPublisherErrorEvent {
-  readonly direction: 'capture' | 'encode' | 'send';
+  readonly direction: "capture" | "encode" | "send";
   readonly roomId: string;
   readonly error: unknown;
 }
@@ -47,7 +47,10 @@ export interface AudioPublisherEvents {
 export interface AudioTransmissionPublisherPort {
   readonly state: AudioTransmissionSnapshot;
   sendFrame(frame: OpusAudioFrame, signal?: AbortSignal): Promise<void>;
-  on(event: 'state', listener: (snapshot: AudioTransmissionSnapshot) => void): Unsubscribe;
+  on(
+    event: "state",
+    listener: (snapshot: AudioTransmissionSnapshot) => void,
+  ): Unsubscribe;
 }
 
 export interface AudioPublisherOptions {
@@ -67,25 +70,27 @@ export interface AudioPublisherStopOptions {
 }
 
 export class AudioPublisherError extends Error {
-  readonly code = 'AUDIO_PUBLISHER_ERROR';
+  readonly code = "AUDIO_PUBLISHER_ERROR";
 
   constructor(message: string) {
     super(message);
-    this.name = 'AudioPublisherError';
+    this.name = "AudioPublisherError";
   }
 }
 
 export class AudioPublisherNotAuthorizedError extends AudioPublisherError {
   constructor(roomId: string) {
-    super(`A valid PTT floor lease for room "${roomId}" is required before microphone capture can start.`);
-    this.name = 'AudioPublisherNotAuthorizedError';
+    super(
+      `A valid PTT floor lease for room "${roomId}" is required before microphone capture can start.`,
+    );
+    this.name = "AudioPublisherNotAuthorizedError";
   }
 }
 
 export class AudioPublisherDisposedError extends AudioPublisherError {
   constructor() {
-    super('The audio publisher has been disposed.');
-    this.name = 'AudioPublisherDisposedError';
+    super("The audio publisher has been disposed.");
+    this.name = "AudioPublisherDisposedError";
   }
 }
 
@@ -106,10 +111,13 @@ export class AudioPublisher {
   private readonly initialSequence: number;
   private readonly initialTimestamp: number;
   private readonly onListenerError: (error: unknown) => void;
-  private readonly listeners = new Map<keyof AudioPublisherEvents, Set<(payload: never) => void>>();
+  private readonly listeners = new Map<
+    keyof AudioPublisherEvents,
+    Set<(payload: never) => void>
+  >();
   private readonly unsubscribeTransmission: Unsubscribe;
 
-  private status: AudioPublisherStatus = 'idle';
+  private status: AudioPublisherStatus = "idle";
   private roomId?: string;
   private sequence: number;
   private timestamp: number;
@@ -127,9 +135,12 @@ export class AudioPublisher {
   private disposed = false;
 
   constructor(options: AudioPublisherOptions) {
-    if (!options?.capture) throw new TypeError('A microphone capture implementation is required.');
-    if (!options.encoder) throw new TypeError('A PCM-to-Opus encoder is required.');
-    if (!options.transmission) throw new TypeError('An AudioTransmissionService is required.');
+    if (!options?.capture)
+      throw new TypeError("A microphone capture implementation is required.");
+    if (!options.encoder)
+      throw new TypeError("A PCM-to-Opus encoder is required.");
+    if (!options.transmission)
+      throw new TypeError("An AudioTransmissionService is required.");
 
     this.capture = options.capture;
     this.encoder = options.encoder;
@@ -140,18 +151,29 @@ export class AudioPublisher {
     this.timestamp = this.initialTimestamp;
     this.onListenerError = options.onListenerError ?? (() => undefined);
 
-    validateUint32(this.initialSequence, 'initialSequence');
-    validateUint32(this.initialTimestamp, 'initialTimestamp');
-    if (this.encoder.sampleRate !== 48_000 || this.encoder.channels !== 1 || this.encoder.frameSize !== 960) {
-      throw new RangeError('The LinkPTT publisher requires a 48 kHz mono Opus encoder with 960-sample frames.');
+    validateUint32(this.initialSequence, "initialSequence");
+    validateUint32(this.initialTimestamp, "initialTimestamp");
+    if (
+      this.encoder.sampleRate !== 48_000 ||
+      this.encoder.channels !== 1 ||
+      this.encoder.frameSize !== 960
+    ) {
+      throw new RangeError(
+        "The LinkPTT publisher requires a 48 kHz mono Opus encoder with 960-sample frames.",
+      );
     }
-    if (this.capture.state.sampleRate !== this.encoder.sampleRate || this.capture.state.frameSize !== this.encoder.frameSize) {
-      throw new RangeError('Microphone capture and Opus encoder audio parameters must match.');
+    if (
+      this.capture.state.sampleRate !== this.encoder.sampleRate ||
+      this.capture.state.frameSize !== this.encoder.frameSize
+    ) {
+      throw new RangeError(
+        "Microphone capture and Opus encoder audio parameters must match.",
+      );
     }
 
-    this.unsubscribeTransmission = this.transmission.on('state', (snapshot) => {
+    this.unsubscribeTransmission = this.transmission.on("state", (snapshot) => {
       if (
-        (this.status === 'starting' || this.status === 'publishing') &&
+        (this.status === "starting" || this.status === "publishing") &&
         (!snapshot.canTransmit || snapshot.roomId !== this.roomId)
       ) {
         void this.stop({ flush: false });
@@ -189,19 +211,25 @@ export class AudioPublisher {
     this.assertActive();
     const normalizedRoomId = roomId.trim();
     if (!normalizedRoomId || normalizedRoomId !== roomId) {
-      throw new TypeError('roomId must be a non-empty trimmed string.');
+      throw new TypeError("roomId must be a non-empty trimmed string.");
     }
-    if (this.status === 'publishing') {
+    if (this.status === "publishing") {
       if (this.roomId === roomId) return;
-      throw new AudioPublisherError('The publisher is already active in another room.');
+      throw new AudioPublisherError(
+        "The publisher is already active in another room.",
+      );
     }
-    if (this.status === 'starting') {
-      throw new AudioPublisherError('The publisher is already starting.');
+    if (this.status === "starting") {
+      throw new AudioPublisherError("The publisher is already starting.");
     }
-    if (this.status === 'stopping') {
-      throw new AudioPublisherError('The publisher is still stopping.');
+    if (this.status === "stopping") {
+      throw new AudioPublisherError("The publisher is still stopping.");
     }
-    if (signal?.aborted) throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+    if (signal?.aborted)
+      throw (
+        signal.reason ??
+        new DOMException("The operation was aborted.", "AbortError")
+      );
     this.assertAuthorized(roomId);
 
     this.roomId = roomId;
@@ -213,34 +241,45 @@ export class AudioPublisher {
     this.suppressedFrames = 0;
     this.pending = undefined;
     this.talkspurtOpen = false;
-    this.setStatus('starting');
+    this.setStatus("starting");
 
     try {
       await this.encoder.reset();
       if (signal?.aborted) {
-        throw signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+        throw (
+          signal.reason ??
+          new DOMException("The operation was aborted.", "AbortError")
+        );
       }
     } catch (error) {
       const wasCancelled = signal?.aborted === true;
-      if (!wasCancelled) this.emit('error', { direction: 'encode', roomId, error });
-      this.setStatus(wasCancelled ? 'stopped' : 'failed');
+      if (!wasCancelled)
+        this.emit("error", { direction: "encode", roomId, error });
+      this.setStatus(wasCancelled ? "stopped" : "failed");
       throw error;
     }
 
-    this.captureFrameUnsubscribe = this.capture.on('frame', (event) => this.handlePcmFrame(event));
-    this.captureErrorUnsubscribe = this.capture.on('error', (event) => this.handleCaptureError(event));
+    this.captureFrameUnsubscribe = this.capture.on("frame", (event) =>
+      this.handlePcmFrame(event),
+    );
+    this.captureErrorUnsubscribe = this.capture.on("error", (event) =>
+      this.handleCaptureError(event),
+    );
     const controller = new AbortController();
     this.captureStartController = controller;
     const abortCaptureStart = () => controller.abort(signal?.reason);
-    signal?.addEventListener('abort', abortCaptureStart, { once: true });
+    signal?.addEventListener("abort", abortCaptureStart, { once: true });
 
     try {
       await this.capture.start(controller.signal);
       this.assertAuthorized(roomId);
       if (controller.signal.aborted) {
-        throw controller.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+        throw (
+          controller.signal.reason ??
+          new DOMException("The operation was aborted.", "AbortError")
+        );
       }
-      this.setStatus('publishing');
+      this.setStatus("publishing");
     } catch (error) {
       const wasCancelled = controller.signal.aborted;
       controller.abort(error);
@@ -248,21 +287,30 @@ export class AudioPublisher {
       await this.capture.stop().catch(() => undefined);
       this.pending = undefined;
       this.talkspurtOpen = false;
-      if (!this.disposed) this.setStatus(wasCancelled ? 'stopped' : 'failed');
+      if (!this.disposed) this.setStatus(wasCancelled ? "stopped" : "failed");
       throw error;
     } finally {
-      signal?.removeEventListener('abort', abortCaptureStart);
-      if (this.captureStartController === controller) this.captureStartController = undefined;
+      signal?.removeEventListener("abort", abortCaptureStart);
+      if (this.captureStartController === controller)
+        this.captureStartController = undefined;
     }
   }
 
   async stop(options: AudioPublisherStopOptions = {}): Promise<void> {
-    if (this.disposed || this.status === 'disposed' || this.status === 'idle' || this.status === 'stopped') return;
+    if (
+      this.disposed ||
+      this.status === "disposed" ||
+      this.status === "idle" ||
+      this.status === "stopped"
+    )
+      return;
     if (this.stopPromise) return this.stopPromise;
 
     const shouldFlush = options.flush ?? true;
-    this.setStatus('stopping');
-    this.captureStartController?.abort(new DOMException('Audio publishing stopped.', 'AbortError'));
+    this.setStatus("stopping");
+    this.captureStartController?.abort(
+      new DOMException("Audio publishing stopped.", "AbortError"),
+    );
     this.unsubscribeCaptureListeners();
 
     const stopping = (async () => {
@@ -274,7 +322,7 @@ export class AudioPublisher {
         this.talkspurtOpen = false;
       }
       await Promise.allSettled([...this.inFlightSends]);
-      if (!this.disposed) this.setStatus('stopped');
+      if (!this.disposed) this.setStatus("stopped");
     })().finally(() => {
       if (this.stopPromise === stopping) this.stopPromise = undefined;
     });
@@ -289,18 +337,26 @@ export class AudioPublisher {
     this.encoder.dispose();
     await this.capture.dispose();
     this.disposed = true;
-    this.setStatus('disposed');
+    this.setStatus("disposed");
     this.listeners.clear();
   }
 
   private handlePcmFrame(event: CapturedPcmFrameEvent): void {
-    if (this.status !== 'publishing' || !this.roomId) return;
+    if (this.status !== "publishing" || !this.roomId) return;
     if (!this.isAuthorizedForCurrentRoom()) {
       void this.stop({ flush: false });
       return;
     }
-    if (!(event.samples instanceof Float32Array) || event.samples.length !== this.encoder.frameSize) {
-      this.fail('encode', new RangeError(`Expected ${this.encoder.frameSize} mono PCM samples per frame.`));
+    if (
+      !(event.samples instanceof Float32Array) ||
+      event.samples.length !== this.encoder.frameSize
+    ) {
+      this.fail(
+        "encode",
+        new RangeError(
+          `Expected ${this.encoder.frameSize} mono PCM samples per frame.`,
+        ),
+      );
       return;
     }
 
@@ -312,11 +368,14 @@ export class AudioPublisher {
     try {
       payload = this.encoder.encodeFrame(event.samples);
     } catch (error) {
-      this.fail('encode', error);
+      this.fail("encode", error);
       return;
     }
     if (!(payload instanceof Uint8Array)) {
-      this.fail('encode', new TypeError('The Opus encoder must return a Uint8Array.'));
+      this.fail(
+        "encode",
+        new TypeError("The Opus encoder must return a Uint8Array."),
+      );
       return;
     }
     this.encodedFrames += 1;
@@ -331,14 +390,14 @@ export class AudioPublisher {
     }
 
     if (this.pending) this.sendPending(false);
-    if (this.status !== 'publishing') return;
+    if (this.status !== "publishing") return;
     this.pending = { payload: payload.slice(), timestamp: frameTimestamp };
     this.publishState();
   }
 
   private handleCaptureError(event: MicrophoneCaptureErrorEvent): void {
-    if (this.status !== 'starting' && this.status !== 'publishing') return;
-    this.fail('capture', event.error);
+    if (this.status !== "starting" && this.status !== "publishing") return;
+    this.fail("capture", event.error);
   }
 
   private sendPending(endTalkspurt: boolean): void {
@@ -370,34 +429,49 @@ export class AudioPublisher {
     try {
       operation = this.transmission.sendFrame(frame);
     } catch (error) {
-      this.fail('send', error);
+      this.fail("send", error);
       return;
     }
     this.inFlightSends.add(operation);
-    void operation.then(() => {
-      this.sentPackets += 1;
-      this.publishState();
-    }).catch((error: unknown) => {
-      this.fail('send', error);
-    }).finally(() => {
-      this.inFlightSends.delete(operation);
-    });
+    void operation
+      .then(() => {
+        this.sentPackets += 1;
+        this.publishState();
+      })
+      .catch((error: unknown) => {
+        this.fail("send", error);
+      })
+      .finally(() => {
+        this.inFlightSends.delete(operation);
+      });
   }
 
-  private fail(direction: AudioPublisherErrorEvent['direction'], error: unknown): void {
-    if (this.status === 'failed' || this.status === 'stopped' || this.status === 'disposed') return;
-    const roomId = this.roomId ?? '';
-    this.emit('error', { direction, roomId, error });
+  private fail(
+    direction: AudioPublisherErrorEvent["direction"],
+    error: unknown,
+  ): void {
+    if (
+      this.status === "failed" ||
+      this.status === "stopped" ||
+      this.status === "disposed"
+    )
+      return;
+    const roomId = this.roomId ?? "";
+    this.emit("error", { direction, roomId, error });
     void this.stop({ flush: false })
       .catch((stopError: unknown) => this.reportListenerError(stopError))
       .finally(() => {
-        if (!this.disposed) this.setStatus('failed');
+        if (!this.disposed) this.setStatus("failed");
       });
   }
 
   private assertAuthorized(roomId: string): void {
     const snapshot = this.transmission.state;
-    if (snapshot.disposed || !snapshot.canTransmit || snapshot.roomId !== roomId) {
+    if (
+      snapshot.disposed ||
+      !snapshot.canTransmit ||
+      snapshot.roomId !== roomId
+    ) {
       throw new AudioPublisherNotAuthorizedError(roomId);
     }
   }
@@ -405,7 +479,11 @@ export class AudioPublisher {
   private isAuthorizedForCurrentRoom(): boolean {
     if (!this.roomId) return false;
     const snapshot = this.transmission.state;
-    return !snapshot.disposed && snapshot.canTransmit && snapshot.roomId === this.roomId;
+    return (
+      !snapshot.disposed &&
+      snapshot.canTransmit &&
+      snapshot.roomId === this.roomId
+    );
   }
 
   private unsubscribeCaptureListeners(): void {
@@ -425,7 +503,7 @@ export class AudioPublisher {
   }
 
   private publishState(): void {
-    this.emit('state', this.state);
+    this.emit("state", this.state);
   }
 
   private emit<TKey extends keyof AudioPublisherEvents>(
@@ -444,7 +522,11 @@ export class AudioPublisher {
   }
 
   private reportListenerError(error: unknown): void {
-    try { this.onListenerError(error); } catch { /* listener reporting is isolated */ }
+    try {
+      this.onListenerError(error);
+    } catch {
+      /* listener reporting is isolated */
+    }
   }
 }
 
@@ -453,4 +535,3 @@ function validateUint32(value: number, field: string): void {
     throw new RangeError(`${field} must be an unsigned 32-bit integer.`);
   }
 }
-

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   Check,
@@ -9,7 +9,7 @@ import {
   RefreshCw,
   ShieldAlert,
   Trash2,
-} from 'lucide-react'
+} from "lucide-react";
 
 import {
   AlertDialog,
@@ -20,18 +20,18 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -39,23 +39,23 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from "@/components/ui/table";
 
-import { KEYS } from '#/core/keys'
-import { getCurrentDashboardUser } from '#/lib/auth.functions'
+import { KEYS } from "#/core/keys";
+import { getCurrentDashboardUser } from "#/lib/auth.functions";
 import type {
   AccessTokenListItem,
   CreateAccessTokenResponse,
-} from '#/lib/api/linkptt.types'
+} from "#/lib/api/linkptt.types";
 
-import { useRoomsQuery } from '#/features/rooms/hooks/use.rooms'
+import { useRoomsQuery } from "#/features/rooms/hooks/use.rooms";
 import {
   useAccessTokensQuery,
   useCreateAccessTokenMutation,
   useRevokeAccessTokenMutation,
-} from '../hooks/use.access-tokens'
+} from "../hooks/use.access-tokens";
 
-import { useQuery } from '@tanstack/react-query'
+import { useQuery } from "@tanstack/react-query";
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -66,60 +66,56 @@ function ErrorMessage({ message }: { message: string }) {
       <AlertCircle className="mt-0.5 size-4 shrink-0" />
       <span>{message}</span>
     </div>
-  )
+  );
 }
 
 function formatDate(value?: string) {
-  if (!value) return '—'
+  if (!value) return "—";
 
-  const date = new Date(value)
+  const date = new Date(value);
 
-  if (!Number.isFinite(date.getTime())) return '—'
+  if (!Number.isFinite(date.getTime())) return "—";
 
-  return new Intl.DateTimeFormat('pt-BR', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-  }).format(date)
+  return new Intl.DateTimeFormat("pt-BR", {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(date);
 }
 
-function TokenStatus({
-  token,
-}: {
-  token: AccessTokenListItem
-}) {
+function TokenStatus({ token }: { token: AccessTokenListItem }) {
   if (token.revoked_at) {
-    return <Badge variant="outline">Revogado</Badge>
+    return <Badge variant="outline">Revogado</Badge>;
   }
 
   if (!token.active && token.expires_at) {
-    return <Badge variant="outline">Expirado</Badge>
+    return <Badge variant="outline">Expirado</Badge>;
   }
 
   if (token.active) {
-    return <Badge variant="secondary">Ativo</Badge>
+    return <Badge variant="secondary">Ativo</Badge>;
   }
 
-  return <Badge variant="outline">Inativo</Badge>
+  return <Badge variant="outline">Inativo</Badge>;
 }
 
 function IssuedToken({
   token,
   onDismiss,
 }: {
-  token: CreateAccessTokenResponse
-  onDismiss: () => void
+  token: CreateAccessTokenResponse;
+  onDismiss: () => void;
 }) {
-  const [copied, setCopied] = useState(false)
-  const [copyError, setCopyError] = useState(false)
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(token.token)
-      setCopied(true)
-      setCopyError(false)
+      await navigator.clipboard.writeText(token.token);
+      setCopied(true);
+      setCopyError(false);
     } catch {
-      setCopied(false)
-      setCopyError(true)
+      setCopied(false);
+      setCopyError(true);
     }
   }
 
@@ -132,8 +128,8 @@ function IssuedToken({
         </div>
 
         <CardDescription>
-          Copie e guarde esta credencial agora. O segredo completo
-          não será exibido novamente.
+          Copie e guarde esta credencial agora. O segredo completo não será
+          exibido novamente.
         </CardDescription>
       </CardHeader>
 
@@ -150,8 +146,8 @@ function IssuedToken({
 
         {copyError && (
           <p className="text-sm text-destructive">
-            Não foi possível copiar automaticamente. Selecione o
-            segredo acima e copie manualmente.
+            Não foi possível copiar automaticamente. Selecione o segredo acima e
+            copie manualmente.
           </p>
         )}
 
@@ -162,7 +158,7 @@ function IssuedToken({
             ) : (
               <Copy className="size-4" />
             )}
-            {copied ? 'Copiado' : 'Copiar credencial'}
+            {copied ? "Copiado" : "Copiar credencial"}
           </Button>
 
           <Button variant="outline" onClick={onDismiss}>
@@ -171,7 +167,7 @@ function IssuedToken({
         </div>
       </CardContent>
     </Card>
-  )
+  );
 }
 
 export function DevicesPage() {
@@ -179,108 +175,99 @@ export function DevicesPage() {
     queryKey: KEYS.auth.currentUser,
     queryFn: () => getCurrentDashboardUser(),
     staleTime: 30_000,
-  })
+  });
 
-  const roomsQuery = useRoomsQuery()
+  const roomsQuery = useRoomsQuery();
 
-  const [searchUserId, setSearchUserId] = useState('')
-  const [selectedUserId, setSelectedUserId] = useState('')
+  const [searchUserId, setSearchUserId] = useState("");
+  const [selectedUserId, setSelectedUserId] = useState("");
 
-  const [deviceName, setDeviceName] = useState('')
-  const [selectedRoomIds, setSelectedRoomIds] = useState<string[]>([])
-  const [expiresAt, setExpiresAt] = useState('')
-  const [formError, setFormError] = useState('')
+  const [deviceName, setDeviceName] = useState("");
+  const [selectedRoomIds, setSelectedRoomIds] = useState<string[]>([]);
+  const [expiresAt, setExpiresAt] = useState("");
+  const [formError, setFormError] = useState("");
 
   const [issuedToken, setIssuedToken] =
-    useState<CreateAccessTokenResponse | null>(null)
+    useState<CreateAccessTokenResponse | null>(null);
 
   const [tokenToRevoke, setTokenToRevoke] =
-    useState<AccessTokenListItem | null>(null)
+    useState<AccessTokenListItem | null>(null);
 
-  const tokensQuery = useAccessTokensQuery(selectedUserId)
+  const tokensQuery = useAccessTokensQuery(selectedUserId);
 
-  const createMutation = useCreateAccessTokenMutation()
-  const revokeMutation = useRevokeAccessTokenMutation()
+  const createMutation = useCreateAccessTokenMutation();
+  const revokeMutation = useRevokeAccessTokenMutation();
 
   useEffect(() => {
-    const currentUserId = dashboardUserQuery.data?.sub
+    const currentUserId = dashboardUserQuery.data?.sub;
 
     if (currentUserId && !searchUserId && !selectedUserId) {
-      setSearchUserId(currentUserId)
-      setSelectedUserId(currentUserId)
+      setSearchUserId(currentUserId);
+      setSelectedUserId(currentUserId);
     }
-  }, [
-    dashboardUserQuery.data?.sub,
-    searchUserId,
-    selectedUserId,
-  ])
+  }, [dashboardUserQuery.data?.sub, searchUserId, selectedUserId]);
 
-  const tokens = tokensQuery.data?.tokens ?? []
-  const activeTokens = tokens.filter((token) => token.active)
-  const inactiveTokens = tokens.filter((token) => !token.active)
+  const tokens = tokensQuery.data?.tokens ?? [];
+  const activeTokens = tokens.filter((token) => token.active);
+  const inactiveTokens = tokens.filter((token) => !token.active);
 
   const availableRooms = (roomsQuery.data ?? []).filter(
-    (room) => room.status !== 'archived',
-  )
+    (room) => room.status !== "archived",
+  );
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+    event.preventDefault();
 
-    const userId = searchUserId.trim()
+    const userId = searchUserId.trim();
 
-    if (!userId) return
+    if (!userId) return;
 
-    setSelectedUserId(userId)
-    setIssuedToken(null)
-    setSelectedRoomIds([])
-    setFormError('')
+    setSelectedUserId(userId);
+    setIssuedToken(null);
+    setSelectedRoomIds([]);
+    setFormError("");
   }
 
   function toggleRoom(roomId: string, checked: boolean) {
     setSelectedRoomIds((current) => {
       if (checked) {
-        return current.includes(roomId)
-          ? current
-          : [...current, roomId]
+        return current.includes(roomId) ? current : [...current, roomId];
       }
 
-      return current.filter((id) => id !== roomId)
-    })
+      return current.filter((id) => id !== roomId);
+    });
   }
 
   function handleCreate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setFormError('')
+    event.preventDefault();
+    setFormError("");
 
     if (!selectedUserId) {
-      setFormError('Consulte um usuário antes de criar a credencial.')
-      return
+      setFormError("Consulte um usuário antes de criar a credencial.");
+      return;
     }
 
     if (!deviceName.trim()) {
-      setFormError('Informe um nome para o dispositivo.')
-      return
+      setFormError("Informe um nome para o dispositivo.");
+      return;
     }
 
     if (selectedRoomIds.length === 0) {
-      setFormError('Selecione pelo menos uma sala.')
-      return
+      setFormError("Selecione pelo menos uma sala.");
+      return;
     }
 
-    let expiration: string | undefined
+    let expiration: string | undefined;
 
     if (expiresAt) {
-      const date = new Date(expiresAt)
+      const date = new Date(expiresAt);
 
-      if (
-        !Number.isFinite(date.getTime()) ||
-        date.getTime() <= Date.now()
-      ) {
-        setFormError('A data de expiração precisa estar no futuro.')
-        return
+      if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) {
+        setFormError("A data de expiração precisa estar no futuro.");
+        return;
       }
 
-      expiration = date.toISOString()
+      expiration = date.toISOString();
     }
 
     createMutation.mutate(
@@ -292,17 +279,17 @@ export function DevicesPage() {
       },
       {
         onSuccess: (result) => {
-          setIssuedToken(result)
-          setDeviceName('')
-          setSelectedRoomIds([])
-          setExpiresAt('')
+          setIssuedToken(result);
+          setDeviceName("");
+          setSelectedRoomIds([]);
+          setExpiresAt("");
         },
       },
-    )
+    );
   }
 
   function handleRevoke() {
-    if (!tokenToRevoke || !selectedUserId) return
+    if (!tokenToRevoke || !selectedUserId) return;
 
     revokeMutation.mutate(
       {
@@ -311,22 +298,18 @@ export function DevicesPage() {
       },
       {
         onSuccess: () => {
-          setTokenToRevoke(null)
+          setTokenToRevoke(null);
         },
       },
-    )
+    );
   }
 
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-1">
-        <p className="text-sm text-muted-foreground">
-          LINKPTT / ADMINISTRAÇÃO
-        </p>
+        <p className="text-sm text-muted-foreground">LINKPTT / ADMINISTRAÇÃO</p>
 
-        <h2 className="text-2xl font-semibold tracking-tight">
-          Dispositivos
-        </h2>
+        <h2 className="text-2xl font-semibold tracking-tight">Dispositivos</h2>
 
         <p className="text-sm text-muted-foreground">
           Gerencie as credenciais dos terminais e suas permissões de sala.
@@ -337,8 +320,8 @@ export function DevicesPage() {
         <CardHeader>
           <CardTitle>Consultar usuário</CardTitle>
           <CardDescription>
-            Informe o identificador da conta Fieldlink Identity (sub).
-            Sua própria conta será preenchida inicialmente.
+            Informe o identificador da conta Fieldlink Identity (sub). Sua
+            própria conta será preenchida inicialmente.
           </CardDescription>
         </CardHeader>
 
@@ -443,26 +426,21 @@ export function DevicesPage() {
             <CardHeader>
               <CardTitle>Emitir credencial de dispositivo</CardTitle>
               <CardDescription>
-                A credencial será vinculada ao usuário consultado e
-                somente poderá acessar as salas selecionadas.
+                A credencial será vinculada ao usuário consultado e somente
+                poderá acessar as salas selecionadas.
               </CardDescription>
             </CardHeader>
 
             <CardContent>
               <form onSubmit={handleCreate} className="flex flex-col gap-5">
                 <div className="flex flex-col gap-2">
-                  <label className="text-sm font-medium">
-                    Usuário
-                  </label>
+                  <label className="text-sm font-medium">Usuário</label>
 
                   <Input value={selectedUserId} disabled />
                 </div>
 
                 <div className="flex flex-col gap-2">
-                  <label
-                    htmlFor="device-name"
-                    className="text-sm font-medium"
-                  >
+                  <label htmlFor="device-name" className="text-sm font-medium">
                     Nome do dispositivo
                   </label>
 
@@ -479,13 +457,11 @@ export function DevicesPage() {
 
                 <div className="flex flex-col gap-2">
                   <div>
-                    <p className="text-sm font-medium">
-                      Salas autorizadas
-                    </p>
+                    <p className="text-sm font-medium">Salas autorizadas</p>
 
                     <p className="text-xs text-muted-foreground">
-                      Selecione ao menos uma sala. Salas arquivadas não
-                      podem receber novas credenciais.
+                      Selecione ao menos uma sala. Salas arquivadas não podem
+                      receber novas credenciais.
                     </p>
                   </div>
 
@@ -525,7 +501,7 @@ export function DevicesPage() {
                             </span>
 
                             <span className="text-xs text-muted-foreground">
-                              {room.status === 'open' ? 'Aberta' : 'Encerrada'}
+                              {room.status === "open" ? "Aberta" : "Encerrada"}
                             </span>
                           </span>
                         </label>
@@ -596,9 +572,7 @@ export function DevicesPage() {
                 >
                   <RefreshCw
                     className={
-                      tokensQuery.isFetching
-                        ? 'size-4 animate-spin'
-                        : 'size-4'
+                      tokensQuery.isFetching ? "size-4 animate-spin" : "size-4"
                     }
                   />
                 </Button>
@@ -616,9 +590,7 @@ export function DevicesPage() {
                 <div className="flex min-h-40 flex-col items-center justify-center gap-2 text-center">
                   <KeyRound className="size-8 text-muted-foreground" />
 
-                  <p className="font-medium">
-                    Nenhuma credencial encontrada
-                  </p>
+                  <p className="font-medium">Nenhuma credencial encontrada</p>
 
                   <p className="text-sm text-muted-foreground">
                     Emita uma credencial para conectar um terminal.
@@ -635,9 +607,7 @@ export function DevicesPage() {
                         <TableHead>Último uso</TableHead>
                         <TableHead>Expiração</TableHead>
                         <TableHead>Status</TableHead>
-                        <TableHead className="text-right">
-                          Ações
-                        </TableHead>
+                        <TableHead className="text-right">Ações</TableHead>
                       </TableRow>
                     </TableHeader>
 
@@ -646,9 +616,7 @@ export function DevicesPage() {
                         <TableRow key={token.id}>
                           <TableCell>
                             <div className="flex flex-col gap-1">
-                              <span className="font-medium">
-                                {token.name}
-                              </span>
+                              <span className="font-medium">{token.name}</span>
 
                               <span className="font-mono text-xs text-muted-foreground">
                                 {token.token_prefix}…
@@ -666,7 +634,7 @@ export function DevicesPage() {
                             </span>
 
                             <span className="mt-1 block max-w-48 break-all text-xs text-muted-foreground">
-                              {token.room_ids.join(', ')}
+                              {token.room_ids.join(", ")}
                             </span>
                           </TableCell>
 
@@ -681,7 +649,7 @@ export function DevicesPage() {
                           <TableCell className="text-sm">
                             {token.expires_at
                               ? formatDate(token.expires_at)
-                              : 'Sem expiração'}
+                              : "Sem expiração"}
                           </TableCell>
 
                           <TableCell>
@@ -693,8 +661,7 @@ export function DevicesPage() {
                               size="sm"
                               variant="destructive"
                               disabled={
-                                !token.active ||
-                                revokeMutation.isPending
+                                !token.active || revokeMutation.isPending
                               }
                               onClick={() => setTokenToRevoke(token)}
                             >
@@ -717,21 +684,17 @@ export function DevicesPage() {
         open={tokenToRevoke !== null}
         onOpenChange={(open) => {
           if (!open && !revokeMutation.isPending) {
-            setTokenToRevoke(null)
+            setTokenToRevoke(null);
           }
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              Revogar credencial?
-            </AlertDialogTitle>
+            <AlertDialogTitle>Revogar credencial?</AlertDialogTitle>
 
             <AlertDialogDescription>
-              O dispositivo perderá imediatamente o acesso às salas
-              autorizadas. Se estiver conectado, sua sessão WebSocket
-              será encerrada.
-
+              O dispositivo perderá imediatamente o acesso às salas autorizadas.
+              Se estiver conectado, sua sessão WebSocket será encerrada.
               {tokenToRevoke && (
                 <span className="mt-2 block font-medium">
                   {tokenToRevoke.name}
@@ -749,8 +712,8 @@ export function DevicesPage() {
               render={<Button variant="destructive" />}
               disabled={revokeMutation.isPending}
               onClick={(event) => {
-                event.preventDefault()
-                handleRevoke()
+                event.preventDefault();
+                handleRevoke();
               }}
             >
               {revokeMutation.isPending && (
@@ -762,5 +725,5 @@ export function DevicesPage() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  )
+  );
 }

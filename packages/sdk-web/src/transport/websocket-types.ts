@@ -1,4 +1,4 @@
-export type WebSocketOpenEventLike = {}
+export type WebSocketOpenEventLike = {};
 
 export interface WebSocketMessageEventLike {
   readonly data: unknown;

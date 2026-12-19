@@ -18,4 +18,4 @@ export interface ControlErrorPayload {
   readonly retryable?: boolean;
 }
 
-export const CONTROL_ERROR_TYPE = 'error';
+export const CONTROL_ERROR_TYPE = "error";

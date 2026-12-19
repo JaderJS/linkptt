@@ -5,9 +5,9 @@ import type {
   OpusAudioFrame,
   TransportCloseInfo,
   Unsubscribe,
-} from '@linkptt/sdk';
-import type { ControlMessageCodec } from '../contracts/control-message-codec.js';
-import type { AudioFrameCodec } from '../audio/audio-frame-codec.js';
+} from "@linkptt/sdk";
+import type { ControlMessageCodec } from "../contracts/control-message-codec.js";
+import type { AudioFrameCodec } from "../audio/audio-frame-codec.js";
 import {
   InvalidWebSocketEndpointError,
   WebSocketConnectionError,
@@ -19,13 +19,13 @@ import {
   WebSocketNotConnectedError,
   WebSocketTransportStateError,
   WebSocketUnsupportedMessageError,
-} from './errors.js';
+} from "./errors.js";
 import type {
   BinaryMessageEvent,
   WebSocketCloseEventLike,
   WebSocketFactory,
   WebSocketLike,
-} from './websocket-types.js';
+} from "./websocket-types.js";
 
 const WS_CONNECTING = 0;
 const WS_OPEN = 1;
@@ -40,7 +40,8 @@ const NORMAL_CLOSURE = 1000;
 const PROTOCOL_ERROR = 1002;
 const UNSUPPORTED_DATA = 1003;
 
-export type WebSocketTransportState = 'idle' | 'connecting' | 'open' | 'closing' | 'closed';
+export type WebSocketTransportState =
+  "idle" | "connecting" | "open" | "closing" | "closed";
 
 export interface WebSocketControlTransportOptions {
   readonly endpoint: string;
@@ -63,7 +64,9 @@ export interface WebSocketControlTransportOptions {
  * connection and decoded frames are exposed through AudioTransport.onAudio().
  * Raw binary access remains available through onBinary().
  */
-export class WebSocketControlTransport implements ControlTransport, AudioTransport {
+export class WebSocketControlTransport
+  implements ControlTransport, AudioTransport
+{
   readonly protocolVersion: number;
 
   private readonly endpoint: string;
@@ -77,7 +80,7 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
   private readonly onListenerError: (error: unknown) => void;
 
   private socket?: WebSocketLike;
-  private lifecycle: WebSocketTransportState = 'idle';
+  private lifecycle: WebSocketTransportState = "idle";
   private resolveConnect: (() => void) | undefined;
   private rejectConnect: ((error: unknown) => void) | undefined;
   private connectAbortSignal: AbortSignal | undefined;
@@ -85,31 +88,52 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
   private closeNotified = false;
   private incomingChain: Promise<void> = Promise.resolve();
 
-  private readonly messageListeners = new Set<(message: ControlMessage) => void>();
-  private readonly binaryListeners = new Set<(event: BinaryMessageEvent) => void>();
+  private readonly messageListeners = new Set<
+    (message: ControlMessage) => void
+  >();
+  private readonly binaryListeners = new Set<
+    (event: BinaryMessageEvent) => void
+  >();
   private readonly audioListeners = new Set<(frame: OpusAudioFrame) => void>();
-  private readonly closeListeners = new Set<(info: TransportCloseInfo) => void>();
+  private readonly closeListeners = new Set<
+    (info: TransportCloseInfo) => void
+  >();
 
   constructor(options: WebSocketControlTransportOptions) {
     const endpoint = validateEndpoint(options?.endpoint);
-    if (!options.codec || typeof options.codec.encode !== 'function' || typeof options.codec.decode !== 'function') {
-      throw new TypeError('A valid ControlMessageCodec implementation is required.');
+    if (
+      !options.codec ||
+      typeof options.codec.encode !== "function" ||
+      typeof options.codec.decode !== "function"
+    ) {
+      throw new TypeError(
+        "A valid ControlMessageCodec implementation is required.",
+      );
     }
-    if (!Number.isInteger(options.codec.protocolVersion) || options.codec.protocolVersion <= 0) {
-      throw new TypeError('codec.protocolVersion must be a positive integer.');
+    if (
+      !Number.isInteger(options.codec.protocolVersion) ||
+      options.codec.protocolVersion <= 0
+    ) {
+      throw new TypeError("codec.protocolVersion must be a positive integer.");
     }
 
-    const maxBytes = options.maxControlMessageBytes ?? DEFAULT_MAX_CONTROL_MESSAGE_BYTES;
+    const maxBytes =
+      options.maxControlMessageBytes ?? DEFAULT_MAX_CONTROL_MESSAGE_BYTES;
     if (!Number.isInteger(maxBytes) || maxBytes <= 0) {
-      throw new TypeError('maxControlMessageBytes must be a positive integer.');
+      throw new TypeError("maxControlMessageBytes must be a positive integer.");
     }
-    const maxAudioFrameBytes = options.maxAudioFrameBytes ?? DEFAULT_MAX_AUDIO_FRAME_BYTES;
+    const maxAudioFrameBytes =
+      options.maxAudioFrameBytes ?? DEFAULT_MAX_AUDIO_FRAME_BYTES;
     if (!Number.isInteger(maxAudioFrameBytes) || maxAudioFrameBytes <= 0) {
-      throw new TypeError('maxAudioFrameBytes must be a positive integer.');
+      throw new TypeError("maxAudioFrameBytes must be a positive integer.");
     }
-    const maxAudioBufferedBytes = options.maxAudioBufferedBytes ?? DEFAULT_MAX_AUDIO_BUFFERED_BYTES;
-    if (!Number.isInteger(maxAudioBufferedBytes) || maxAudioBufferedBytes <= 0) {
-      throw new TypeError('maxAudioBufferedBytes must be a positive integer.');
+    const maxAudioBufferedBytes =
+      options.maxAudioBufferedBytes ?? DEFAULT_MAX_AUDIO_BUFFERED_BYTES;
+    if (
+      !Number.isInteger(maxAudioBufferedBytes) ||
+      maxAudioBufferedBytes <= 0
+    ) {
+      throw new TypeError("maxAudioBufferedBytes must be a positive integer.");
     }
 
     this.endpoint = endpoint;
@@ -133,8 +157,10 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
   }
 
   connect(signal?: AbortSignal): Promise<void> {
-    if (this.lifecycle !== 'idle') {
-      return Promise.reject(new WebSocketTransportStateError(this.lifecycle, 'connect'));
+    if (this.lifecycle !== "idle") {
+      return Promise.reject(
+        new WebSocketTransportStateError(this.lifecycle, "connect"),
+      );
     }
     if (signal?.aborted) {
       return Promise.reject(abortReason(signal));
@@ -144,21 +170,21 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
     try {
       socket = this.webSocketFactory(this.endpoint, this.protocols);
     } catch (error) {
-      this.lifecycle = 'closed';
+      this.lifecycle = "closed";
       return Promise.reject(new WebSocketConnectionError(undefined, error));
     }
 
     this.socket = socket;
-    this.lifecycle = 'connecting';
-    socket.binaryType = 'arraybuffer';
+    this.lifecycle = "connecting";
+    socket.binaryType = "arraybuffer";
 
     const connection = new Promise<void>((resolve, reject) => {
       this.resolveConnect = resolve;
       this.rejectConnect = reject;
 
       socket.onopen = () => {
-        if (this.lifecycle !== 'connecting') return;
-        this.lifecycle = 'open';
+        if (this.lifecycle !== "connecting") return;
+        this.lifecycle = "open";
         this.cleanupConnectAbort();
         this.resolveConnect?.();
         this.clearConnectSettlers();
@@ -171,9 +197,9 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
       };
 
       socket.onerror = (event) => {
-        if (this.lifecycle === 'connecting') {
+        if (this.lifecycle === "connecting") {
           const error = new WebSocketConnectionError(
-            event.message?.trim() || 'The WebSocket connection failed.',
+            event.message?.trim() || "The WebSocket connection failed.",
             event.error,
           );
           this.failConnect(error);
@@ -192,14 +218,16 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
         this.connectAbortListener = () => {
           const error = abortReason(signal);
           this.failConnect(error);
-          this.lifecycle = 'closing';
+          this.lifecycle = "closing";
           try {
-            socket.close(NORMAL_CLOSURE, 'connection aborted');
+            socket.close(NORMAL_CLOSURE, "connection aborted");
           } catch {
-            this.lifecycle = 'closed';
+            this.lifecycle = "closed";
           }
         };
-        signal.addEventListener('abort', this.connectAbortListener, { once: true });
+        signal.addEventListener("abort", this.connectAbortListener, {
+          once: true,
+        });
       }
     });
 
@@ -216,7 +244,7 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
     if (!this.audioCodec) throw new WebSocketAudioCodecRequiredError();
 
     const socket = this.socket;
-    if (this.lifecycle !== 'open' || !socket || socket.readyState !== WS_OPEN) {
+    if (this.lifecycle !== "open" || !socket || socket.readyState !== WS_OPEN) {
       throw new WebSocketNotConnectedError();
     }
 
@@ -224,16 +252,23 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
     try {
       encoded = this.audioCodec.encode(frame);
     } catch (error) {
-      throw new WebSocketAudioFrameCodecError('encode', error);
+      throw new WebSocketAudioFrameCodecError("encode", error);
     }
 
     if (!(encoded instanceof Uint8Array) || encoded.byteLength === 0) {
-      throw new WebSocketAudioFrameCodecError('encode', new TypeError('Audio frame codec must return non-empty Uint8Array data.'));
+      throw new WebSocketAudioFrameCodecError(
+        "encode",
+        new TypeError(
+          "Audio frame codec must return non-empty Uint8Array data.",
+        ),
+      );
     }
     if (encoded.byteLength > this.maxAudioFrameBytes) {
       throw new WebSocketAudioFrameCodecError(
-        'encode',
-        new RangeError(`Encoded audio frame exceeds ${this.maxAudioFrameBytes} bytes.`),
+        "encode",
+        new RangeError(
+          `Encoded audio frame exceeds ${this.maxAudioFrameBytes} bytes.`,
+        ),
       );
     }
 
@@ -250,14 +285,20 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
     try {
       socket.send(encoded.slice());
     } catch (error) {
-      throw new WebSocketConnectionError('Could not write an audio frame to the WebSocket.', error);
+      throw new WebSocketConnectionError(
+        "Could not write an audio frame to the WebSocket.",
+        error,
+      );
     }
   }
 
-  async sendControl(message: ControlMessage, signal?: AbortSignal): Promise<void> {
+  async sendControl(
+    message: ControlMessage,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (signal?.aborted) throw abortReason(signal);
     const socket = this.socket;
-    if (this.lifecycle !== 'open' || !socket || socket.readyState !== WS_OPEN) {
+    if (this.lifecycle !== "open" || !socket || socket.readyState !== WS_OPEN) {
       throw new WebSocketNotConnectedError();
     }
 
@@ -265,46 +306,71 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
     try {
       encoded = this.codec.encode(message);
     } catch (error) {
-      throw new WebSocketControlCodecError('encode', error);
+      throw new WebSocketControlCodecError("encode", error);
     }
 
-    if (typeof encoded !== 'string') {
-      throw new WebSocketControlCodecError('encode', new TypeError('Control codec must return a string for WebSocket text frames.'));
+    if (typeof encoded !== "string") {
+      throw new WebSocketControlCodecError(
+        "encode",
+        new TypeError(
+          "Control codec must return a string for WebSocket text frames.",
+        ),
+      );
     }
 
     const byteLength = new TextEncoder().encode(encoded).byteLength;
     if (byteLength > this.maxControlMessageBytes) {
-      throw new WebSocketMessageTooLargeError(this.maxControlMessageBytes, byteLength);
+      throw new WebSocketMessageTooLargeError(
+        this.maxControlMessageBytes,
+        byteLength,
+      );
     }
     if (signal?.aborted) throw abortReason(signal);
 
     try {
       socket.send(encoded);
     } catch (error) {
-      throw new WebSocketConnectionError('Could not write to the WebSocket.', error);
+      throw new WebSocketConnectionError(
+        "Could not write to the WebSocket.",
+        error,
+      );
     }
   }
 
   close(): Promise<void> {
     const socket = this.socket;
-    if (!socket || this.lifecycle === 'closed' || this.lifecycle === 'closing') {
-      if (!socket && this.lifecycle === 'idle') this.lifecycle = 'closed';
+    if (
+      !socket ||
+      this.lifecycle === "closed" ||
+      this.lifecycle === "closing"
+    ) {
+      if (!socket && this.lifecycle === "idle") this.lifecycle = "closed";
       return Promise.resolve();
     }
 
-    if (this.lifecycle === 'connecting') {
-      this.failConnect(new WebSocketConnectionError('WebSocket connection closed before opening.'));
+    if (this.lifecycle === "connecting") {
+      this.failConnect(
+        new WebSocketConnectionError(
+          "WebSocket connection closed before opening.",
+        ),
+      );
     }
 
-    this.lifecycle = 'closing';
+    this.lifecycle = "closing";
     try {
-      if (socket.readyState === WS_CONNECTING || socket.readyState === WS_OPEN) {
-        socket.close(NORMAL_CLOSURE, 'client shutdown');
-      } else if (socket.readyState === WS_CLOSING || socket.readyState === WS_CLOSED) {
-        this.lifecycle = 'closed';
+      if (
+        socket.readyState === WS_CONNECTING ||
+        socket.readyState === WS_OPEN
+      ) {
+        socket.close(NORMAL_CLOSURE, "client shutdown");
+      } else if (
+        socket.readyState === WS_CLOSING ||
+        socket.readyState === WS_CLOSED
+      ) {
+        this.lifecycle = "closed";
       }
     } catch (error) {
-      this.lifecycle = 'closed';
+      this.lifecycle = "closed";
       this.notifyClose({ error, wasClean: false });
     }
 
@@ -333,17 +399,20 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
   }
 
   private async handleIncoming(data: unknown): Promise<void> {
-    if (typeof data === 'string') {
+    if (typeof data === "string") {
       const size = new TextEncoder().encode(data).byteLength;
       if (size > this.maxControlMessageBytes) {
-        throw new WebSocketMessageTooLargeError(this.maxControlMessageBytes, size);
+        throw new WebSocketMessageTooLargeError(
+          this.maxControlMessageBytes,
+          size,
+        );
       }
 
       let message: ControlMessage;
       try {
         message = this.codec.decode(data);
       } catch (error) {
-        throw new WebSocketControlCodecError('decode', error);
+        throw new WebSocketControlCodecError("decode", error);
       }
       validateDecodedMessage(message, this.protocolVersion);
       for (const listener of [...this.messageListeners]) {
@@ -376,7 +445,7 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
       try {
         frame = this.audioCodec.decode(immutableCopy);
       } catch (error) {
-        throw new WebSocketAudioFrameCodecError('decode', error);
+        throw new WebSocketAudioFrameCodecError("decode", error);
       }
       for (const listener of [...this.audioListeners]) {
         try {
@@ -389,19 +458,21 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
   }
 
   private failProtocol(error: unknown): void {
-    if (this.lifecycle === 'closed' || this.lifecycle === 'closing') return;
-    this.lifecycle = 'closing';
+    if (this.lifecycle === "closed" || this.lifecycle === "closing") return;
+    this.lifecycle = "closing";
     this.failConnect(error);
-    const closeCode = error instanceof WebSocketUnsupportedMessageError
-      ? UNSUPPORTED_DATA
-      : PROTOCOL_ERROR;
-    const closeReason = error instanceof WebSocketUnsupportedMessageError
-      ? 'unsupported WebSocket data'
-      : 'invalid LinkPTT message';
+    const closeCode =
+      error instanceof WebSocketUnsupportedMessageError
+        ? UNSUPPORTED_DATA
+        : PROTOCOL_ERROR;
+    const closeReason =
+      error instanceof WebSocketUnsupportedMessageError
+        ? "unsupported WebSocket data"
+        : "invalid LinkPTT message";
     try {
       this.socket?.close(closeCode, closeReason);
     } catch {
-      this.lifecycle = 'closed';
+      this.lifecycle = "closed";
       this.notifyClose({ error, wasClean: false });
     }
   }
@@ -413,14 +484,17 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
   }
 
   private handleClose(event: WebSocketCloseEventLike): void {
-    const wasConnecting = this.lifecycle === 'connecting';
-    this.lifecycle = 'closed';
+    const wasConnecting = this.lifecycle === "connecting";
+    this.lifecycle = "closed";
     this.cleanupConnectAbort();
 
     if (wasConnecting) {
-      this.rejectConnect?.(new WebSocketConnectionError(
-        event.reason?.trim() || 'WebSocket closed before the connection opened.',
-      ));
+      this.rejectConnect?.(
+        new WebSocketConnectionError(
+          event.reason?.trim() ||
+            "WebSocket closed before the connection opened.",
+        ),
+      );
       this.clearConnectSettlers();
     }
 
@@ -455,7 +529,10 @@ export class WebSocketControlTransport implements ControlTransport, AudioTranspo
 
   private cleanupConnectAbort(): void {
     if (this.connectAbortSignal && this.connectAbortListener) {
-      this.connectAbortSignal.removeEventListener('abort', this.connectAbortListener);
+      this.connectAbortSignal.removeEventListener(
+        "abort",
+        this.connectAbortListener,
+      );
     }
     this.connectAbortSignal = undefined;
     this.connectAbortListener = undefined;
@@ -486,8 +563,8 @@ function cloneAudioFrame(frame: OpusAudioFrame): OpusAudioFrame {
 }
 
 function validateEndpoint(value: string | undefined): string {
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new InvalidWebSocketEndpointError(String(value ?? ''));
+  if (typeof value !== "string" || !value.trim()) {
+    throw new InvalidWebSocketEndpointError(String(value ?? ""));
   }
   let url: URL;
   try {
@@ -495,35 +572,62 @@ function validateEndpoint(value: string | undefined): string {
   } catch {
     throw new InvalidWebSocketEndpointError(value);
   }
-  if ((url.protocol !== 'ws:' && url.protocol !== 'wss:') || url.username || url.password) {
+  if (
+    (url.protocol !== "ws:" && url.protocol !== "wss:") ||
+    url.username ||
+    url.password
+  ) {
     throw new InvalidWebSocketEndpointError(value);
   }
   return url.toString();
 }
 
-function browserWebSocketFactory(endpoint: string, protocols?: string | string[]): WebSocketLike {
-  if (typeof globalThis.WebSocket !== 'function') {
-    throw new WebSocketConnectionError('WebSocket is not available in this runtime.');
+function browserWebSocketFactory(
+  endpoint: string,
+  protocols?: string | string[],
+): WebSocketLike {
+  if (typeof globalThis.WebSocket !== "function") {
+    throw new WebSocketConnectionError(
+      "WebSocket is not available in this runtime.",
+    );
   }
-  return new globalThis.WebSocket(endpoint, protocols) as unknown as WebSocketLike;
+  return new globalThis.WebSocket(
+    endpoint,
+    protocols,
+  ) as unknown as WebSocketLike;
 }
 
 function abortReason(signal: AbortSignal): unknown {
-  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+  return (
+    signal.reason ??
+    new DOMException("The operation was aborted.", "AbortError")
+  );
 }
 
-function validateDecodedMessage(message: ControlMessage, protocolVersion: number): void {
-  if (typeof message !== 'object' || message === null || Array.isArray(message)) {
-    throw new TypeError('Decoded control message must be an object.');
+function validateDecodedMessage(
+  message: ControlMessage,
+  protocolVersion: number,
+): void {
+  if (
+    typeof message !== "object" ||
+    message === null ||
+    Array.isArray(message)
+  ) {
+    throw new TypeError("Decoded control message must be an object.");
   }
   if (message.version !== protocolVersion) {
-    throw new TypeError(`Unsupported control protocol version ${String(message.version)}.`);
+    throw new TypeError(
+      `Unsupported control protocol version ${String(message.version)}.`,
+    );
   }
-  if (typeof message.type !== 'string' || !message.type.trim()) {
-    throw new TypeError('Decoded control message type is required.');
+  if (typeof message.type !== "string" || !message.type.trim()) {
+    throw new TypeError("Decoded control message type is required.");
   }
-  if (message.request_id !== undefined && typeof message.request_id !== 'string') {
-    throw new TypeError('Decoded control message request_id must be a string.');
+  if (
+    message.request_id !== undefined &&
+    typeof message.request_id !== "string"
+  ) {
+    throw new TypeError("Decoded control message request_id must be a string.");
   }
 }
 
@@ -532,7 +636,7 @@ async function toUint8Array(data: unknown): Promise<Uint8Array | undefined> {
   if (ArrayBuffer.isView(data)) {
     return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   }
-  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+  if (typeof Blob !== "undefined" && data instanceof Blob) {
     return new Uint8Array(await data.arrayBuffer());
   }
   return undefined;

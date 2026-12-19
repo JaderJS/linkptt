@@ -6,292 +6,270 @@ import {
   useMemo,
   useState,
   type ReactNode,
-} from 'react'
+} from "react";
 
 import type {
   ConnectionSupervisorSnapshot,
   RoomSessionSnapshot,
-} from '@linkptt/sdk'
+} from "@linkptt/sdk";
 
-import {
-  createLinkPTTRuntime,
-  type LinkPTTRuntime,
-} from './runtime'
+import { createLinkPTTRuntime, type LinkPTTRuntime } from "./runtime";
 
 type RoomActivityType =
-  | 'participant.joined'
-  | 'participant.left'
-  | 'floor.granted'
-  | 'floor.denied'
-  | 'floor.released'
-  | 'floor.expired'
-  | 'floor.lost'
+  | "participant.joined"
+  | "participant.left"
+  | "floor.granted"
+  | "floor.denied"
+  | "floor.released"
+  | "floor.expired"
+  | "floor.lost";
 
-type RoomActivityActor = 'self' | 'participant'
+type RoomActivityActor = "self" | "participant";
 
 interface RoomActivityItem {
-  readonly id: number
-  readonly type: RoomActivityType
-  readonly roomId: string
-  readonly participantId?: string
-  readonly actor: RoomActivityActor
-  readonly detail?: string
-  readonly receivedAt: number
+  readonly id: number;
+  readonly type: RoomActivityType;
+  readonly roomId: string;
+  readonly participantId?: string;
+  readonly actor: RoomActivityActor;
+  readonly detail?: string;
+  readonly receivedAt: number;
 }
 
-type RoomFloorStatus = 'unknown' | 'free' | 'held'
-type RoomFloorOwner = 'self' | 'participant'
+type RoomFloorStatus = "unknown" | "free" | "held";
+type RoomFloorOwner = "self" | "participant";
 
 interface RoomFloorState {
-  readonly roomId: string
-  readonly status: RoomFloorStatus
-  readonly owner?: RoomFloorOwner
-  readonly participantId?: string
-  readonly leaseId?: string
-  readonly expiresAt?: string
+  readonly roomId: string;
+  readonly status: RoomFloorStatus;
+  readonly owner?: RoomFloorOwner;
+  readonly participantId?: string;
+  readonly leaseId?: string;
+  readonly expiresAt?: string;
 }
 
 interface RoomFloorLeaseEvent {
-  readonly roomId: string
-  readonly participantId: string
-  readonly leaseId: string
-  readonly expiresAt?: string
+  readonly roomId: string;
+  readonly participantId: string;
+  readonly leaseId: string;
+  readonly expiresAt?: string;
 }
-
 
 interface LinkPTTContextValue {
-  runtime: LinkPTTRuntime | null
-  connection: ConnectionSupervisorSnapshot
-  rooms: readonly RoomSessionSnapshot[]
-  roomActivity: readonly RoomActivityItem[]
-  floorStates: readonly RoomFloorState[]
-  error: Error | null
-  joinRoom: (roomId: string) => Promise<RoomSessionSnapshot>
-  leaveRoom: (roomId: string) => Promise<void>
+  runtime: LinkPTTRuntime | null;
+  connection: ConnectionSupervisorSnapshot;
+  rooms: readonly RoomSessionSnapshot[];
+  roomActivity: readonly RoomActivityItem[];
+  floorStates: readonly RoomFloorState[];
+  error: Error | null;
+  joinRoom: (roomId: string) => Promise<RoomSessionSnapshot>;
+  leaveRoom: (roomId: string) => Promise<void>;
 }
-
 
 const initialConnection: ConnectionSupervisorSnapshot = {
-  status: 'idle',
+  status: "idle",
   attempt: 0,
   retryInMs: 0,
-}
+};
 
-const LinkPTTContext = createContext<LinkPTTContextValue | null>(null)
+const LinkPTTContext = createContext<LinkPTTContextValue | null>(null);
 
 interface LinkPTTProviderProps {
-  children: ReactNode
+  children: ReactNode;
 }
 
 function toError(value: unknown): Error {
-  return value instanceof Error ? value : new Error(String(value))
+  return value instanceof Error ? value : new Error(String(value));
 }
 
-export function LinkPTTProvider({
-  children,
-}: LinkPTTProviderProps) {
-  const [runtime, setRuntime] = useState<LinkPTTRuntime | null>(null)
+export function LinkPTTProvider({ children }: LinkPTTProviderProps) {
+  const [runtime, setRuntime] = useState<LinkPTTRuntime | null>(null);
   const [connection, setConnection] =
-    useState<ConnectionSupervisorSnapshot>(initialConnection)
-  const [rooms, setRooms] = useState<readonly RoomSessionSnapshot[]>([])
-  const [roomActivity, setRoomActivity] = useState<
-    readonly RoomActivityItem[]
-  >([])
-  const [floorStates, setFloorStates] = useState<
-    readonly RoomFloorState[]
-  >([])
-  const [error, setError] = useState<Error | null>(null)
+    useState<ConnectionSupervisorSnapshot>(initialConnection);
+  const [rooms, setRooms] = useState<readonly RoomSessionSnapshot[]>([]);
+  const [roomActivity, setRoomActivity] = useState<readonly RoomActivityItem[]>(
+    [],
+  );
+  const [floorStates, setFloorStates] = useState<readonly RoomFloorState[]>([]);
+  const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
-    const endpoint = import.meta.env.VITE_LINKPTT_WS_URL?.trim()
+    const endpoint = import.meta.env.VITE_LINKPTT_WS_URL?.trim();
 
     if (!endpoint) {
-      setError(new Error('VITE_LINKPTT_WS_URL não foi configurada.'))
-      return
+      setError(new Error("VITE_LINKPTT_WS_URL não foi configurada."));
+      return;
     }
 
-    let active = true
-    let nextRoomEventId = 0
+    let active = true;
+    let nextRoomEventId = 0;
 
-    const instance = createLinkPTTRuntime({ endpoint })
+    const instance = createLinkPTTRuntime({ endpoint });
 
-    function syncRoomFloorStates(
-      nextRooms: readonly RoomSessionSnapshot[],
-    ) {
-      if (!active) return
+    function syncRoomFloorStates(nextRooms: readonly RoomSessionSnapshot[]) {
+      if (!active) return;
 
       setFloorStates((current) => {
-        const existing = new Map<string, RoomFloorState>()
+        const existing = new Map<string, RoomFloorState>();
 
         for (const state of current) {
-          existing.set(state.roomId, state)
+          existing.set(state.roomId, state);
         }
 
-        return nextRooms.map((room) =>
-          existing.get(room.roomId) ?? {
-            roomId: room.roomId,
-            status: 'unknown' as const,
-          },
-        )
-      })
+        return nextRooms.map(
+          (room) =>
+            existing.get(room.roomId) ?? {
+              roomId: room.roomId,
+              status: "unknown" as const,
+            },
+        );
+      });
     }
 
     function syncRoomFloorFromSnapshot(room: RoomSessionSnapshot) {
-      if (!active) return
+      if (!active) return;
 
       let nextState: RoomFloorState = {
         roomId: room.roomId,
-        status: 'unknown',
-      }
+        status: "unknown",
+      };
 
-      if (room.status === 'joined' && room.floor.status === 'free') {
+      if (room.status === "joined" && room.floor.status === "free") {
         nextState = {
           roomId: room.roomId,
-          status: 'free',
-        }
+          status: "free",
+        };
       }
 
-      if (room.status === 'joined' && room.floor.status === 'held') {
-        const participantId = room.floor.participantId
-        const leaseId = room.floor.leaseId
-        const expiresAt = room.floor.expiresAt
+      if (room.status === "joined" && room.floor.status === "held") {
+        const participantId = room.floor.participantId;
+        const leaseId = room.floor.leaseId;
+        const expiresAt = room.floor.expiresAt;
 
         // Um estado held precisa ter todos os dados da concessão.
         if (participantId && leaseId && expiresAt) {
           nextState = {
             roomId: room.roomId,
-            status: 'held',
+            status: "held",
             owner:
-              participantId === room.participantId
-                ? 'self'
-                : 'participant',
+              participantId === room.participantId ? "self" : "participant",
             participantId,
             leaseId,
             expiresAt,
-          }
+          };
         }
       }
 
       setFloorStates((current) => {
-        const exists = current.some(
-          (state) => state.roomId === room.roomId,
-        )
+        const exists = current.some((state) => state.roomId === room.roomId);
 
         return exists
           ? current.map((state) =>
-            state.roomId === room.roomId ? nextState : state,
-          )
-          : [...current, nextState]
-      })
+              state.roomId === room.roomId ? nextState : state,
+            )
+          : [...current, nextState];
+      });
     }
 
     function markRoomFloorHeld(
       event: RoomFloorLeaseEvent,
       owner: RoomFloorOwner,
     ) {
-      if (!active) return
+      if (!active) return;
 
       const nextState: RoomFloorState = {
         roomId: event.roomId,
-        status: 'held',
+        status: "held",
         owner,
         participantId: event.participantId,
         leaseId: event.leaseId,
-        ...(event.expiresAt
-          ? { expiresAt: event.expiresAt }
-          : {}),
-      }
+        ...(event.expiresAt ? { expiresAt: event.expiresAt } : {}),
+      };
 
       setFloorStates((current) => {
-        const exists = current.some(
-          (state) => state.roomId === event.roomId,
-        )
+        const exists = current.some((state) => state.roomId === event.roomId);
 
         const next = exists
           ? current.map((state) =>
-            state.roomId === event.roomId ? nextState : state,
-          )
-          : [...current, nextState]
+              state.roomId === event.roomId ? nextState : state,
+            )
+          : [...current, nextState];
 
-        console.info('[LinkPTT] FLOOR HELD', {
+        console.info("[LinkPTT] FLOOR HELD", {
           owner,
           event,
           previous: current,
           next,
-        })
+        });
 
-        return next
-      })
+        return next;
+      });
     }
 
     function markRoomFloorEnded(
       event: {
-        readonly roomId: string
-        readonly leaseId?: string
+        readonly roomId: string;
+        readonly leaseId?: string;
       },
-      status: 'free' | 'unknown',
+      status: "free" | "unknown",
       onlySelf = false,
     ) {
-      if (!active) return
+      if (!active) return;
 
       setFloorStates((current) => {
         const next = current.map((state) => {
-          if (state.roomId !== event.roomId) return state
+          if (state.roomId !== event.roomId) return state;
 
           if (
             event.leaseId &&
             state.leaseId &&
             event.leaseId !== state.leaseId
           ) {
-            return state
+            return state;
           }
 
-          if (
-            onlySelf &&
-            state.status === 'held' &&
-            state.owner !== 'self'
-          ) {
-            return state
+          if (onlySelf && state.status === "held" && state.owner !== "self") {
+            return state;
           }
 
           return {
             roomId: event.roomId,
             status,
-          }
-        })
+          };
+        });
 
-        console.info('[LinkPTT] FLOOR ENDED', {
+        console.info("[LinkPTT] FLOOR ENDED", {
           event,
           status,
           previous: current,
           next,
-        })
+        });
 
-        return next
-      })
+        return next;
+      });
     }
 
     function markAllRoomFloorsUnknown() {
-      if (!active) return
+      if (!active) return;
 
       setFloorStates((current) =>
         current.map((state) => ({
           roomId: state.roomId,
-          status: 'unknown',
+          status: "unknown",
         })),
-      )
+      );
     }
 
     function appendRoomActivity(
       type: RoomActivityType,
       event: {
-        roomId: string
-        participantId?: string
+        roomId: string;
+        participantId?: string;
       },
       actor: RoomActivityActor,
       detail?: string,
     ) {
-      if (!active) return
+      if (!active) return;
 
       const activity: RoomActivityItem = {
         id: ++nextRoomEventId,
@@ -299,252 +277,235 @@ export function LinkPTTProvider({
         roomId: event.roomId,
         actor,
         receivedAt: Date.now(),
-        ...(event.participantId
-          ? { participantId: event.participantId }
-          : {}),
+        ...(event.participantId ? { participantId: event.participantId } : {}),
         ...(detail ? { detail } : {}),
-      }
+      };
 
-      setRoomActivity((current) =>
-        [activity, ...current].slice(0, 20),
-      )
+      setRoomActivity((current) => [activity, ...current].slice(0, 20));
     }
 
     const syncRooms = () => {
-      if (!active) return
+      if (!active) return;
 
-      const currentRooms = instance.sessions.getRooms()
+      const currentRooms = instance.sessions.getRooms();
 
-      setRooms(currentRooms)
-      syncRoomFloorStates(currentRooms)
-    }
+      setRooms(currentRooms);
+      syncRoomFloorStates(currentRooms);
+    };
 
     const unsubscribeConnection = instance.supervisor.on(
-      'state',
+      "state",
       (snapshot) => {
-        if (!active) return
+        if (!active) return;
 
-        setConnection(snapshot)
+        setConnection(snapshot);
 
-        if (snapshot.status !== 'connected') {
-          markAllRoomFloorsUnknown()
+        if (snapshot.status !== "connected") {
+          markAllRoomFloorsUnknown();
         }
 
-        if (snapshot.status === 'connected') {
-          setError(null)
+        if (snapshot.status === "connected") {
+          setError(null);
         } else if (
-          snapshot.status === 'reconnecting' &&
+          snapshot.status === "reconnecting" &&
           snapshot.lastError !== undefined
         ) {
-          setError(toError(snapshot.lastError))
+          setError(toError(snapshot.lastError));
         }
       },
-    )
+    );
 
-    const unsubscribeRoomState =
-      instance.sessions.on('room.state', syncRooms)
+    const unsubscribeRoomState = instance.sessions.on("room.state", syncRooms);
 
     const unsubscribeRoomJoined = instance.sessions.on(
-      'room.joined',
+      "room.joined",
       (room) => {
-        syncRooms()
-        syncRoomFloorFromSnapshot(room)
+        syncRooms();
+        syncRoomFloorFromSnapshot(room);
       },
-    )
+    );
 
-    const unsubscribeRoomLeft =
-      instance.sessions.on('room.left', syncRooms)
+    const unsubscribeRoomLeft = instance.sessions.on("room.left", syncRooms);
 
     const unsubscribeParticipantJoined = instance.sessions.on(
-      'room.participant.joined',
+      "room.participant.joined",
       (event) => {
-        appendRoomActivity(
-          'participant.joined',
-          event,
-          'participant',
-        )
+        appendRoomActivity("participant.joined", event, "participant");
       },
-    )
+    );
 
     const unsubscribeParticipantLeft = instance.sessions.on(
-      'room.participant.left',
+      "room.participant.left",
       (event) => {
-        appendRoomActivity(
-          'participant.left',
-          event,
-          'participant',
-        )
+        appendRoomActivity("participant.left", event, "participant");
       },
-    )
+    );
 
     const unsubscribeFloorDenied = instance.floorControl.on(
-      'floor.denied',
+      "floor.denied",
       (event) => {
         appendRoomActivity(
-          'floor.denied',
+          "floor.denied",
           {
             roomId: event.roomId,
-            participantId:
-              instance.sessions.getRoom(event.roomId)?.participantId,
+            participantId: instance.sessions.getRoom(event.roomId)
+              ?.participantId,
           },
-          'self',
+          "self",
           `${event.code}: ${event.message}`,
-        )
+        );
       },
-    )
+    );
 
     const unsubscribeFloorGranted = instance.floorControl.on(
-      'floor.granted',
+      "floor.granted",
       (event) => {
-        markRoomFloorHeld(event, 'self')
-        appendRoomActivity('floor.granted', event, 'self')
+        markRoomFloorHeld(event, "self");
+        appendRoomActivity("floor.granted", event, "self");
       },
-    )
+    );
 
     const unsubscribeFloorRenewed = instance.floorControl.on(
-      'floor.renewed',
+      "floor.renewed",
       (event) => {
-        markRoomFloorHeld(event, 'self')
+        markRoomFloorHeld(event, "self");
       },
-    )
+    );
 
     const unsubscribeRemoteFloorGranted = instance.floorControl.on(
-      'floor.remote.granted',
+      "floor.remote.granted",
       (event) => {
-        markRoomFloorHeld(event, 'participant')
-        appendRoomActivity('floor.granted', event, 'participant')
+        markRoomFloorHeld(event, "participant");
+        appendRoomActivity("floor.granted", event, "participant");
       },
-    )
+    );
 
     const unsubscribeRemoteFloorRenewed = instance.floorControl.on(
-      'floor.remote.renewed',
+      "floor.remote.renewed",
       (event) => {
-        markRoomFloorHeld(event, 'participant')
+        markRoomFloorHeld(event, "participant");
       },
-    )
+    );
 
     const unsubscribeFloorReleased = instance.floorControl.on(
-      'floor.released',
+      "floor.released",
       (event) => {
-        markRoomFloorEnded(
-          event.lease,
-          event.confirmed ? 'free' : 'unknown',
-        )
+        markRoomFloorEnded(event.lease, event.confirmed ? "free" : "unknown");
 
         appendRoomActivity(
-          'floor.released',
+          "floor.released",
           event.lease,
-          'self',
+          "self",
           event.confirmed
             ? undefined
-            : 'Liberação não confirmada pelo servidor.',
-        )
+            : "Liberação não confirmada pelo servidor.",
+        );
       },
-    )
+    );
 
     const unsubscribeFloorExpired = instance.floorControl.on(
-      'floor.expired',
+      "floor.expired",
       (event) => {
-        markRoomFloorEnded(event, 'free')
-        appendRoomActivity('floor.expired', event, 'self')
+        markRoomFloorEnded(event, "free");
+        appendRoomActivity("floor.expired", event, "self");
       },
-    )
+    );
 
     const unsubscribeFloorLost = instance.floorControl.on(
-      'floor.lost',
+      "floor.lost",
       (event) => {
         markRoomFloorEnded(
           {
             roomId: event.roomId,
             leaseId: event.lease?.leaseId,
           },
-          'unknown',
+          "unknown",
           true,
-        )
+        );
 
         appendRoomActivity(
-          'floor.lost',
+          "floor.lost",
           {
             roomId: event.roomId,
             participantId: event.lease?.participantId,
           },
-          'self',
-        )
+          "self",
+        );
       },
-    )
+    );
 
     const unsubscribeRemoteFloorReleased = instance.floorControl.on(
-      'floor.remote.released',
+      "floor.remote.released",
       (event) => {
-        markRoomFloorEnded(event, 'free')
-        appendRoomActivity('floor.released', event, 'participant')
+        markRoomFloorEnded(event, "free");
+        appendRoomActivity("floor.released", event, "participant");
       },
-    )
+    );
 
     const unsubscribeRemoteFloorExpired = instance.floorControl.on(
-      'floor.remote.expired',
+      "floor.remote.expired",
       (event) => {
-        markRoomFloorEnded(event, 'free')
-        appendRoomActivity('floor.expired', event, 'participant')
+        markRoomFloorEnded(event, "free");
+        appendRoomActivity("floor.expired", event, "participant");
       },
-    )
-    setRuntime(instance)
-    setConnection(instance.supervisor.state)
-    syncRooms()
+    );
+    setRuntime(instance);
+    setConnection(instance.supervisor.state);
+    syncRooms();
 
     void instance.start().catch((cause: unknown) => {
-      if (active) setError(toError(cause))
-    })
+      if (active) setError(toError(cause));
+    });
 
     return () => {
-      active = false
+      active = false;
 
-      unsubscribeConnection()
-      unsubscribeRoomState()
-      unsubscribeRoomJoined()
-      unsubscribeRoomLeft()
-      unsubscribeParticipantJoined()
-      unsubscribeParticipantLeft()
+      unsubscribeConnection();
+      unsubscribeRoomState();
+      unsubscribeRoomJoined();
+      unsubscribeRoomLeft();
+      unsubscribeParticipantJoined();
+      unsubscribeParticipantLeft();
 
-      unsubscribeFloorDenied()
-      unsubscribeFloorReleased()
-      unsubscribeFloorExpired()
-      unsubscribeFloorLost()
+      unsubscribeFloorDenied();
+      unsubscribeFloorReleased();
+      unsubscribeFloorExpired();
+      unsubscribeFloorLost();
 
-      unsubscribeFloorGranted()
-      unsubscribeFloorRenewed()
-      unsubscribeRemoteFloorGranted()
-      unsubscribeRemoteFloorRenewed()
-      unsubscribeRemoteFloorReleased()
-      unsubscribeRemoteFloorExpired()
+      unsubscribeFloorGranted();
+      unsubscribeFloorRenewed();
+      unsubscribeRemoteFloorGranted();
+      unsubscribeRemoteFloorRenewed();
+      unsubscribeRemoteFloorReleased();
+      unsubscribeRemoteFloorExpired();
 
       void instance.dispose().catch((cause: unknown) => {
-        console.error('Erro ao descartar LinkPTT SDK:', cause)
-      })
-    }
-  }, [])
+        console.error("Erro ao descartar LinkPTT SDK:", cause);
+      });
+    };
+  }, []);
 
   const joinRoom = useCallback(
     async (roomId: string) => {
       if (!runtime) {
-        throw new Error('LinkPTT ainda não foi inicializado.')
+        throw new Error("LinkPTT ainda não foi inicializado.");
       }
 
-      return runtime.sessions.joinRoom(roomId)
+      return runtime.sessions.joinRoom(roomId);
     },
     [runtime],
-  )
+  );
 
   const leaveRoom = useCallback(
     async (roomId: string) => {
       if (!runtime) {
-        throw new Error('LinkPTT ainda não foi inicializado.')
+        throw new Error("LinkPTT ainda não foi inicializado.");
       }
 
-      await runtime.sessions.leaveRoom(roomId)
+      await runtime.sessions.leaveRoom(roomId);
     },
     [runtime],
-  )
+  );
 
   const value = useMemo<LinkPTTContextValue>(
     () => ({
@@ -557,24 +518,29 @@ export function LinkPTTProvider({
       joinRoom,
       leaveRoom,
     }),
-    [runtime, connection, rooms, roomActivity, floorStates, error, joinRoom, leaveRoom],
-  )
+    [
+      runtime,
+      connection,
+      rooms,
+      roomActivity,
+      floorStates,
+      error,
+      joinRoom,
+      leaveRoom,
+    ],
+  );
 
   return (
-    <LinkPTTContext.Provider value={value}>
-      {children}
-    </LinkPTTContext.Provider>
-  )
+    <LinkPTTContext.Provider value={value}>{children}</LinkPTTContext.Provider>
+  );
 }
 
 export function useLinkPTT(): LinkPTTContextValue {
-  const context = useContext(LinkPTTContext)
+  const context = useContext(LinkPTTContext);
 
   if (!context) {
-    throw new Error(
-      'useLinkPTT deve ser utilizado dentro de LinkPTTProvider.',
-    )
+    throw new Error("useLinkPTT deve ser utilizado dentro de LinkPTTProvider.");
   }
 
-  return context
+  return context;
 }

@@ -1,17 +1,13 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute } from "@tanstack/react-router";
 
-import { OrganizationDetailsPage } from '#/features/organizations/pages/organization.details'
+import { OrganizationDetailsPage } from "#/features/organizations/pages/organization.details";
 
-export const Route = createFileRoute('/organizations/$organizationId')({
+export const Route = createFileRoute("/organizations/$organizationId")({
   component: OrganizationDetailsRoute,
-})
+});
 
 function OrganizationDetailsRoute() {
-  const { organizationId } = Route.useParams()
+  const { organizationId } = Route.useParams();
 
-  return (
-    <OrganizationDetailsPage
-      organizationId={organizationId}
-    />
-  )
+  return <OrganizationDetailsPage organizationId={organizationId} />;
 }

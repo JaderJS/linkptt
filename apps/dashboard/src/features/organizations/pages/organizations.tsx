@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from "react";
 
 import {
   AlertCircle,
@@ -7,19 +7,19 @@ import {
   Plus,
   RefreshCw,
   Users,
-} from 'lucide-react'
+} from "lucide-react";
 
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -27,15 +27,13 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from "@/components/ui/table";
 
-import type {
-  OrganizationResponse,
-} from '#/lib/api/linkptt.types'
+import type { OrganizationResponse } from "#/lib/api/linkptt.types";
 
-import { useOrganizationsQuery } from '../hooks/use.organizations'
-import { useCreateOrganizationMutation } from '../hooks/use.organizations.mutations'
-import { Link } from '@tanstack/react-router'
+import { useOrganizationsQuery } from "../hooks/use.organizations";
+import { useCreateOrganizationMutation } from "../hooks/use.organizations.mutations";
+import { Link } from "@tanstack/react-router";
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -46,68 +44,67 @@ function ErrorMessage({ message }: { message: string }) {
       <AlertCircle className="mt-0.5 size-4 shrink-0" />
       <span>{message}</span>
     </div>
-  )
+  );
 }
 
 function OrganizationStatus({
   status,
 }: {
-  status: OrganizationResponse['status']
+  status: OrganizationResponse["status"];
 }) {
   return (
-    <Badge variant={status === 'active' ? 'secondary' : 'outline'}>
+    <Badge variant={status === "active" ? "secondary" : "outline"}>
       <span
         className={
-          status === 'active'
-            ? 'mr-1.5 size-1.5 rounded-full bg-emerald-500'
-            : 'mr-1.5 size-1.5 rounded-full bg-muted-foreground'
+          status === "active"
+            ? "mr-1.5 size-1.5 rounded-full bg-emerald-500"
+            : "mr-1.5 size-1.5 rounded-full bg-muted-foreground"
         }
       />
-      {status === 'active' ? 'Ativa' : 'Suspensa'}
+      {status === "active" ? "Ativa" : "Suspensa"}
     </Badge>
-  )
+  );
 }
 
 function formatDate(value: string) {
-  return new Intl.DateTimeFormat('pt-BR', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-  }).format(new Date(value))
+  return new Intl.DateTimeFormat("pt-BR", {
+    dateStyle: "short",
+    timeStyle: "short",
+  }).format(new Date(value));
 }
 
 export function OrganizationsPage() {
-  const organizationsQuery = useOrganizationsQuery()
-  const createMutation = useCreateOrganizationMutation()
+  const organizationsQuery = useOrganizationsQuery();
+  const createMutation = useCreateOrganizationMutation();
 
-  const [name, setName] = useState('')
+  const [name, setName] = useState("");
 
-  const organizations = organizationsQuery.data ?? []
+  const organizations = organizationsQuery.data ?? [];
 
   const activeOrganizations = organizations.filter(
-    (organization) => organization.status === 'active',
-  )
+    (organization) => organization.status === "active",
+  );
 
   const totalMembers = organizations.reduce(
-    (total, organization) =>
-      total + organization.members.length,
+    (total, organization) => total + organization.members.length,
     0,
-  )
+  );
 
   function handleCreate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+    event.preventDefault();
 
-    const organizationName = name.trim()
+    const organizationName = name.trim();
 
-    if (!organizationName) return
+    if (!organizationName) return;
 
     createMutation.mutate(
       { name: organizationName },
       {
         onSuccess: () => {
-          setName('')
+          setName("");
         },
       },
-    )
+    );
   }
 
   return (
@@ -136,9 +133,7 @@ export function OrganizationsPage() {
         >
           <RefreshCw
             className={
-              organizationsQuery.isFetching
-                ? 'size-4 animate-spin'
-                : 'size-4'
+              organizationsQuery.isFetching ? "size-4 animate-spin" : "size-4"
             }
           />
         </Button>
@@ -149,7 +144,7 @@ export function OrganizationsPage() {
           message={
             organizationsQuery.error?.message ??
             createMutation.error?.message ??
-            'Não foi possível carregar as organizações.'
+            "Não foi possível carregar as organizações."
           }
         />
       )}
@@ -211,9 +206,7 @@ export function OrganizationsPage() {
             {organizationsQuery.isPending ? (
               <Skeleton className="h-8 w-12" />
             ) : (
-              <div className="text-2xl font-semibold">
-                {totalMembers}
-              </div>
+              <div className="text-2xl font-semibold">{totalMembers}</div>
             )}
           </CardContent>
         </Card>
@@ -250,7 +243,6 @@ export function OrganizationsPage() {
               ) : (
                 <Plus className="size-4" />
               )}
-
               Criar organização
             </Button>
           </form>
@@ -261,7 +253,8 @@ export function OrganizationsPage() {
         <CardHeader>
           <CardTitle>Minhas organizações</CardTitle>
           <CardDescription>
-            Organizações nas quais sua conta possui associação ativa ou registrada.
+            Organizações nas quais sua conta possui associação ativa ou
+            registrada.
           </CardDescription>
         </CardHeader>
 
@@ -276,9 +269,7 @@ export function OrganizationsPage() {
             <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center">
               <Building2 className="size-8 text-muted-foreground" />
 
-              <p className="font-medium">
-                Nenhuma organização encontrada
-              </p>
+              <p className="font-medium">Nenhuma organização encontrada</p>
 
               <p className="text-sm text-muted-foreground">
                 Crie sua primeira organização para começar.
@@ -317,9 +308,7 @@ export function OrganizationsPage() {
                       </TableCell>
 
                       <TableCell>
-                        <OrganizationStatus
-                          status={organization.status}
-                        />
+                        <OrganizationStatus status={organization.status} />
                       </TableCell>
 
                       <TableCell>
@@ -359,5 +348,5 @@ export function OrganizationsPage() {
         </CardContent>
       </Card>
     </div>
-  )
+  );
 }

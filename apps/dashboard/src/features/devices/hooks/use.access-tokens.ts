@@ -3,19 +3,17 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-} from '@tanstack/react-query'
+} from "@tanstack/react-query";
 
-import { KEYS } from '#/core/keys'
+import { KEYS } from "#/core/keys";
 
 import {
   createAccessToken,
   getAccessTokens,
   revokeAccessToken,
-} from '#/lib/api/linkptt.functions'
+} from "#/lib/api/linkptt.functions";
 
-import type {
-  CreateAccessTokenInput,
-} from '#/lib/api/linkptt.types'
+import type { CreateAccessTokenInput } from "#/lib/api/linkptt.types";
 
 export function accessTokensQueryOptions(userId: string) {
   return queryOptions({
@@ -29,15 +27,15 @@ export function accessTokensQueryOptions(userId: string) {
     enabled: userId.length > 0,
     staleTime: 5_000,
     refetchOnWindowFocus: true,
-  })
+  });
 }
 
 export function useAccessTokensQuery(userId: string) {
-  return useQuery(accessTokensQueryOptions(userId))
+  return useQuery(accessTokensQueryOptions(userId));
 }
 
 export function useCreateAccessTokenMutation() {
-  const queryClient = useQueryClient()
+  const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: (input: CreateAccessTokenInput) =>
@@ -48,19 +46,16 @@ export function useCreateAccessTokenMutation() {
     onSuccess: async (_result, input) => {
       await queryClient.invalidateQueries({
         queryKey: KEYS.accessTokens.byUser(input.userId),
-      })
+      });
     },
-  })
+  });
 }
 
 export function useRevokeAccessTokenMutation() {
-  const queryClient = useQueryClient()
+  const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (input: {
-      tokenId: string
-      userId: string
-    }) =>
+    mutationFn: (input: { tokenId: string; userId: string }) =>
       revokeAccessToken({
         data: input,
       }),
@@ -68,7 +63,7 @@ export function useRevokeAccessTokenMutation() {
     onSuccess: async (_result, input) => {
       await queryClient.invalidateQueries({
         queryKey: KEYS.accessTokens.byUser(input.userId),
-      })
+      });
     },
-  })
+  });
 }

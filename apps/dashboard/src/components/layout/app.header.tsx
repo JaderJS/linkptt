@@ -1,36 +1,35 @@
-import { useRouterState } from '@tanstack/react-router'
+import { useRouterState } from "@tanstack/react-router";
 
-import { Badge } from '@/components/ui/badge'
-import { Separator } from '@/components/ui/separator'
-import { SidebarTrigger } from '@/components/ui/sidebar'
-import { useHealthQuery } from '#/features/health/hooks/use.health'
+import { Badge } from "@/components/ui/badge";
+import { Separator } from "@/components/ui/separator";
+import { SidebarTrigger } from "@/components/ui/sidebar";
+import { useHealthQuery } from "#/features/health/hooks/use.health";
 
 const pageTitles: Record<string, string> = {
-  '/': 'Visão geral',
-  '/rooms': 'Salas',
-  '/participants': 'Participantes',
-  '/monitoring': 'Monitoramento',
-  '/recordings': 'Gravações',
-  '/organizations': 'Organizações',
-  '/devices': 'Dispositivos',
-}
+  "/": "Visão geral",
+  "/rooms": "Salas",
+  "/participants": "Participantes",
+  "/monitoring": "Monitoramento",
+  "/recordings": "Gravações",
+  "/organizations": "Organizações",
+  "/devices": "Dispositivos",
+};
 
 export function AppHeader() {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
-  })
+  });
 
-  const healthQuery = useHealthQuery()
-  const isHealthy =
-    healthQuery.data?.status.toUpperCase() === 'OK'
+  const healthQuery = useHealthQuery();
+  const isHealthy = healthQuery.data?.status.toUpperCase() === "OK";
 
   const title =
     pageTitles[pathname] ??
-    (pathname.startsWith('/organizations/')
-      ? 'Detalhes da organização'
-      : pathname.startsWith('/recordings/')
-        ? 'Detalhes da gravação'
-        : 'Gerenciamento')
+    (pathname.startsWith("/organizations/")
+      ? "Detalhes da organização"
+      : pathname.startsWith("/recordings/")
+        ? "Detalhes da gravação"
+        : "Gerenciamento");
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
@@ -59,10 +58,8 @@ export function AppHeader() {
           Servidor online
         </Badge>
       ) : (
-        <Badge variant="destructive">
-          Servidor indisponível
-        </Badge>
+        <Badge variant="destructive">Servidor indisponível</Badge>
       )}
     </header>
-  )
+  );
 }

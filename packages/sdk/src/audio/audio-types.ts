@@ -32,14 +32,14 @@ export interface AudioFrameSentEvent {
 }
 
 export interface AudioTransmissionErrorEvent {
-  readonly direction: 'send';
+  readonly direction: "send";
   readonly roomId: string;
   readonly error: unknown;
 }
 
 export interface AudioTransmissionEvents {
   state: AudioTransmissionSnapshot;
-  'audio.frame.received': AudioFrameReceivedEvent;
-  'audio.frame.sent': AudioFrameSentEvent;
-  'audio.error': AudioTransmissionErrorEvent;
+  "audio.frame.received": AudioFrameReceivedEvent;
+  "audio.frame.sent": AudioFrameSentEvent;
+  "audio.error": AudioTransmissionErrorEvent;
 }

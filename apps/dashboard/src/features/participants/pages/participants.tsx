@@ -1,8 +1,14 @@
-import { Users, Radio, RadioTower } from 'lucide-react'
+import { Users, Radio, RadioTower } from "lucide-react";
 
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Badge } from "@/components/ui/badge";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -10,27 +16,23 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table'
+} from "@/components/ui/table";
 
-import { useParticipantsQuery } from './../components/selector'
+import { useParticipantsQuery } from "./../components/selector";
 
 export function ParticipantsPage() {
-  const participantsQuery = useParticipantsQuery()
-  const participants = participantsQuery.data ?? []
+  const participantsQuery = useParticipantsQuery();
+  const participants = participantsQuery.data ?? [];
 
   const transmitting = participants.filter(
     (participant) => participant.isTransmitting,
-  ).length
+  ).length;
 
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-1">
-        <p className="text-sm text-muted-foreground">
-          LINKPTT / GERENCIAMENTO
-        </p>
-        <h2 className="text-2xl font-semibold tracking-tight">
-          Participantes
-        </h2>
+        <p className="text-sm text-muted-foreground">LINKPTT / GERENCIAMENTO</p>
+        <h2 className="text-2xl font-semibold tracking-tight">Participantes</h2>
         <p className="text-sm text-muted-foreground">
           Acompanhe as participações e transmissões por sala.
         </p>
@@ -71,9 +73,7 @@ export function ParticipantsPage() {
             {participantsQuery.isPending ? (
               <Skeleton className="h-8 w-12" />
             ) : (
-              <div className="text-2xl font-semibold">
-                {transmitting}
-              </div>
+              <div className="text-2xl font-semibold">{transmitting}</div>
             )}
           </CardContent>
         </Card>
@@ -99,8 +99,8 @@ export function ParticipantsPage() {
         <CardHeader>
           <CardTitle>Participações nas salas</CardTitle>
           <CardDescription>
-            Cada linha representa um participante em uma sala.
-            O mesmo terminal pode aparecer em mais de uma sala.
+            Cada linha representa um participante em uma sala. O mesmo terminal
+            pode aparecer em mais de uma sala.
           </CardDescription>
         </CardHeader>
 
@@ -114,9 +114,7 @@ export function ParticipantsPage() {
           ) : participants.length === 0 ? (
             <div className="flex min-h-44 flex-col items-center justify-center gap-2 text-center">
               <Users className="size-8 text-muted-foreground" />
-              <p className="font-medium">
-                Nenhum participante conectado
-              </p>
+              <p className="font-medium">Nenhum participante conectado</p>
               <p className="text-sm text-muted-foreground">
                 Os participantes serão exibidos quando entrarem em uma sala.
               </p>
@@ -135,9 +133,7 @@ export function ParticipantsPage() {
 
                 <TableBody>
                   {participants.map((participant) => (
-                    <TableRow
-                      key={`${participant.roomId}:${participant.id}`}
-                    >
+                    <TableRow key={`${participant.roomId}:${participant.id}`}>
                       <TableCell>
                         <span className="font-mono text-xs">
                           {participant.id}
@@ -157,18 +153,16 @@ export function ParticipantsPage() {
                             Transmitindo
                           </Badge>
                         ) : (
-                          <Badge variant="secondary">
-                            Ouvindo
-                          </Badge>
+                          <Badge variant="secondary">Ouvindo</Badge>
                         )}
                       </TableCell>
 
                       <TableCell className="text-xs text-muted-foreground">
                         {participant.floorExpiresAt
-                          ? new Date(
-                            participant.floorExpiresAt,
-                          ).toLocaleString('pt-BR')
-                          : '—'}
+                          ? new Date(participant.floorExpiresAt).toLocaleString(
+                              "pt-BR",
+                            )
+                          : "—"}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -179,5 +173,5 @@ export function ParticipantsPage() {
         </CardContent>
       </Card>
     </div>
-  )
+  );
 }

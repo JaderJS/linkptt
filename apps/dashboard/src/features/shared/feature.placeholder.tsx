@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react'
+import type { LucideIcon } from "lucide-react";
 
 import {
   Card,
@@ -6,14 +6,14 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Badge } from '@/components/ui/badge'
+} from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 
 type FeaturePlaceholderProps = {
-  title: string
-  description: string
-  icon: LucideIcon
-}
+  title: string;
+  description: string;
+  icon: LucideIcon;
+};
 
 export function FeaturePlaceholder({
   title,
@@ -28,16 +28,12 @@ export function FeaturePlaceholder({
         </div>
 
         <CardTitle>{title}</CardTitle>
-        <CardDescription className="max-w-md">
-          {description}
-        </CardDescription>
+        <CardDescription className="max-w-md">{description}</CardDescription>
       </CardHeader>
 
       <CardContent>
-        <Badge variant="outline">
-          Em desenvolvimento
-        </Badge>
+        <Badge variant="outline">Em desenvolvimento</Badge>
       </CardContent>
     </Card>
-  )
+  );
 }

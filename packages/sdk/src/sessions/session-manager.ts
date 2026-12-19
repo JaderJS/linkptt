@@ -1,9 +1,22 @@
-import type { LinkPTTClient, RequestOptions } from '../client/linkptt-client.js';
-import type { ConnectionSupervisor, ConnectionSupervisorSnapshot } from '../connection/connection-supervisor.js';
-import { ClientDisconnectedError, ClientNotConnectedError, LinkPTTError } from '../errors.js';
-import { TypedEventEmitter, type ListenerErrorHandler } from '../events/typed-event-emitter.js';
-import type { Unsubscribe } from '../ports/unsubscribe.js';
-import type { SessionManagerEvents } from './session-events.js';
+import type {
+  LinkPTTClient,
+  RequestOptions,
+} from "../client/linkptt-client.js";
+import type {
+  ConnectionSupervisor,
+  ConnectionSupervisorSnapshot,
+} from "../connection/connection-supervisor.js";
+import {
+  ClientDisconnectedError,
+  ClientNotConnectedError,
+  LinkPTTError,
+} from "../errors.js";
+import {
+  TypedEventEmitter,
+  type ListenerErrorHandler,
+} from "../events/typed-event-emitter.js";
+import type { Unsubscribe } from "../ports/unsubscribe.js";
+import type { SessionManagerEvents } from "./session-events.js";
 import type {
   JoinRoomOptions,
   LeaveRoomOptions,
@@ -12,30 +25,30 @@ import type {
   RoomLeftPayload,
   RoomParticipantPayload,
   RoomSessionSnapshot,
-} from './session-types.js'
+} from "./session-types.js";
 
-const ROOM_JOIN = 'room.join';
-const ROOM_JOINED = 'room.joined';
-const ROOM_LEAVE = 'room.leave';
-const ROOM_LEFT = 'room.left';
-const ROOM_PARTICIPANT_JOINED = 'room.participant_joined';
-const ROOM_PARTICIPANT_LEFT = 'room.participant_left';
+const ROOM_JOIN = "room.join";
+const ROOM_JOINED = "room.joined";
+const ROOM_LEAVE = "room.leave";
+const ROOM_LEFT = "room.left";
+const ROOM_PARTICIPANT_JOINED = "room.participant_joined";
+const ROOM_PARTICIPANT_LEFT = "room.participant_left";
 
 export class InvalidRoomIdError extends LinkPTTError {
   constructor() {
-    super('INVALID_ROOM_ID', 'Room ID must be a non-empty string.');
+    super("INVALID_ROOM_ID", "Room ID must be a non-empty string.");
   }
 }
 
 export class InvalidRoomResponseError extends LinkPTTError {
   constructor(message: string) {
-    super('INVALID_ROOM_RESPONSE', message);
+    super("INVALID_ROOM_RESPONSE", message);
   }
 }
 
 export class SessionManagerDisposedError extends LinkPTTError {
   constructor() {
-    super('SESSION_MANAGER_DISPOSED', 'The session manager has been disposed.');
+    super("SESSION_MANAGER_DISPOSED", "The session manager has been disposed.");
   }
 }
 
@@ -45,22 +58,22 @@ export interface SessionManagerOptions {
 }
 
 interface RoomEntry {
-  readonly roomId: string
-  desired: boolean
-  status: RoomSessionSnapshot['status']
-  participantId?: string
-  participants?: readonly string[]
-  floor: RoomFloorSnapshot
-  error?: unknown
-  joinPromise?: Promise<RoomSessionSnapshot>
-  leavePromise?: Promise<void>
+  readonly roomId: string;
+  desired: boolean;
+  status: RoomSessionSnapshot["status"];
+  participantId?: string;
+  participants?: readonly string[];
+  floor: RoomFloorSnapshot;
+  error?: unknown;
+  joinPromise?: Promise<RoomSessionSnapshot>;
+  leavePromise?: Promise<void>;
 }
 
 interface ParsedRoomJoined {
-  readonly room_id: string
-  readonly participant_id: string
-  readonly participants?: readonly string[]
-  readonly floor: RoomFloorSnapshot
+  readonly room_id: string;
+  readonly participant_id: string;
+  readonly participants?: readonly string[];
+  readonly floor: RoomFloorSnapshot;
 }
 
 /**
@@ -86,12 +99,12 @@ export class SessionManager {
 
   constructor(options: SessionManagerOptions) {
     if (!options?.supervisor) {
-      throw new TypeError('A ConnectionSupervisor is required.');
+      throw new TypeError("A ConnectionSupervisor is required.");
     }
 
     this.supervisor = options.supervisor;
     this.events = new TypedEventEmitter(options.onListenerError);
-    this.unsubscribeSupervisor = this.supervisor.on('state', (snapshot) => {
+    this.unsubscribeSupervisor = this.supervisor.on("state", (snapshot) => {
       this.handleSupervisorState(snapshot);
     });
 
@@ -153,11 +166,11 @@ export class SessionManager {
       entry = {
         roomId: normalized,
         desired: true,
-        status: 'desired',
+        status: "desired",
         floor: {
-          status: 'unknown',
+          status: "unknown",
         },
-      }
+      };
       this.rooms.set(normalized, entry);
       this.publishRoomState(entry);
     } else {
@@ -165,13 +178,13 @@ export class SessionManager {
       entry.error = undefined;
 
       if (entry.participantId && this.isCurrentClient(client, epoch)) {
-        entry.status = 'joined';
+        entry.status = "joined";
         this.publishRoomState(entry);
         return snapshotOf(entry);
       }
 
-      if (entry.status === 'failed' || entry.status === 'leaving') {
-        entry.status = 'desired';
+      if (entry.status === "failed" || entry.status === "leaving") {
+        entry.status = "desired";
         this.publishRoomState(entry);
       }
     }
@@ -238,7 +251,7 @@ export class SessionManager {
     if (!entry.desired) {
       throw new ClientDisconnectedError();
     }
-    if (entry.status === 'joined' && entry.participantId) {
+    if (entry.status === "joined" && entry.participantId) {
       return snapshotOf(entry);
     }
     if (entry.joinPromise) return entry.joinPromise;
@@ -261,15 +274,18 @@ export class SessionManager {
     epoch: number,
     options: JoinRoomOptions,
   ): Promise<RoomSessionSnapshot> {
-    entry.status = 'joining';
+    entry.status = "joining";
     entry.error = undefined;
-    entry.participants = undefined
+    entry.participants = undefined;
     entry.floor = {
-      status: 'unknown',
-    }
+      status: "unknown",
+    };
     this.publishRoomState(entry);
 
-    const composedSignal = combineAbortSignals(options.signal, this.lifetimeController.signal);
+    const composedSignal = combineAbortSignals(
+      options.signal,
+      this.lifetimeController.signal,
+    );
     try {
       const response = await client.request<RoomJoinedPayload>(
         ROOM_JOIN,
@@ -277,34 +293,37 @@ export class SessionManager {
         requestOptions([ROOM_JOINED], options, composedSignal.signal),
       );
 
-      if (!this.isCurrentClient(client, epoch) || this.rooms.get(entry.roomId) !== entry) {
+      if (
+        !this.isCurrentClient(client, epoch) ||
+        this.rooms.get(entry.roomId) !== entry
+      ) {
         throw new ClientDisconnectedError();
       }
 
       const payload = parseRoomJoined(response.payload, entry.roomId);
-      entry.participantId = payload.participant_id
-      entry.participants = payload.participants
-      entry.floor = payload.floor
-      entry.status = 'joined'
-      entry.error = undefined
+      entry.participantId = payload.participant_id;
+      entry.participants = payload.participants;
+      entry.floor = payload.floor;
+      entry.status = "joined";
+      entry.error = undefined;
       const snapshot = snapshotOf(entry);
       this.publishRoomState(entry);
-      this.events.emit('room.joined', snapshot);
+      this.events.emit("room.joined", snapshot);
       return snapshot;
     } catch (error) {
       if (this.rooms.get(entry.roomId) === entry && entry.desired) {
         if (this.isCurrentClient(client, epoch)) {
-          entry.status = 'failed';
+          entry.status = "failed";
           entry.error = error;
           this.publishRoomState(entry);
-          this.events.emit('room.error', {
+          this.events.emit("room.error", {
             roomId: entry.roomId,
-            operation: 'join',
+            operation: "join",
             error,
           });
         } else {
           entry.participantId = undefined;
-          entry.status = 'desired';
+          entry.status = "desired";
           entry.error = undefined;
           this.publishRoomState(entry);
         }
@@ -335,7 +354,7 @@ export class SessionManager {
       const participantId = entry.participantId;
       if (!participantId || !client || !this.isCurrentClient(client, epoch)) {
         this.removeRoomEntry(entry);
-        this.events.emit('room.left', {
+        this.events.emit("room.left", {
           roomId: entry.roomId,
           participantId,
           confirmed: false,
@@ -343,10 +362,13 @@ export class SessionManager {
         return;
       }
 
-      entry.status = 'leaving';
+      entry.status = "leaving";
       this.publishRoomState(entry);
 
-      const composedSignal = combineAbortSignals(options.signal, this.lifetimeController.signal);
+      const composedSignal = combineAbortSignals(
+        options.signal,
+        this.lifetimeController.signal,
+      );
       let response;
       try {
         response = await client.request<RoomLeftPayload>(
@@ -358,13 +380,16 @@ export class SessionManager {
         composedSignal.dispose();
       }
 
-      if (!this.isCurrentClient(client, epoch) || this.rooms.get(entry.roomId) !== entry) {
+      if (
+        !this.isCurrentClient(client, epoch) ||
+        this.rooms.get(entry.roomId) !== entry
+      ) {
         return;
       }
 
       parseRoomLeft(response.payload, entry.roomId);
       this.removeRoomEntry(entry);
-      this.events.emit('room.left', {
+      this.events.emit("room.left", {
         roomId: entry.roomId,
         participantId,
         confirmed: true,
@@ -377,12 +402,12 @@ export class SessionManager {
         return;
       }
 
-      entry.status = 'failed';
+      entry.status = "failed";
       entry.error = error;
       this.publishRoomState(entry);
-      this.events.emit('room.error', {
+      this.events.emit("room.error", {
         roomId: entry.roomId,
-        operation: 'leave',
+        operation: "leave",
         error,
       });
       throw error;
@@ -392,7 +417,8 @@ export class SessionManager {
   private handleSupervisorState(snapshot: ConnectionSupervisorSnapshot): void {
     if (this.disposed) return;
 
-    const nextClient = snapshot.status === 'connected' ? snapshot.client : undefined;
+    const nextClient =
+      snapshot.status === "connected" ? snapshot.client : undefined;
     if (nextClient === this.client) return;
 
     this.unsubscribeClientMessage?.();
@@ -409,11 +435,11 @@ export class SessionManager {
         }
 
         entry.participantId = undefined;
-        entry.participants = undefined
+        entry.participants = undefined;
         entry.floor = {
-          status: 'unknown',
-        }
-        entry.status = 'desired';
+          status: "unknown",
+        };
+        entry.status = "desired";
         entry.error = undefined;
         // Detach stale operations. Their completion handlers check identity
         // and connection epoch before mutating current session state.
@@ -424,10 +450,13 @@ export class SessionManager {
       return;
     }
 
-    this.unsubscribeClientMessage = nextClient.on('control.message', (message) => {
-      if (this.client !== nextClient) return;
-      this.handleControlMessage(message.type, message.payload);
-    });
+    this.unsubscribeClientMessage = nextClient.on(
+      "control.message",
+      (message) => {
+        if (this.client !== nextClient) return;
+        this.handleControlMessage(message.type, message.payload);
+      },
+    );
 
     this.scheduleRestore(nextClient, this.connectionEpoch);
   }
@@ -448,13 +477,17 @@ export class SessionManager {
     void operation.then(clear, clear);
   }
 
-  private async restoreDesiredRooms(client: LinkPTTClient, epoch: number): Promise<void> {
+  private async restoreDesiredRooms(
+    client: LinkPTTClient,
+    epoch: number,
+  ): Promise<void> {
     const pending = [...this.rooms.values()].filter(
-      (entry) => entry.desired && !entry.participantId && entry.status === 'desired',
+      (entry) =>
+        entry.desired && !entry.participantId && entry.status === "desired",
     );
     if (pending.length === 0) return;
 
-    this.events.emit('rooms.restore.started', {
+    this.events.emit("rooms.restore.started", {
       roomIds: pending.map((entry) => entry.roomId),
     });
 
@@ -480,7 +513,7 @@ export class SessionManager {
       }
     }
 
-    this.events.emit('rooms.restore.completed', {
+    this.events.emit("rooms.restore.completed", {
       joinedRoomIds,
       failedRoomIds,
       interrupted,
@@ -488,87 +521,84 @@ export class SessionManager {
   }
 
   private handleControlMessage(type: string, payload: unknown): void {
-    if (
-      type !== ROOM_PARTICIPANT_JOINED &&
-      type !== ROOM_PARTICIPANT_LEFT
-    ) {
-      return
+    if (type !== ROOM_PARTICIPANT_JOINED && type !== ROOM_PARTICIPANT_LEFT) {
+      return;
     }
 
-    const participant = parseRoomParticipant(payload)
-    if (!participant) return
+    const participant = parseRoomParticipant(payload);
+    if (!participant) return;
 
-    const entry = this.rooms.get(participant.room_id)
+    const entry = this.rooms.get(participant.room_id);
 
-    if (!entry?.desired || entry.status !== 'joined') return
-    if (entry.participantId === participant.participant_id) return
+    if (!entry?.desired || entry.status !== "joined") return;
+    if (entry.participantId === participant.participant_id) return;
 
     // Só atualizamos a lista quando temos um snapshot completo.
     if (entry.participants !== undefined) {
       const alreadyPresent = entry.participants.includes(
         participant.participant_id,
-      )
+      );
 
-      if (
-        type === ROOM_PARTICIPANT_JOINED &&
-        !alreadyPresent
-      ) {
+      if (type === ROOM_PARTICIPANT_JOINED && !alreadyPresent) {
         entry.participants = [
           ...entry.participants,
           participant.participant_id,
-        ].sort()
+        ].sort();
 
-        this.publishRoomState(entry)
+        this.publishRoomState(entry);
       }
 
-      if (
-        type === ROOM_PARTICIPANT_LEFT &&
-        alreadyPresent
-      ) {
+      if (type === ROOM_PARTICIPANT_LEFT && alreadyPresent) {
         entry.participants = entry.participants.filter(
-          (participantId) =>
-            participantId !== participant.participant_id,
-        )
+          (participantId) => participantId !== participant.participant_id,
+        );
 
-        this.publishRoomState(entry)
+        this.publishRoomState(entry);
       }
     }
 
     this.events.emit(
       type === ROOM_PARTICIPANT_JOINED
-        ? 'room.participant.joined'
-        : 'room.participant.left',
+        ? "room.participant.joined"
+        : "room.participant.left",
       {
         roomId: participant.room_id,
         participantId: participant.participant_id,
       },
-    )
+    );
   }
 
   private getConnectedClient(): LinkPTTClient {
     const client = this.client;
-    if (!client || client.connectionState !== 'connected') {
+    if (!client || client.connectionState !== "connected") {
       throw new ClientNotConnectedError();
     }
     return client;
   }
 
-  private isCurrentClient(client: LinkPTTClient | undefined, epoch: number): boolean {
-    return client !== undefined && !this.disposed &&
+  private isCurrentClient(
+    client: LinkPTTClient | undefined,
+    epoch: number,
+  ): boolean {
+    return (
+      client !== undefined &&
+      !this.disposed &&
       this.client === client &&
       this.connectionEpoch === epoch &&
-      client.connectionState === 'connected';
+      client.connectionState === "connected"
+    );
   }
 
   private hasPendingDesiredRooms(): boolean {
     return [...this.rooms.values()].some(
-      (entry) => entry.desired && !entry.participantId && entry.status === 'desired',
+      (entry) =>
+        entry.desired && !entry.participantId && entry.status === "desired",
     );
   }
 
   private publishRoomState(entry: RoomEntry): void {
     if (this.rooms.get(entry.roomId) !== entry) return;
-    this.events.emit('room.state', snapshotOf(entry));
+    this.events.emit("room.state", snapshotOf(entry));
   }
 
   private removeRoomEntry(entry: RoomEntry): void {
@@ -576,7 +606,10 @@ export class SessionManager {
     this.rooms.delete(entry.roomId);
   }
 
-  private clearJoinPromise(entry: RoomEntry, operation: Promise<RoomSessionSnapshot>): void {
+  private clearJoinPromise(
+    entry: RoomEntry,
+    operation: Promise<RoomSessionSnapshot>,
+  ): void {
     if (entry.joinPromise === operation) entry.joinPromise = undefined;
   }
 
@@ -590,7 +623,7 @@ export class SessionManager {
 }
 
 function normalizeRoomId(roomId: string): string {
-  if (typeof roomId !== 'string' || roomId.trim().length === 0) {
+  if (typeof roomId !== "string" || roomId.trim().length === 0) {
     throw new InvalidRoomIdError();
   }
   return roomId.trim();
@@ -608,11 +641,14 @@ function requestOptions(
   };
 }
 
-function combineAbortSignals(
-  ...signals: Array<AbortSignal | undefined>
-): { signal: AbortSignal; dispose: () => void } {
+function combineAbortSignals(...signals: Array<AbortSignal | undefined>): {
+  signal: AbortSignal;
+  dispose: () => void;
+} {
   const controller = new AbortController();
-  const active = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+  const active = signals.filter(
+    (signal): signal is AbortSignal => signal !== undefined,
+  );
   const listeners = new Map<AbortSignal, () => void>();
 
   for (const signal of active) {
@@ -625,14 +661,14 @@ function combineAbortSignals(
       if (!controller.signal.aborted) controller.abort(signal.reason);
     };
     listeners.set(signal, listener);
-    signal.addEventListener('abort', listener, { once: true });
+    signal.addEventListener("abort", listener, { once: true });
   }
 
   return {
     signal: controller.signal,
     dispose: () => {
       for (const [signal, listener] of listeners) {
-        signal.removeEventListener('abort', listener);
+        signal.removeEventListener("abort", listener);
       }
       listeners.clear();
     },
@@ -645,9 +681,7 @@ function snapshotOf(entry: RoomEntry): RoomSessionSnapshot {
     desired: entry.desired,
     status: entry.status,
 
-    ...(entry.participantId
-      ? { participantId: entry.participantId }
-      : {}),
+    ...(entry.participantId ? { participantId: entry.participantId } : {}),
 
     ...(entry.participants !== undefined
       ? { participants: Object.freeze([...entry.participants]) }
@@ -655,10 +689,8 @@ function snapshotOf(entry: RoomEntry): RoomSessionSnapshot {
 
     floor: Object.freeze({ ...entry.floor }),
 
-    ...(entry.error !== undefined
-      ? { error: entry.error }
-      : {}),
-  })
+    ...(entry.error !== undefined ? { error: entry.error } : {}),
+  });
 }
 
 function parseRoomJoined(
@@ -667,34 +699,28 @@ function parseRoomJoined(
 ): ParsedRoomJoined {
   if (!isRecord(payload)) {
     throw new InvalidRoomResponseError(
-      'room.joined payload must be an object.',
-    )
+      "room.joined payload must be an object.",
+    );
   }
 
-  const roomId = nonEmptyString(payload.room_id)
-  const participantId = nonEmptyString(payload.participant_id)
+  const roomId = nonEmptyString(payload.room_id);
+  const participantId = nonEmptyString(payload.participant_id);
 
   if (!roomId || !participantId) {
     throw new InvalidRoomResponseError(
-      'room.joined payload requires room_id and participant_id.',
-    )
+      "room.joined payload requires room_id and participant_id.",
+    );
   }
 
   if (roomId !== requestedRoomId) {
     throw new InvalidRoomResponseError(
       `room.joined returned room_id "${roomId}" for requested room "${requestedRoomId}".`,
-    )
+    );
   }
 
-  const hasParticipants = Object.hasOwn(
-    payload,
-    'participants',
-  )
+  const hasParticipants = Object.hasOwn(payload, "participants");
 
-  const hasFloor = Object.hasOwn(
-    payload,
-    'floor',
-  )
+  const hasFloor = Object.hasOwn(payload, "floor");
 
   // Servidor antigo: ainda não existe snapshot.
   if (!hasParticipants && !hasFloor) {
@@ -702,56 +728,56 @@ function parseRoomJoined(
       room_id: roomId,
       participant_id: participantId,
       floor: {
-        status: 'unknown',
+        status: "unknown",
       },
-    }
+    };
   }
 
   if (hasParticipants !== hasFloor) {
     throw new InvalidRoomResponseError(
-      'room.joined snapshot must include both participants and floor.',
-    )
+      "room.joined snapshot must include both participants and floor.",
+    );
   }
 
   if (!Array.isArray(payload.participants)) {
     throw new InvalidRoomResponseError(
-      'room.joined participants must be an array.',
-    )
+      "room.joined participants must be an array.",
+    );
   }
 
-  const participants: string[] = []
+  const participants: string[] = [];
 
   for (const item of payload.participants as unknown[]) {
     if (!isRecord(item)) {
       throw new InvalidRoomResponseError(
-        'room.joined participants must contain objects.',
-      )
+        "room.joined participants must contain objects.",
+      );
     }
 
-    const id = nonEmptyString(item.participant_id)
+    const id = nonEmptyString(item.participant_id);
 
     if (!id) {
       throw new InvalidRoomResponseError(
-        'room.joined participant requires participant_id.',
-      )
+        "room.joined participant requires participant_id.",
+      );
     }
 
     if (participants.includes(id)) {
       throw new InvalidRoomResponseError(
         `room.joined contains duplicated participant "${id}".`,
-      )
+      );
     }
 
-    participants.push(id)
+    participants.push(id);
   }
 
   if (!participants.includes(participantId)) {
     throw new InvalidRoomResponseError(
-      'room.joined snapshot does not include the current participant.',
-    )
+      "room.joined snapshot does not include the current participant.",
+    );
   }
 
-  participants.sort()
+  participants.sort();
 
   if (payload.floor === null) {
     return {
@@ -759,41 +785,39 @@ function parseRoomJoined(
       participant_id: participantId,
       participants,
       floor: {
-        status: 'free',
+        status: "free",
       },
-    }
+    };
   }
 
   if (!isRecord(payload.floor)) {
     throw new InvalidRoomResponseError(
-      'room.joined floor must be an object or null.',
-    )
+      "room.joined floor must be an object or null.",
+    );
   }
 
-  const floorParticipantId = nonEmptyString(
-    payload.floor.participant_id,
-  )
+  const floorParticipantId = nonEmptyString(payload.floor.participant_id);
 
-  const leaseId = nonEmptyString(payload.floor.lease_id)
+  const leaseId = nonEmptyString(payload.floor.lease_id);
 
-  const expiresAt = nonEmptyString(payload.floor.expires_at)
+  const expiresAt = nonEmptyString(payload.floor.expires_at);
 
   if (!floorParticipantId || !leaseId || !expiresAt) {
     throw new InvalidRoomResponseError(
-      'room.joined floor requires participant_id, lease_id and expires_at.',
-    )
+      "room.joined floor requires participant_id, lease_id and expires_at.",
+    );
   }
 
   if (!Number.isFinite(Date.parse(expiresAt))) {
     throw new InvalidRoomResponseError(
-      'room.joined floor expires_at must be a valid date.',
-    )
+      "room.joined floor expires_at must be a valid date.",
+    );
   }
 
   if (!participants.includes(floorParticipantId)) {
     throw new InvalidRoomResponseError(
-      'room.joined floor owner is not present in the participant list.',
-    )
+      "room.joined floor owner is not present in the participant list.",
+    );
   }
 
   return {
@@ -801,22 +825,25 @@ function parseRoomJoined(
     participant_id: participantId,
     participants,
     floor: {
-      status: 'held',
+      status: "held",
       participantId: floorParticipantId,
       leaseId,
       expiresAt,
     },
-  }
+  };
 }
 
-function parseRoomLeft(payload: unknown, requestedRoomId: string): RoomLeftPayload {
+function parseRoomLeft(
+  payload: unknown,
+  requestedRoomId: string,
+): RoomLeftPayload {
   if (!isRecord(payload)) {
-    throw new InvalidRoomResponseError('room.left payload must be an object.');
+    throw new InvalidRoomResponseError("room.left payload must be an object.");
   }
 
   const roomId = nonEmptyString(payload.room_id);
   if (!roomId) {
-    throw new InvalidRoomResponseError('room.left payload requires room_id.');
+    throw new InvalidRoomResponseError("room.left payload requires room_id.");
   }
   if (roomId !== requestedRoomId) {
     throw new InvalidRoomResponseError(
@@ -827,7 +854,9 @@ function parseRoomLeft(payload: unknown, requestedRoomId: string): RoomLeftPaylo
   return { room_id: roomId };
 }
 
-function parseRoomParticipant(payload: unknown): RoomParticipantPayload | undefined {
+function parseRoomParticipant(
+  payload: unknown,
+): RoomParticipantPayload | undefined {
   if (!isRecord(payload)) return undefined;
   const roomId = nonEmptyString(payload.room_id);
   const participantId = nonEmptyString(payload.participant_id);
@@ -836,9 +865,11 @@ function parseRoomParticipant(payload: unknown): RoomParticipantPayload | undefi
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : undefined;
 }

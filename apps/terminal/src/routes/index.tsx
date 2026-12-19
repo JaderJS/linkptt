@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { useState, type FormEvent } from "react";
+import { createFileRoute } from "@tanstack/react-router";
 import {
   LogOut,
   Radio,
@@ -15,76 +15,75 @@ import {
   UserPlus,
   UserMinus,
   Activity,
-} from 'lucide-react'
+} from "lucide-react";
 
-import { useBrowserAudio } from '#/lib/linkptt/use.browser.audio'
-import { Button } from '@/components/ui/button'
-import { useLinkPTT } from '#/lib/linkptt/linkptt.provider'
-import { usePushToTalk } from '#/lib/linkptt/use.push.to.talk'
+import { useBrowserAudio } from "#/lib/linkptt/use.browser.audio";
+import { Button } from "@/components/ui/button";
+import { useLinkPTT } from "#/lib/linkptt/linkptt.provider";
+import { usePushToTalk } from "#/lib/linkptt/use.push.to.talk";
 
-export const Route = createFileRoute('/')({
+export const Route = createFileRoute("/")({
   component: TerminalPage,
-})
+});
 
 const connectionLabels = {
-  idle: 'Aguardando inicialização',
-  connecting: 'Conectando',
-  connected: 'Conectado',
-  reconnecting: 'Reconectando',
-  stopped: 'Desconectado',
-} as const
+  idle: "Aguardando inicialização",
+  connecting: "Conectando",
+  connected: "Conectado",
+  reconnecting: "Reconectando",
+  stopped: "Desconectado",
+} as const;
 
 const activityPresentation = {
-  'participant.joined': {
-    label: 'Participante entrou na sala',
+  "participant.joined": {
+    label: "Participante entrou na sala",
     Icon: UserPlus,
-    tone: 'success',
+    tone: "success",
   },
-  'participant.left': {
-    label: 'Participante saiu da sala',
+  "participant.left": {
+    label: "Participante saiu da sala",
     Icon: UserMinus,
-    tone: 'muted',
+    tone: "muted",
   },
-  'floor.granted': {
-    label: 'Direito de fala concedido',
+  "floor.granted": {
+    label: "Direito de fala concedido",
     Icon: Mic,
-    tone: 'success',
+    tone: "success",
   },
-  'floor.denied': {
-    label: 'Solicitação de fala negada',
+  "floor.denied": {
+    label: "Solicitação de fala negada",
     Icon: ShieldAlert,
-    tone: 'warning',
+    tone: "warning",
   },
-  'floor.released': {
-    label: 'Direito de fala liberado',
+  "floor.released": {
+    label: "Direito de fala liberado",
     Icon: MicOff,
-    tone: 'muted',
+    tone: "muted",
   },
-  'floor.expired': {
-    label: 'Concessão de fala expirada',
+  "floor.expired": {
+    label: "Concessão de fala expirada",
     Icon: ShieldAlert,
-    tone: 'warning',
+    tone: "warning",
   },
-  'floor.lost': {
-    label: 'Concessão de fala perdida',
+  "floor.lost": {
+    label: "Concessão de fala perdida",
     Icon: Unplug,
-    tone: 'warning',
+    tone: "warning",
   },
-} as const
+} as const;
 
 const roomLabels = {
-  desired: 'Aguardando conexão',
-  joining: 'Entrando na sala',
-  joined: 'Conectado à sala',
-  leaving: 'Saindo da sala',
-  failed: 'Falha na operação',
-} as const
+  desired: "Aguardando conexão",
+  joining: "Entrando na sala",
+  joined: "Conectado à sala",
+  leaving: "Saindo da sala",
+  failed: "Falha na operação",
+} as const;
 
 function TerminalPage() {
+  const browserAudio = useBrowserAudio();
 
-  const browserAudio = useBrowserAudio()
-
-  const ptt = usePushToTalk()
+  const ptt = usePushToTalk();
 
   const {
     connection,
@@ -94,83 +93,77 @@ function TerminalPage() {
     error,
     joinRoom,
     leaveRoom,
-  } = useLinkPTT()
+  } = useLinkPTT();
 
-  const [roomId, setRoomId] = useState('')
-  const [busyRoomId, setBusyRoomId] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [roomId, setRoomId] = useState("");
+  const [busyRoomId, setBusyRoomId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const connected = connection.status === 'connected'
+  const connected = connection.status === "connected";
 
   const floorStateByRoom = new Map(
     floorStates.map((state) => [state.roomId, state]),
-  )
+  );
 
   async function handleJoin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+    event.preventDefault();
 
-    const normalizedRoomId = roomId.trim()
+    const normalizedRoomId = roomId.trim();
 
-    if (!normalizedRoomId || !connected) return
+    if (!normalizedRoomId || !connected) return;
 
-    setBusyRoomId(normalizedRoomId)
-    setActionError(null)
+    setBusyRoomId(normalizedRoomId);
+    setActionError(null);
 
     try {
-      await joinRoom(normalizedRoomId)
-      setRoomId('')
+      await joinRoom(normalizedRoomId);
+      setRoomId("");
     } catch (cause) {
-      setActionError(
-        cause instanceof Error ? cause.message : String(cause),
-      )
+      setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusyRoomId(null)
+      setBusyRoomId(null);
     }
   }
 
   async function handleLeave(targetRoomId: string) {
-    setBusyRoomId(targetRoomId)
-    setActionError(null)
+    setBusyRoomId(targetRoomId);
+    setActionError(null);
 
     try {
-      await leaveRoom(targetRoomId)
+      await leaveRoom(targetRoomId);
     } catch (cause) {
-      setActionError(
-        cause instanceof Error ? cause.message : String(cause),
-      )
+      setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusyRoomId(null)
+      setBusyRoomId(null);
     }
   }
 
   return (
     <main className="min-h-screen bg-background">
       <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6 md:p-10">
-
         <header className="flex items-center justify-between">
-
           <Button
             variant={
-              browserAudio.state.status === 'playing'
-                ? 'secondary'
-                : 'outline'
+              browserAudio.state.status === "playing" ? "secondary" : "outline"
             }
             disabled={!browserAudio.ready}
             onClick={() => {
-              if (browserAudio.state.status === 'playing') {
-                void browserAudio.stopAudio()
+              if (browserAudio.state.status === "playing") {
+                void browserAudio.stopAudio();
               } else {
-                void browserAudio.enableAudio()
+                void browserAudio.enableAudio();
               }
             }}
           >
-            {browserAudio.state.status === 'playing'
-              ? <Volume2 />
-              : <VolumeX />}
+            {browserAudio.state.status === "playing" ? (
+              <Volume2 />
+            ) : (
+              <VolumeX />
+            )}
 
-            {browserAudio.state.status === 'playing'
-              ? 'Áudio ativado'
-              : 'Ativar áudio'}
+            {browserAudio.state.status === "playing"
+              ? "Áudio ativado"
+              : "Ativar áudio"}
           </Button>
 
           <div className="flex items-center gap-3">
@@ -194,58 +187,49 @@ function TerminalPage() {
             <div className="flex items-center gap-3">
               <div
                 className={[
-                  'flex size-10 items-center justify-center rounded-full',
+                  "flex size-10 items-center justify-center rounded-full",
                   connected
-                    ? 'bg-green-500/10 text-green-600'
-                    : 'bg-muted text-muted-foreground',
-                ].join(' ')}
+                    ? "bg-green-500/10 text-green-600"
+                    : "bg-muted text-muted-foreground",
+                ].join(" ")}
               >
-                {connected
-                  ? <Wifi className="size-5" />
-                  : <WifiOff className="size-5" />}
+                {connected ? (
+                  <Wifi className="size-5" />
+                ) : (
+                  <WifiOff className="size-5" />
+                )}
               </div>
 
               <div>
-                <p className="font-medium">
-                  Conexão com o servidor
-                </p>
+                <p className="font-medium">Conexão com o servidor</p>
                 <p className="text-sm text-muted-foreground">
                   {connectionLabels[connection.status]}
                 </p>
               </div>
             </div>
 
-            {connection.status === 'reconnecting' && (
+            {connection.status === "reconnecting" && (
               <div className="text-right text-sm text-muted-foreground">
                 <p>Tentativa {connection.attempt}</p>
                 <p>
-                  Nova tentativa em{' '}
-                  {Math.ceil(connection.retryInMs / 1000)}s
+                  Nova tentativa em {Math.ceil(connection.retryInMs / 1000)}s
                 </p>
               </div>
             )}
 
-            {connection.status === 'connecting' && (
+            {connection.status === "connecting" && (
               <RefreshCw className="size-5 animate-spin text-muted-foreground" />
             )}
           </div>
 
           <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-            <span>
-              Frames recebidos: {browserAudio.state.receivedFrames}
-            </span>
+            <span>Frames recebidos: {browserAudio.state.receivedFrames}</span>
 
-            <span>
-              Frames reproduzidos: {browserAudio.state.playedFrames}
-            </span>
+            <span>Frames reproduzidos: {browserAudio.state.playedFrames}</span>
 
-            <span>
-              Frames descartados: {browserAudio.state.droppedFrames}
-            </span>
+            <span>Frames descartados: {browserAudio.state.droppedFrames}</span>
 
-            <span>
-              Frames no buffer: {browserAudio.state.bufferedFrames}
-            </span>
+            <span>Frames no buffer: {browserAudio.state.bufferedFrames}</span>
           </div>
 
           {browserAudio.error && (
@@ -263,9 +247,7 @@ function TerminalPage() {
 
         <section className="flex flex-col gap-4">
           <div>
-            <h2 className="text-lg font-semibold">
-              Entrar em uma sala
-            </h2>
+            <h2 className="text-lg font-semibold">Entrar em uma sala</h2>
             <p className="text-sm text-muted-foreground">
               Informe o identificador da sala que deseja acessar.
             </p>
@@ -307,12 +289,10 @@ function TerminalPage() {
         <section className="flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-lg font-semibold">
-                Minhas salas
-              </h2>
+              <h2 className="text-lg font-semibold">Minhas salas</h2>
               <p className="text-sm text-muted-foreground">
-                {rooms.length}{' '}
-                {rooms.length === 1 ? 'sala registrada' : 'salas registradas'}
+                {rooms.length}{" "}
+                {rooms.length === 1 ? "sala registrada" : "salas registradas"}
               </p>
             </div>
           </div>
@@ -333,41 +313,39 @@ function TerminalPage() {
           ) : (
             <div className="grid gap-3">
               {rooms.map((room) => {
-                const floorState = floorStateByRoom.get(room.roomId)
+                const floorState = floorStateByRoom.get(room.roomId);
 
                 const floorStatusText =
-                  floorState?.status === 'held'
-                    ? floorState.owner === 'self'
-                      ? 'Você está com o direito de fala'
-                      : 'Outro participante está falando'
-                    : floorState?.status === 'free'
-                      ? 'Canal livre'
-                      : 'Estado do direito de fala desconhecido'
+                  floorState?.status === "held"
+                    ? floorState.owner === "self"
+                      ? "Você está com o direito de fala"
+                      : "Outro participante está falando"
+                    : floorState?.status === "free"
+                      ? "Canal livre"
+                      : "Estado do direito de fala desconhecido";
 
                 const floorStatusTone =
-                  floorState?.status === 'held'
-                    ? floorState.owner === 'self'
-                      ? 'bg-green-500'
-                      : 'bg-amber-500'
-                    : floorState?.status === 'free'
-                      ? 'bg-muted-foreground'
-                      : 'bg-muted-foreground/50'
+                  floorState?.status === "held"
+                    ? floorState.owner === "self"
+                      ? "bg-green-500"
+                      : "bg-amber-500"
+                    : floorState?.status === "free"
+                      ? "bg-muted-foreground"
+                      : "bg-muted-foreground/50";
 
                 const floorTextTone =
-                  floorState?.status === 'held'
-                    ? floorState.owner === 'self'
-                      ? 'text-green-600 dark:text-green-400'
-                      : 'text-amber-600 dark:text-amber-400'
-                    : 'text-muted-foreground'
+                  floorState?.status === "held"
+                    ? floorState.owner === "self"
+                      ? "text-green-600 dark:text-green-400"
+                      : "text-amber-600 dark:text-amber-400"
+                    : "text-muted-foreground";
                 return (
                   <article
                     key={room.roomId}
                     className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0">
-                      <p className="truncate font-medium">
-                        Sala {room.roomId}
-                      </p>
+                      <p className="truncate font-medium">Sala {room.roomId}</p>
 
                       <p className="mt-1 text-sm text-muted-foreground">
                         {roomLabels[room.status]}
@@ -382,9 +360,7 @@ function TerminalPage() {
                       {room.participants !== undefined && (
                         <div className="mt-3 rounded-lg border p-3">
                           <div className="mb-2 flex items-center justify-between">
-                            <p className="text-sm font-medium">
-                              Participantes
-                            </p>
+                            <p className="text-sm font-medium">Participantes</p>
 
                             <span className="text-xs text-muted-foreground">
                               {room.participants.length}
@@ -398,7 +374,7 @@ function TerminalPage() {
                                 className="rounded-md bg-muted px-2 py-1 text-xs"
                               >
                                 {participantId === room.participantId
-                                  ? 'Você'
+                                  ? "Você"
                                   : participantId}
                               </span>
                             ))}
@@ -409,10 +385,12 @@ function TerminalPage() {
                       <div className="mt-3 flex items-start gap-3 rounded-lg border p-3">
                         <span
                           className={[
-                            'mt-1.5 size-2 shrink-0 rounded-full',
+                            "mt-1.5 size-2 shrink-0 rounded-full",
                             floorStatusTone,
-                            floorState?.status === 'held' ? 'animate-pulse' : '',
-                          ].join(' ')}
+                            floorState?.status === "held"
+                              ? "animate-pulse"
+                              : "",
+                          ].join(" ")}
                         />
 
                         <div className="min-w-0">
@@ -420,20 +398,25 @@ function TerminalPage() {
                             {floorStatusText}
                           </p>
 
-                          {floorState?.status === 'held' && (
+                          {floorState?.status === "held" && (
                             <>
                               <p className="mt-1 truncate text-xs text-muted-foreground">
-                                Titular:{' '}
-                                {floorState.owner === 'self'
-                                  ? 'Você'
-                                  : floorState.participantId ?? 'Não identificado'}
+                                Titular:{" "}
+                                {floorState.owner === "self"
+                                  ? "Você"
+                                  : (floorState.participantId ??
+                                    "Não identificado")}
                               </p>
 
                               {floorState.expiresAt &&
-                                Number.isFinite(Date.parse(floorState.expiresAt)) && (
+                                Number.isFinite(
+                                  Date.parse(floorState.expiresAt),
+                                ) && (
                                   <p className="mt-1 text-xs text-muted-foreground">
-                                    Expira às{' '}
-                                    {new Date(floorState.expiresAt).toLocaleTimeString('pt-BR')}
+                                    Expira às{" "}
+                                    {new Date(
+                                      floorState.expiresAt,
+                                    ).toLocaleTimeString("pt-BR")}
                                   </p>
                                 )}
                             </>
@@ -452,51 +435,51 @@ function TerminalPage() {
                       size="lg"
                       variant={
                         ptt.activeRoomId === room.roomId &&
-                          ptt.status === 'transmitting'
-                          ? 'destructive'
-                          : 'secondary'
+                        ptt.status === "transmitting"
+                          ? "destructive"
+                          : "secondary"
                       }
                       className="touch-none select-none"
                       disabled={
                         !connected ||
-                        room.status !== 'joined' ||
+                        room.status !== "joined" ||
                         (ptt.activeRoomId !== null &&
                           ptt.activeRoomId !== room.roomId) ||
-                        ptt.status === 'releasing'
+                        ptt.status === "releasing"
                       }
                       onPointerDown={(event) => {
-                        if (event.button !== 0) return
+                        if (event.button !== 0) return;
 
-                        event.currentTarget.setPointerCapture(event.pointerId)
+                        event.currentTarget.setPointerCapture(event.pointerId);
 
-                        void ptt.press(room.roomId)
+                        void ptt.press(room.roomId);
                       }}
                       onPointerUp={() => {
-                        void ptt.release(room.roomId)
+                        void ptt.release(room.roomId);
                       }}
                       onPointerCancel={() => {
-                        void ptt.release(room.roomId)
+                        void ptt.release(room.roomId);
                       }}
                       onLostPointerCapture={() => {
-                        void ptt.release(room.roomId)
+                        void ptt.release(room.roomId);
                       }}
                       onKeyDown={(event) => {
                         if (
-                          (event.key === ' ' || event.key === 'Enter') &&
+                          (event.key === " " || event.key === "Enter") &&
                           !event.repeat
                         ) {
-                          event.preventDefault()
-                          void ptt.press(room.roomId)
+                          event.preventDefault();
+                          void ptt.press(room.roomId);
                         }
                       }}
                       onKeyUp={(event) => {
-                        if (event.key === ' ' || event.key === 'Enter') {
-                          event.preventDefault()
-                          void ptt.release(room.roomId)
+                        if (event.key === " " || event.key === "Enter") {
+                          event.preventDefault();
+                          void ptt.release(room.roomId);
                         }
                       }}
                       onBlur={() => {
-                        void ptt.release(room.roomId)
+                        void ptt.release(room.roomId);
                       }}
                       onContextMenu={(event) => event.preventDefault()}
                     >
@@ -504,22 +487,21 @@ function TerminalPage() {
 
                       {ptt.activeRoomId === room.roomId
                         ? {
-                          requesting: 'Solicitando transmissão...',
-                          starting: 'Abrindo microfone...',
-                          transmitting: 'Transmitindo — solte para encerrar',
-                          releasing: 'Liberando transmissão...',
-                          failed: 'Falha na transmissão',
-                          idle: 'Segure para falar',
-                        }[ptt.status]
-                        : 'Segure para falar'}
+                            requesting: "Solicitando transmissão...",
+                            starting: "Abrindo microfone...",
+                            transmitting: "Transmitindo — solte para encerrar",
+                            releasing: "Liberando transmissão...",
+                            failed: "Falha na transmissão",
+                            idle: "Segure para falar",
+                          }[ptt.status]
+                        : "Segure para falar"}
                     </Button>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       disabled={
-                        busyRoomId !== null ||
-                        room.status === 'leaving'
+                        busyRoomId !== null || room.status === "leaving"
                       }
                       onClick={() => void handleLeave(room.roomId)}
                     >
@@ -527,7 +509,7 @@ function TerminalPage() {
                       Sair
                     </Button>
                   </article>
-                )
+                );
               })}
             </div>
           )}
@@ -536,9 +518,7 @@ function TerminalPage() {
         <section className="flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-lg font-semibold">
-                Atividade das salas
-              </h2>
+              <h2 className="text-lg font-semibold">Atividade das salas</h2>
 
               <p className="text-sm text-muted-foreground">
                 Entradas, saídas e movimentações do Push-to-Talk.
@@ -557,14 +537,14 @@ function TerminalPage() {
           ) : (
             <div className="flex flex-col divide-y rounded-xl border bg-card">
               {roomActivity.map((event) => {
-                const presentation = activityPresentation[event.type]
-                const Icon = presentation.Icon
+                const presentation = activityPresentation[event.type];
+                const Icon = presentation.Icon;
 
                 const toneClass = {
-                  success: 'bg-green-500/10 text-green-600',
-                  muted: 'bg-muted text-muted-foreground',
-                  warning: 'bg-amber-500/10 text-amber-600',
-                }[presentation.tone]
+                  success: "bg-green-500/10 text-green-600",
+                  muted: "bg-muted text-muted-foreground",
+                  warning: "bg-amber-500/10 text-amber-600",
+                }[presentation.tone];
 
                 return (
                   <article
@@ -573,9 +553,9 @@ function TerminalPage() {
                   >
                     <div
                       className={[
-                        'flex size-9 shrink-0 items-center justify-center rounded-full',
+                        "flex size-9 shrink-0 items-center justify-center rounded-full",
                         toneClass,
-                      ].join(' ')}
+                      ].join(" ")}
                     >
                       <Icon className="size-4" />
                     </div>
@@ -590,9 +570,9 @@ function TerminalPage() {
                       </p>
 
                       <p className="truncate text-xs text-muted-foreground">
-                        {event.actor === 'self'
-                          ? 'Você'
-                          : `Participante: ${event.participantId ?? 'não informado'}`}
+                        {event.actor === "self"
+                          ? "Você"
+                          : `Participante: ${event.participantId ?? "não informado"}`}
                       </p>
 
                       {event.detail && (
@@ -606,10 +586,10 @@ function TerminalPage() {
                       dateTime={new Date(event.receivedAt).toISOString()}
                       className="shrink-0 text-xs text-muted-foreground"
                     >
-                      {new Date(event.receivedAt).toLocaleTimeString('pt-BR')}
+                      {new Date(event.receivedAt).toLocaleTimeString("pt-BR")}
                     </time>
                   </article>
-                )
+                );
               })}
             </div>
           )}
@@ -620,8 +600,7 @@ function TerminalPage() {
             {ptt.error.message}
           </p>
         )}
-
       </div>
     </main>
-  )
+  );
 }

@@ -1,13 +1,13 @@
 export type FloorControlStatus =
-  | 'idle'
-  | 'requesting'
-  | 'granted'
-  | 'renewing'
-  | 'releasing'
-  | 'denied'
-  | 'expired'
-  | 'failed'
-  | 'lost';
+  | "idle"
+  | "requesting"
+  | "granted"
+  | "renewing"
+  | "releasing"
+  | "denied"
+  | "expired"
+  | "failed"
+  | "lost";
 
 /** A floor lease granted by the LinkPTT server for the current connection. */
 export interface FloorLease {
@@ -64,6 +64,6 @@ export interface FloorReleasedEvent {
 
 export interface FloorErrorEvent {
   readonly roomId: string;
-  readonly operation: 'request' | 'renew' | 'release';
+  readonly operation: "request" | "renew" | "release";
   readonly error: unknown;
 }

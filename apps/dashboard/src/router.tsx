@@ -1,9 +1,8 @@
+import { QueryClient } from "@tanstack/react-query";
+import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
+import { createRouter as createTanStackRouter } from "@tanstack/react-router";
 
-import { QueryClient } from '@tanstack/react-query'
-import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
-import { createRouter as createTanStackRouter } from '@tanstack/react-router'
-
-import { routeTree } from './routeTree.gen'
+import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
   // Um QueryClient por instância do Router.
@@ -19,7 +18,7 @@ export function getRouter() {
         retry: 0,
       },
     },
-  })
+  });
 
   const router = createTanStackRouter({
     routeTree,
@@ -27,20 +26,20 @@ export function getRouter() {
       queryClient,
     },
     scrollRestoration: true,
-    defaultPreload: 'intent',
+    defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
-  })
+  });
 
   setupRouterSsrQueryIntegration({
     router,
     queryClient,
-  })
+  });
 
-  return router
+  return router;
 }
 
-declare module '@tanstack/react-router' {
+declare module "@tanstack/react-router" {
   interface Register {
-    router: ReturnType<typeof getRouter>
+    router: ReturnType<typeof getRouter>;
   }
 }

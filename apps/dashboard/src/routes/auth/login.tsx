@@ -7,8 +7,7 @@ export const Route = createFileRoute("/auth/login")({
     handlers: {
       GET: async () => {
         try {
-          const authorizationURL =
-            await createAuthorizationRequestURL();
+          const authorizationURL = await createAuthorizationRequestURL();
 
           return new Response(null, {
             status: 302,
@@ -24,15 +23,12 @@ export const Route = createFileRoute("/auth/login")({
             error instanceof Error ? error.name : "unknown",
           );
 
-          return new Response(
-            "Não foi possível iniciar a autenticação.",
-            {
-              status: 503,
-              headers: {
-                "Cache-Control": "no-store",
-              },
+          return new Response("Não foi possível iniciar a autenticação.", {
+            status: 503,
+            headers: {
+              "Cache-Control": "no-store",
             },
-          );
+          });
         }
       },
     },

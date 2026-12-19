@@ -1,5 +1,5 @@
-import type { OpusAudioFrame } from '../audio/audio-types.js';
-import type { Unsubscribe } from './unsubscribe.js';
+import type { OpusAudioFrame } from "../audio/audio-types.js";
+import type { Unsubscribe } from "./unsubscribe.js";
 
 /** Platform port for LinkPTT binary Opus frames. */
 export interface AudioTransport {

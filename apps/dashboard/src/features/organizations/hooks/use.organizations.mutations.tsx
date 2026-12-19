@@ -1,9 +1,6 @@
-import {
-  useMutation,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { KEYS } from '#/core/keys'
+import { KEYS } from "#/core/keys";
 
 import {
   addOrganizationMember,
@@ -14,25 +11,25 @@ import {
   setOrganizationMemberStatus,
   suspendOrganization,
   transferOrganizationOwnership,
-} from '#/lib/api/linkptt.functions'
+} from "#/lib/api/linkptt.functions";
 
 import type {
   AssignableOrganizationRole,
   OrganizationMemberStatus,
-} from '#/lib/api/linkptt.types'
+} from "#/lib/api/linkptt.types";
 
 function useInvalidateOrganizations() {
-  const queryClient = useQueryClient()
+  const queryClient = useQueryClient();
 
   return async () => {
     await queryClient.invalidateQueries({
       queryKey: KEYS.organizations.all,
-    })
-  }
+    });
+  };
 }
 
 export function useCreateOrganizationMutation() {
-  const invalidate = useInvalidateOrganizations()
+  const invalidate = useInvalidateOrganizations();
 
   return useMutation({
     mutationFn: (input: { name: string }) =>
@@ -41,94 +38,88 @@ export function useCreateOrganizationMutation() {
       }),
 
     onSuccess: invalidate,
-  })
+  });
 }
 
 export function useAddOrganizationMemberMutation() {
-  const invalidate = useInvalidateOrganizations()
+  const invalidate = useInvalidateOrganizations();
 
   return useMutation({
     mutationFn: (input: {
-      organizationId: string
-      userId: string
-      role: AssignableOrganizationRole
+      organizationId: string;
+      userId: string;
+      role: AssignableOrganizationRole;
     }) =>
       addOrganizationMember({
         data: input,
       }),
 
     onSuccess: invalidate,
-  })
+  });
 }
 
 export function useChangeOrganizationMemberRoleMutation() {
-  const invalidate = useInvalidateOrganizations()
+  const invalidate = useInvalidateOrganizations();
 
   return useMutation({
     mutationFn: (input: {
-      organizationId: string
-      userId: string
-      role: AssignableOrganizationRole
+      organizationId: string;
+      userId: string;
+      role: AssignableOrganizationRole;
     }) =>
       changeOrganizationMemberRole({
         data: input,
       }),
 
     onSuccess: invalidate,
-  })
+  });
 }
 
 export function useSetOrganizationMemberStatusMutation() {
-  const invalidate = useInvalidateOrganizations()
+  const invalidate = useInvalidateOrganizations();
 
   return useMutation({
     mutationFn: (input: {
-      organizationId: string
-      userId: string
-      status: OrganizationMemberStatus
+      organizationId: string;
+      userId: string;
+      status: OrganizationMemberStatus;
     }) =>
       setOrganizationMemberStatus({
         data: input,
       }),
 
     onSuccess: invalidate,
-  })
+  });
 }
 
 export function useRemoveOrganizationMemberMutation() {
-  const invalidate = useInvalidateOrganizations()
+  const invalidate = useInvalidateOrganizations();
 
   return useMutation({
-    mutationFn: (input: {
-      organizationId: string
-      userId: string
-    }) =>
+    mutationFn: (input: { organizationId: string; userId: string }) =>
       removeOrganizationMember({
         data: input,
       }),
 
     onSuccess: invalidate,
-  })
+  });
 }
 
 export function useTransferOrganizationOwnershipMutation() {
-  const invalidate = useInvalidateOrganizations()
+  const invalidate = useInvalidateOrganizations();
 
   return useMutation({
-    mutationFn: (input: {
-      organizationId: string
-      newOwnerUserId: string
-    }) =>
+    mutationFn: (input: { organizationId: string; newOwnerUserId: string }) =>
       transferOrganizationOwnership({
         data: input,
       }),
 
     onSuccess: invalidate,
-  })
+  });
 }
 
 export function useSuspendOrganizationMutation() {
-  const invalidate = useInvalidateOrganizations()
+  const invalidate = useInvalidateOrganizations();
 
   return useMutation({
     mutationFn: (input: { organizationId: string }) =>
@@ -137,11 +128,11 @@ export function useSuspendOrganizationMutation() {
       }),
 
     onSuccess: invalidate,
-  })
+  });
 }
 
 export function useReactivateOrganizationMutation() {
-  const invalidate = useInvalidateOrganizations()
+  const invalidate = useInvalidateOrganizations();
 
   return useMutation({
     mutationFn: (input: { organizationId: string }) =>
@@ -150,5 +141,5 @@ export function useReactivateOrganizationMutation() {
       }),
 
     onSuccess: invalidate,
-  })
+  });
 }

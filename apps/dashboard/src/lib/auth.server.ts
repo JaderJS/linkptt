@@ -1,10 +1,17 @@
 import { env } from "#/env";
-import { authorizationCodeGrant, buildAuthorizationUrl, calculatePKCECodeChallenge, ClientSecretBasic, discovery, randomNonce, randomPKCECodeVerifier, randomState, refreshTokenGrant } from "openid-client"
-import { getIronSession } from "iron-session";
 import {
-  getCookie,
-  setCookie,
-} from "@tanstack/react-start/server";
+  authorizationCodeGrant,
+  buildAuthorizationUrl,
+  calculatePKCECodeChallenge,
+  ClientSecretBasic,
+  discovery,
+  randomNonce,
+  randomPKCECodeVerifier,
+  randomState,
+  refreshTokenGrant,
+} from "openid-client";
+import { getIronSession } from "iron-session";
+import { getCookie, setCookie } from "@tanstack/react-start/server";
 
 const TRANSACTION_TTL_SECONDS = 10 * 60;
 const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60;
@@ -46,21 +53,19 @@ type IdentityConfig = {
 };
 
 const getIdentityConfig = (): IdentityConfig => {
-  const issuerURL = new URL(env.LINKPTT_IDENTITY_ISSUER)
-  const resourceURL = new URL(env.LINKPTT_IDENTITY_RESOURCE)
-  const redirectURL = new URL(env.LINKPTT_IDENTITY_REDIRECT_URI)
+  const issuerURL = new URL(env.LINKPTT_IDENTITY_ISSUER);
+  const resourceURL = new URL(env.LINKPTT_IDENTITY_RESOURCE);
+  const redirectURL = new URL(env.LINKPTT_IDENTITY_REDIRECT_URI);
 
   if (
     env.NODE_ENV === "PRODUCTION" &&
-    (
-      issuerURL.protocol !== "https:" ||
+    (issuerURL.protocol !== "https:" ||
       resourceURL.protocol !== "https:" ||
-      redirectURL.protocol !== "https:"
-    )
+      redirectURL.protocol !== "https:")
   ) {
     throw new Error(
       "Identity, resource and redirect URI must use HTTPS in production",
-    )
+    );
   }
 
   if (
@@ -79,15 +84,15 @@ const getIdentityConfig = (): IdentityConfig => {
     clientSecret: env.LINKPTT_IDENTITY_CLIENT_SECRET,
     issuer: env.LINKPTT_IDENTITY_ISSUER,
     resource: env.LINKPTT_IDENTITY_RESOURCE,
-    redirectURI: env.LINKPTT_IDENTITY_REDIRECT_URI
-  }
-}
+    redirectURI: env.LINKPTT_IDENTITY_REDIRECT_URI,
+  };
+};
 
-let configPromise: | ReturnType<typeof discovery> | undefined
+let configPromise: ReturnType<typeof discovery> | undefined;
 
 async function getOIDCConfig() {
   if (!configPromise) {
-    const identity = getIdentityConfig()
+    const identity = getIdentityConfig();
 
     configPromise = discovery(
       new URL(identity.issuer),
@@ -100,20 +105,20 @@ async function getOIDCConfig() {
       ClientSecretBasic(identity.clientSecret),
     ).catch((error) => {
       configPromise = undefined;
-      throw error
-    })
+      throw error;
+    });
   }
-  return configPromise
+  return configPromise;
 }
 
 function getCookieName(name: string): string {
-  const prefix = env.NODE_ENV === "PRODUCTION" ? "__Host-" : ""
-  return `${prefix}linkptt-${name}`
+  const prefix = env.NODE_ENV === "PRODUCTION" ? "__Host-" : "";
+  return `${prefix}linkptt-${name}`;
 }
 
 function getSessionPassword(): string {
-  const password = env.LINKPTT_SESSION_ENCRYPTION_KEY
-  return password
+  const password = env.LINKPTT_SESSION_ENCRYPTION_KEY;
+  return password;
 }
 
 function getSessionCookieOptions() {
@@ -161,10 +166,7 @@ async function getDashboardSession() {
       cookieOptions: getSessionCookieOptions(),
       onUnsealError: (reason) => {
         if (reason !== "expired") {
-          console.warn(
-            "[LinkPTT Auth] Session cookie rejected:",
-            reason,
-          );
+          console.warn("[LinkPTT Auth] Session cookie rejected:", reason);
         }
       },
     },
@@ -196,8 +198,7 @@ export async function createAuthorizationRequestURL(): Promise<string> {
   const nonce = randomNonce();
   const codeVerifier = randomPKCECodeVerifier();
 
-  const codeChallenge =
-    await calculatePKCECodeChallenge(codeVerifier);
+  const codeChallenge = await calculatePKCECodeChallenge(codeVerifier);
 
   transaction.state = state;
   transaction.nonce = nonce;
@@ -205,19 +206,16 @@ export async function createAuthorizationRequestURL(): Promise<string> {
 
   await transaction.save();
 
-  const authorizationURL = buildAuthorizationUrl(
-    configuration,
-    {
-      redirect_uri: identity.redirectURI,
-      response_type: "code",
-      scope: REQUIRED_SCOPES,
-      resource: identity.resource,
-      state,
-      nonce,
-      code_challenge: codeChallenge,
-      code_challenge_method: "S256",
-    },
-  );
+  const authorizationURL = buildAuthorizationUrl(configuration, {
+    redirect_uri: identity.redirectURI,
+    response_type: "code",
+    scope: REQUIRED_SCOPES,
+    resource: identity.resource,
+    state,
+    nonce,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
+  });
 
   return authorizationURL.href;
 }
@@ -263,16 +261,12 @@ export async function completeAuthorizationResponse(
   // canônico que foi registrado no Identity.
   expectedRedirect.search = incomingURL.search;
 
-  const tokens = await authorizationCodeGrant(
-    configuration,
-    expectedRedirect,
-    {
-      pkceCodeVerifier: codeVerifier,
-      expectedState: state,
-      expectedNonce: nonce,
-      idTokenExpected: true,
-    },
-  );
+  const tokens = await authorizationCodeGrant(configuration, expectedRedirect, {
+    pkceCodeVerifier: codeVerifier,
+    expectedState: state,
+    expectedNonce: nonce,
+    idTokenExpected: true,
+  });
 
   const claims = tokens.claims();
 
@@ -291,12 +285,8 @@ export async function completeAuthorizationResponse(
 
   const user: DashboardUser = {
     sub: claims.sub,
-    ...(typeof claims.name === "string"
-      ? { name: claims.name }
-      : {}),
-    ...(typeof claims.email === "string"
-      ? { email: claims.email }
-      : {}),
+    ...(typeof claims.name === "string" ? { name: claims.name } : {}),
+    ...(typeof claims.email === "string" ? { email: claims.email } : {}),
   };
 
   const session = await getDashboardSession();
@@ -304,8 +294,7 @@ export async function completeAuthorizationResponse(
   session.user = user;
   session.accessToken = tokens.access_token;
   session.refreshToken = tokens.refresh_token;
-  session.accessTokenExpiresAt =
-    Date.now() + tokens.expires_in * 1000;
+  session.accessTokenExpiresAt = Date.now() + tokens.expires_in * 1000;
 
   await session.save();
 
@@ -332,8 +321,7 @@ export async function getDashboardAuthContext(): Promise<{
   }
 
   const expiresSoon =
-    session.accessTokenExpiresAt <=
-    Date.now() + ACCESS_TOKEN_REFRESH_WINDOW_MS;
+    session.accessTokenExpiresAt <= Date.now() + ACCESS_TOKEN_REFRESH_WINDOW_MS;
 
   if (expiresSoon) {
     const identity = getIdentityConfig();
@@ -362,8 +350,7 @@ export async function getDashboardAuthContext(): Promise<{
       session.refreshToken = refreshed.refresh_token;
     }
 
-    session.accessTokenExpiresAt =
-      Date.now() + refreshed.expires_in * 1000;
+    session.accessTokenExpiresAt = Date.now() + refreshed.expires_in * 1000;
 
     await session.save();
   }

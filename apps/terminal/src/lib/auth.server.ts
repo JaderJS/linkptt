@@ -1,5 +1,4 @@
-
-import { env } from '#/env'
+import { env } from "#/env";
 
 import {
   authorizationCodeGrant,
@@ -11,68 +10,65 @@ import {
   randomPKCECodeVerifier,
   randomState,
   refreshTokenGrant,
-} from 'openid-client'
+} from "openid-client";
 
-import { getIronSession } from 'iron-session'
+import { getIronSession } from "iron-session";
 
-import {
-  getCookie,
-  setCookie,
-} from '@tanstack/react-start/server'
+import { getCookie, setCookie } from "@tanstack/react-start/server";
 
-const TRANSACTION_TTL_SECONDS = 10 * 60
-const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60
-const ACCESS_TOKEN_REFRESH_WINDOW_MS = 60_000
+const TRANSACTION_TTL_SECONDS = 10 * 60;
+const SESSION_TTL_SECONDS = 14 * 24 * 60 * 60;
+const ACCESS_TOKEN_REFRESH_WINDOW_MS = 60_000;
 
 const REQUIRED_SCOPES = [
-  'openid',
-  'profile',
-  'email',
-  'offline_access',
-  'linkptt:access',
-].join(' ')
+  "openid",
+  "profile",
+  "email",
+  "offline_access",
+  "linkptt:access",
+].join(" ");
 
 export type TerminalUser = {
-  sub: string
-  name?: string
-  email?: string
-}
+  sub: string;
+  name?: string;
+  email?: string;
+};
 
 type OAuthTransaction = {
-  state?: string
-  nonce?: string
-  codeVerifier?: string
-}
+  state?: string;
+  nonce?: string;
+  codeVerifier?: string;
+};
 
 type TerminalSession = {
-  user?: TerminalUser
-  accessToken?: string
-  refreshToken?: string
-  accessTokenExpiresAt?: number
-}
+  user?: TerminalUser;
+  accessToken?: string;
+  refreshToken?: string;
+  accessTokenExpiresAt?: number;
+};
 
 type IdentityConfig = {
-  issuer: string
-  resource: string
-  clientId: string
-  clientSecret: string
-  redirectURI: string
-}
+  issuer: string;
+  resource: string;
+  clientId: string;
+  clientSecret: string;
+  redirectURI: string;
+};
 
 function getIdentityConfig(): IdentityConfig {
-  const issuerURL = new URL(env.LINKPTT_IDENTITY_ISSUER)
-  const resourceURL = new URL(env.LINKPTT_IDENTITY_RESOURCE)
-  const redirectURL = new URL(env.LINKPTT_IDENTITY_REDIRECT_URI)
+  const issuerURL = new URL(env.LINKPTT_IDENTITY_ISSUER);
+  const resourceURL = new URL(env.LINKPTT_IDENTITY_RESOURCE);
+  const redirectURL = new URL(env.LINKPTT_IDENTITY_REDIRECT_URI);
 
-  if (env.NODE_ENV === 'production') {
+  if (env.NODE_ENV === "production") {
     if (
-      issuerURL.protocol !== 'https:' ||
-      resourceURL.protocol !== 'https:' ||
-      redirectURL.protocol !== 'https:'
+      issuerURL.protocol !== "https:" ||
+      resourceURL.protocol !== "https:" ||
+      redirectURL.protocol !== "https:"
     ) {
       throw new Error(
-        'Identity, resource and redirect URI must use HTTPS in production.',
-      )
+        "Identity, resource and redirect URI must use HTTPS in production.",
+      );
     }
   }
 
@@ -84,7 +80,7 @@ function getIdentityConfig(): IdentityConfig {
     redirectURL.search ||
     redirectURL.hash
   ) {
-    throw new Error('Invalid OAuth URL configuration.')
+    throw new Error("Invalid OAuth URL configuration.");
   }
 
   return {
@@ -93,52 +89,50 @@ function getIdentityConfig(): IdentityConfig {
     clientId: env.LINKPTT_IDENTITY_CLIENT_ID,
     clientSecret: env.LINKPTT_IDENTITY_CLIENT_SECRET,
     redirectURI: env.LINKPTT_IDENTITY_REDIRECT_URI,
-  }
+  };
 }
 
-let configPromise:
-  | ReturnType<typeof discovery>
-  | undefined
+let configPromise: ReturnType<typeof discovery> | undefined;
 
 async function getOIDCConfig() {
   if (!configPromise) {
-    const identity = getIdentityConfig()
+    const identity = getIdentityConfig();
 
     configPromise = discovery(
       new URL(identity.issuer),
       identity.clientId,
       {
         redirect_uris: [identity.redirectURI],
-        response_types: ['code'],
-        token_endpoint_auth_method: 'client_secret_basic',
+        response_types: ["code"],
+        token_endpoint_auth_method: "client_secret_basic",
       },
       ClientSecretBasic(identity.clientSecret),
     ).catch((error) => {
-      configPromise = undefined
-      throw error
-    })
+      configPromise = undefined;
+      throw error;
+    });
   }
 
-  return configPromise
+  return configPromise;
 }
 
 function getCookieName(name: string): string {
-  const prefix = env.NODE_ENV === 'production' ? '__Host-' : ''
+  const prefix = env.NODE_ENV === "production" ? "__Host-" : "";
 
-  return `${prefix}linkptt-terminal-${name}`
+  return `${prefix}linkptt-terminal-${name}`;
 }
 
 function getSessionCookieOptions() {
   return {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
-    sameSite: 'lax' as const,
-    path: '/',
-  }
+    secure: env.NODE_ENV === "production",
+    sameSite: "lax" as const,
+    path: "/",
+  };
 }
 
 function getSessionPassword(): string {
-  return env.LINKPTT_SESSION_ENCRYPTION_KEY
+  return env.LINKPTT_SESSION_ENCRYPTION_KEY;
 }
 
 async function getOAuthTransactionSession() {
@@ -148,12 +142,12 @@ async function getOAuthTransactionSession() {
       write: setCookie,
     },
     {
-      cookieName: getCookieName('oauth-txn'),
+      cookieName: getCookieName("oauth-txn"),
       password: getSessionPassword(),
       ttl: TRANSACTION_TTL_SECONDS,
       cookieOptions: getSessionCookieOptions(),
     },
-  )
+  );
 }
 
 async function getTerminalSession() {
@@ -163,12 +157,12 @@ async function getTerminalSession() {
       write: setCookie,
     },
     {
-      cookieName: getCookieName('session'),
+      cookieName: getCookieName("session"),
       password: getSessionPassword(),
       ttl: SESSION_TTL_SECONDS,
       cookieOptions: getSessionCookieOptions(),
     },
-  )
+  );
 }
 
 /**
@@ -176,52 +170,48 @@ async function getTerminalSession() {
  * Os tokens nunca são enviados ao navegador.
  */
 export async function getTerminalUser(): Promise<TerminalUser | null> {
-  const session = await getTerminalSession()
+  const session = await getTerminalSession();
 
   if (!session.user?.sub) {
-    return null
+    return null;
   }
 
-  return session.user
+  return session.user;
 }
 
 /**
  * Inicia Authorization Code Flow + PKCE S256.
  */
 export async function createAuthorizationRequestURL(): Promise<string> {
-  const identity = getIdentityConfig()
-  const configuration = await getOIDCConfig()
+  const identity = getIdentityConfig();
+  const configuration = await getOIDCConfig();
 
-  const transaction = await getOAuthTransactionSession()
+  const transaction = await getOAuthTransactionSession();
 
-  const state = randomState()
-  const nonce = randomNonce()
-  const codeVerifier = randomPKCECodeVerifier()
+  const state = randomState();
+  const nonce = randomNonce();
+  const codeVerifier = randomPKCECodeVerifier();
 
-  const codeChallenge =
-    await calculatePKCECodeChallenge(codeVerifier)
+  const codeChallenge = await calculatePKCECodeChallenge(codeVerifier);
 
-  transaction.state = state
-  transaction.nonce = nonce
-  transaction.codeVerifier = codeVerifier
+  transaction.state = state;
+  transaction.nonce = nonce;
+  transaction.codeVerifier = codeVerifier;
 
-  await transaction.save()
+  await transaction.save();
 
-  const authorizationURL = buildAuthorizationUrl(
-    configuration,
-    {
-      redirect_uri: identity.redirectURI,
-      response_type: 'code',
-      scope: REQUIRED_SCOPES,
-      resource: identity.resource,
-      state,
-      nonce,
-      code_challenge: codeChallenge,
-      code_challenge_method: 'S256',
-    },
-  )
+  const authorizationURL = buildAuthorizationUrl(configuration, {
+    redirect_uri: identity.redirectURI,
+    response_type: "code",
+    scope: REQUIRED_SCOPES,
+    resource: identity.resource,
+    state,
+    nonce,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
+  });
 
-  return authorizationURL.href
+  return authorizationURL.href;
 }
 
 /**
@@ -230,58 +220,50 @@ export async function createAuthorizationRequestURL(): Promise<string> {
 export async function completeAuthorizationResponse(
   incomingURL: URL,
 ): Promise<TerminalUser> {
-  const identity = getIdentityConfig()
-  const configuration = await getOIDCConfig()
+  const identity = getIdentityConfig();
+  const configuration = await getOIDCConfig();
 
-  const transaction = await getOAuthTransactionSession()
+  const transaction = await getOAuthTransactionSession();
 
-  const state = transaction.state
-  const nonce = transaction.nonce
-  const codeVerifier = transaction.codeVerifier
+  const state = transaction.state;
+  const nonce = transaction.nonce;
+  const codeVerifier = transaction.codeVerifier;
 
   // Transação OAuth de uso único.
   if (!state || !nonce || !codeVerifier) {
-    await transaction.destroy()
+    await transaction.destroy();
 
-    throw new Error('OAuth transaction is missing or expired.')
+    throw new Error("OAuth transaction is missing or expired.");
   }
 
-  await transaction.destroy()
+  await transaction.destroy();
 
-  const expectedRedirect = new URL(identity.redirectURI)
+  const expectedRedirect = new URL(identity.redirectURI);
 
   if (
     incomingURL.origin !== expectedRedirect.origin ||
     incomingURL.pathname !== expectedRedirect.pathname
   ) {
-    throw new Error('Unexpected OAuth callback URL.')
+    throw new Error("Unexpected OAuth callback URL.");
   }
 
-  if (incomingURL.searchParams.has('error')) {
-    throw new Error('Identity authorization was not completed.')
+  if (incomingURL.searchParams.has("error")) {
+    throw new Error("Identity authorization was not completed.");
   }
 
-  expectedRedirect.search = incomingURL.search
+  expectedRedirect.search = incomingURL.search;
 
-  const tokens = await authorizationCodeGrant(
-    configuration,
-    expectedRedirect,
-    {
-      pkceCodeVerifier: codeVerifier,
-      expectedState: state,
-      expectedNonce: nonce,
-      idTokenExpected: true,
-    },
-  )
+  const tokens = await authorizationCodeGrant(configuration, expectedRedirect, {
+    pkceCodeVerifier: codeVerifier,
+    expectedState: state,
+    expectedNonce: nonce,
+    idTokenExpected: true,
+  });
 
-  const claims = tokens.claims()
+  const claims = tokens.claims();
 
-  if (
-    !claims ||
-    typeof claims.sub !== 'string' ||
-    !claims.sub
-  ) {
-    throw new Error('Identity returned an invalid ID Token.')
+  if (!claims || typeof claims.sub !== "string" || !claims.sub) {
+    throw new Error("Identity returned an invalid ID Token.");
   }
 
   if (
@@ -290,30 +272,25 @@ export async function completeAuthorizationResponse(
     !Number.isFinite(tokens.expires_in) ||
     !tokens.expires_in
   ) {
-    throw new Error('Identity returned an incomplete token response.')
+    throw new Error("Identity returned an incomplete token response.");
   }
 
   const user: TerminalUser = {
     sub: claims.sub,
-    ...(typeof claims.name === 'string'
-      ? { name: claims.name }
-      : {}),
-    ...(typeof claims.email === 'string'
-      ? { email: claims.email }
-      : {}),
-  }
+    ...(typeof claims.name === "string" ? { name: claims.name } : {}),
+    ...(typeof claims.email === "string" ? { email: claims.email } : {}),
+  };
 
-  const session = await getTerminalSession()
+  const session = await getTerminalSession();
 
-  session.user = user
-  session.accessToken = tokens.access_token
-  session.refreshToken = tokens.refresh_token
-  session.accessTokenExpiresAt =
-    Date.now() + tokens.expires_in * 1000
+  session.user = user;
+  session.accessToken = tokens.access_token;
+  session.refreshToken = tokens.refresh_token;
+  session.accessTokenExpiresAt = Date.now() + tokens.expires_in * 1000;
 
-  await session.save()
+  await session.save();
 
-  return user
+  return user;
 }
 
 /**
@@ -321,10 +298,10 @@ export async function completeAuthorizationResponse(
  * Atualiza automaticamente o token quando estiver próximo da expiração.
  */
 export async function getTerminalAuthContext(): Promise<{
-  user: TerminalUser
-  accessToken: string
+  user: TerminalUser;
+  accessToken: string;
 } | null> {
-  const session = await getTerminalSession()
+  const session = await getTerminalSession();
 
   if (
     !session.user?.sub ||
@@ -332,16 +309,15 @@ export async function getTerminalAuthContext(): Promise<{
     !session.refreshToken ||
     !session.accessTokenExpiresAt
   ) {
-    return null
+    return null;
   }
 
   const expiresSoon =
-    session.accessTokenExpiresAt <=
-    Date.now() + ACCESS_TOKEN_REFRESH_WINDOW_MS
+    session.accessTokenExpiresAt <= Date.now() + ACCESS_TOKEN_REFRESH_WINDOW_MS;
 
   if (expiresSoon) {
-    const identity = getIdentityConfig()
-    const configuration = await getOIDCConfig()
+    const identity = getIdentityConfig();
+    const configuration = await getOIDCConfig();
 
     const refreshed = await refreshTokenGrant(
       configuration,
@@ -349,41 +325,40 @@ export async function getTerminalAuthContext(): Promise<{
       {
         resource: identity.resource,
       },
-    )
+    );
 
     if (
       !refreshed.access_token ||
       !Number.isFinite(refreshed.expires_in) ||
       !refreshed.expires_in
     ) {
-      throw new Error('Identity returned an invalid refresh response.')
+      throw new Error("Identity returned an invalid refresh response.");
     }
 
-    session.accessToken = refreshed.access_token
+    session.accessToken = refreshed.access_token;
 
     if (refreshed.refresh_token) {
-      session.refreshToken = refreshed.refresh_token
+      session.refreshToken = refreshed.refresh_token;
     }
 
-    session.accessTokenExpiresAt =
-      Date.now() + refreshed.expires_in * 1000
+    session.accessTokenExpiresAt = Date.now() + refreshed.expires_in * 1000;
 
-    await session.save()
+    await session.save();
   }
 
   return {
     user: session.user,
     accessToken: session.accessToken,
-  }
+  };
 }
 
 /**
  * Encerra a sessão local do terminal.
  */
 export async function destroyTerminalSession(): Promise<void> {
-  const session = await getTerminalSession()
-  const transaction = await getOAuthTransactionSession()
+  const session = await getTerminalSession();
+  const transaction = await getOAuthTransactionSession();
 
-  await session.destroy()
-  await transaction.destroy()
+  await session.destroy();
+  await transaction.destroy();
 }

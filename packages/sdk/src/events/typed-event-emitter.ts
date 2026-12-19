@@ -1,11 +1,14 @@
-import type { Unsubscribe } from '../ports/unsubscribe.js';
+import type { Unsubscribe } from "../ports/unsubscribe.js";
 
 export type EventListener<TPayload> = (payload: TPayload) => void;
 export type ListenerErrorHandler = (error: unknown, event: PropertyKey) => void;
 
 /** Framework-independent, typed event emitter. */
 export class TypedEventEmitter<TEvents extends object> {
-  private readonly listeners = new Map<keyof TEvents, Set<EventListener<unknown>>>();
+  private readonly listeners = new Map<
+    keyof TEvents,
+    Set<EventListener<unknown>>
+  >();
 
   constructor(private readonly onListenerError?: ListenerErrorHandler) {}
 

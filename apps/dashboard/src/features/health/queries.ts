@@ -1,7 +1,7 @@
-import { queryOptions, useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
-import { getHealth } from '@/lib/api/linkptt.functions'
-import { KEYS } from '#/core/keys'
+import { getHealth } from "@/lib/api/linkptt.functions";
+import { KEYS } from "#/core/keys";
 
 export const healthQueryOptions = queryOptions({
   queryKey: KEYS.health,
@@ -10,8 +10,8 @@ export const healthQueryOptions = queryOptions({
   refetchInterval: 15_000,
   refetchIntervalInBackground: false,
   retry: false,
-})
+});
 
 export function useHealthQuery() {
-  return useQuery(healthQueryOptions)
+  return useQuery(healthQueryOptions);
 }

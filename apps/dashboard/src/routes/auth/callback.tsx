@@ -7,9 +7,7 @@ export const Route = createFileRoute("/auth/callback")({
     handlers: {
       GET: async ({ request }) => {
         try {
-          await completeAuthorizationResponse(
-            new URL(request.url),
-          );
+          await completeAuthorizationResponse(new URL(request.url));
 
           return new Response(null, {
             status: 303,
