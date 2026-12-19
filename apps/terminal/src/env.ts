@@ -13,7 +13,7 @@ const env = z
     LINKPTT_IDENTITY_CLIENT_SECRET: z.string().min(1),
     LINKPTT_SESSION_ENCRYPTION_KEY: z.string().min(32),
 
-    LINKPTT_IDENTITY_REDIRECT_URI: z.url(),
+    LINKPTT_TERMINAL_IDENTITY_REDIRECT_URI: z.url(),
   })
   .parse(process.env);
 
