@@ -58,7 +58,7 @@ type IdentityConfig = {
 function getIdentityConfig(): IdentityConfig {
   const issuerURL = new URL(env.LINKPTT_IDENTITY_ISSUER);
   const resourceURL = new URL(env.LINKPTT_IDENTITY_RESOURCE);
-  const redirectURL = new URL(env.LINKPTT_IDENTITY_REDIRECT_URI);
+  const redirectURL = new URL(env.LINKPTT_TERMINAL_IDENTITY_REDIRECT_URI);
 
   if (env.NODE_ENV === "PRODUCTION") {
     if (
@@ -88,7 +88,7 @@ function getIdentityConfig(): IdentityConfig {
     resource: env.LINKPTT_IDENTITY_RESOURCE,
     clientId: env.LINKPTT_IDENTITY_CLIENT_ID,
     clientSecret: env.LINKPTT_IDENTITY_CLIENT_SECRET,
-    redirectURI: env.LINKPTT_IDENTITY_REDIRECT_URI,
+    redirectURI: env.LINKPTT_TERMINAL_IDENTITY_REDIRECT_URI,
   };
 }
 
