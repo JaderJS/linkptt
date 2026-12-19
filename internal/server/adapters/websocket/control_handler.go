@@ -281,6 +281,14 @@ func (h *ControlHandler) Serve(
 
 			if err != nil {
 				switch {
+				case protocol.ControlTypeRoomAccessList:
+					err = h.handleRoomAccessList(
+						ctx,
+						connection,
+						controlMessage,
+						&state,
+					)
+
 				case errors.Is(err, ErrAudioNotAuthorized):
 					h.finishRecording(
 						sessionCtx,
@@ -434,6 +442,62 @@ func (h *ControlHandler) rollbackRoomJoin(
 	if err == nil {
 		_ = h.publishEvents(ctx, result.Events)
 	}
+}
+
+func (h *ControlHandler) handleRoomAccessList(
+	ctx context.Context,
+	connection *Connection,
+	message protocol.ControlMessage,
+	state *sessionState,
+) error {
+	var request protocol.RoomAccessListRequest
+
+	if err := message.DecodePayload(&request); err != nil {
+		return h.writeError(
+			ctx,
+			connection,
+			message.RequestID,
+			"invalid_payload",
+			"Invalid room access list request",
+		)
+	}
+
+	if state == nil {
+		return h.writeError(
+			ctx,
+			connection,
+			message.RequestID,
+			"internal_error",
+			"Session state is unavailable",
+		)
+	}
+
+	// Esta operação exige uma identidade cujo acesso
+	// às salas esteja explicitamente delimitado.
+	if !state.identity.RoomAccessRestricted {
+		return h.writeError(
+			ctx,
+			connection,
+			message.RequestID,
+			"room_access_scope_unavailable",
+			"Credential does not provide a restricted room list",
+		)
+	}
+
+	roomIDs := append(
+		[]string{},
+		state.identity.AllowedRoomIDs...,
+	)
+
+	return h.writeControl(
+		ctx,
+		connection,
+		protocol.ControlTypeRoomAccessListed,
+		message.RequestID,
+		protocol.RoomAccessListed{
+			RoomIDs: roomIDs,
+		},
+	)
 }
 
 func (h *ControlHandler) handleJoin(

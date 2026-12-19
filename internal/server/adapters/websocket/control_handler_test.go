@@ -2130,3 +2130,140 @@ func TestAccessTokenRevocationClosesWebSocketAndCleansRoom(
 		t.Fatal("recording was finalized for an unexpected lease")
 	}
 }
+
+func TestControlHandlerReturnsCredentialRoomList(t *testing.T) {
+	sessionIdentity := application.Identity{
+		UserID: "user-test-001",
+		AllowedRoomIDs: []string{
+			"room-test-001",
+			"room-test-002",
+		},
+		RoomAccessRestricted: true,
+	}
+
+	client, repository, _, _, _ :=
+		newControlTestClientWithIdentity(
+			t,
+			sessionIdentity,
+		)
+
+	// Cria também a segunda sala para que ambas existam
+	// no repositório utilizado pelo teste.
+	secondRoom, err := domain.NewRoom("room-test-002")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repository.Create(
+		context.Background(),
+		secondRoom,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomAccessList,
+		"request-room-list",
+		protocol.RoomAccessListRequest{},
+	)
+
+	response := readTestControl(t, ctx, client)
+
+	if response.Type != protocol.ControlTypeRoomAccessListed {
+		t.Fatalf(
+			"response type = %s, want %s",
+			response.Type,
+			protocol.ControlTypeRoomAccessListed,
+		)
+	}
+
+	if response.RequestID != "request-room-list" {
+		t.Fatalf(
+			"RequestID = %q, want %q",
+			response.RequestID,
+			"request-room-list",
+		)
+	}
+
+	var payload protocol.RoomAccessListed
+
+	if err := response.DecodePayload(&payload); err != nil {
+		t.Fatal(err)
+	}
+
+	expected := []string{
+		"room-test-001",
+		"room-test-002",
+	}
+
+	if len(payload.RoomIDs) != len(expected) {
+		t.Fatalf(
+			"RoomIDs = %v, want %v",
+			payload.RoomIDs,
+			expected,
+		)
+	}
+
+	for i := range expected {
+		if payload.RoomIDs[i] != expected[i] {
+			t.Fatalf(
+				"RoomIDs = %v, want %v",
+				payload.RoomIDs,
+				expected,
+			)
+		}
+	}
+}
+
+func TestControlHandlerRejectsRoomListWithoutRestrictedIdentity(
+	t *testing.T,
+) {
+	client, _, _, _, _ := newControlTestClient(t)
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	sendTestControl(
+		t,
+		ctx,
+		client,
+		protocol.ControlTypeRoomAccessList,
+		"request-room-list",
+		protocol.RoomAccessListRequest{},
+	)
+
+	response := readTestControl(t, ctx, client)
+
+	if response.Type != protocol.ControlTypeError {
+		t.Fatalf(
+			"response type = %s, want %s",
+			response.Type,
+			protocol.ControlTypeError,
+		)
+	}
+
+	var payload protocol.ErrorPayload
+
+	if err := response.DecodePayload(&payload); err != nil {
+		t.Fatal(err)
+	}
+
+	if payload.Code != "room_access_scope_unavailable" {
+		t.Fatalf(
+			"error code = %q, want room_access_scope_unavailable",
+			payload.Code,
+		)
+	}
+}

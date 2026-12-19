@@ -64,6 +64,12 @@ type RoomJoined struct {
 	Floor         *RoomJoinedFloor        `json:"floor"`
 }
 
+type RoomAccessListRequest struct{}
+
+type RoomAccessListed struct {
+	RoomIDs []string `json:"room_ids"`
+}
+
 type RoomLeaveRequest struct {
 	RoomID string `json:"room_id"`
 }
@@ -81,8 +87,6 @@ type RoomParticipantLeft struct {
 	RoomID        string `json:"room_id"`
 	ParticipantID string `json:"participant_id"`
 }
-
-type RoomAccessListRequest struct{}
 
 type RoomAccessListResponse struct {
 	RoomIDs []string `json:"room_ids"`
