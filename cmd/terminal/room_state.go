@@ -58,6 +58,57 @@ func newTerminalRoomRegistry() *terminalRoomRegistry {
 	}
 }
 
+// EnsureDesiredRooms registra as salas autorizadas pela credencial
+// como salas desejadas, ainda sem participação ativa no servidor.
+func (r *terminalRoomRegistry) EnsureDesiredRooms(
+	roomIDs []string,
+) error {
+	if r == nil {
+		return errInvalidTerminalRoom
+	}
+
+	if r.rooms == nil {
+		r.rooms = make(map[string]*terminalRoomState)
+	}
+
+	normalized := make([]string, 0, len(roomIDs))
+	seen := make(map[string]struct{}, len(roomIDs))
+
+	// Primeiro validamos toda a lista para evitar alterações parciais.
+	for _, roomID := range roomIDs {
+		if roomID == "" || strings.TrimSpace(roomID) != roomID {
+			return errInvalidTerminalRoom
+		}
+
+		if _, exists := seen[roomID]; exists {
+			continue
+		}
+
+		seen[roomID] = struct{}{}
+		normalized = append(normalized, roomID)
+	}
+
+	// A ordenação garante uma seleção inicial determinística.
+	sort.Strings(normalized)
+
+	for _, roomID := range normalized {
+		if _, exists := r.rooms[roomID]; exists {
+			continue
+		}
+
+		r.rooms[roomID] = &terminalRoomState{
+			roomID: roomID,
+		}
+
+		// Na inicialização, seleciona a primeira sala.
+		if r.activeRoomID == "" {
+			r.activeRoomID = roomID
+		}
+	}
+
+	return nil
+}
+
 // Add registra uma sala após a confirmação do servidor.
 func (r *terminalRoomRegistry) Add(
 	joined protocol.RoomJoined,

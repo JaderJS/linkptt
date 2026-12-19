@@ -228,7 +228,7 @@ func (s *Session) ListAuthorizedRooms(
 		return nil, err
 	}
 
-	payload, err := decodeResponse[protocol.RoomAccessListResponse](
+	payload, err := decodeResponse[protocol.RoomAccessListed](
 		response,
 	)
 	if err != nil {

@@ -342,3 +342,62 @@ func TestSessionReleaseFloor(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionListAuthorizedRooms(t *testing.T) {
+	expected := []string{
+		"room-a",
+		"room-b",
+	}
+
+	session := newOperationTestSession(t, func(
+		request protocol.ControlMessage,
+	) (protocol.ControlMessage, error) {
+		if request.Type != protocol.ControlTypeRoomAccessList {
+			t.Fatalf(
+				"request type = %s, want %s",
+				request.Type,
+				protocol.ControlTypeRoomAccessList,
+			)
+		}
+
+		return newOperationResponse(
+			request,
+			protocol.ControlTypeRoomAccessListed,
+			protocol.RoomAccessListed{
+				RoomIDs: expected,
+			},
+		)
+	})
+
+	roomIDs, err := session.ListAuthorizedRooms(
+		operationContext(t),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(roomIDs) != len(expected) {
+		t.Fatalf(
+			"room IDs = %v, want %v",
+			roomIDs,
+			expected,
+		)
+	}
+
+	for i := range expected {
+		if roomIDs[i] != expected[i] {
+			t.Fatalf(
+				"room IDs = %v, want %v",
+				roomIDs,
+				expected,
+			)
+		}
+	}
+
+	// A aplicação deve devolver uma cópia independente.
+	roomIDs[0] = "modified"
+
+	if expected[0] != "room-a" {
+		t.Fatal("returned room IDs must not modify the original payload")
+	}
+}

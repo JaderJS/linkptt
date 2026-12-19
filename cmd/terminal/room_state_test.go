@@ -269,3 +269,71 @@ func TestTerminalRoomRegistryResetAndRestoreConnection(t *testing.T) {
 		t.Fatal("restoring participants should preserve active room")
 	}
 }
+
+func TestTerminalRoomRegistryEnsureDesiredRooms(t *testing.T) {
+	registry := newTerminalRoomRegistry()
+
+	err := registry.EnsureDesiredRooms([]string{
+		"room-b",
+		"room-a",
+		"room-a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rooms := registry.List()
+
+	if len(rooms) != 2 {
+		t.Fatalf("rooms = %d, want 2", len(rooms))
+	}
+
+	if rooms[0].roomID != "room-a" ||
+		rooms[1].roomID != "room-b" {
+		t.Fatalf("unexpected room order: %+v", rooms)
+	}
+
+	for _, room := range rooms {
+		if room.participantID != "" {
+			t.Fatalf(
+				"room %s should be pending, participant ID = %s",
+				room.roomID,
+				room.participantID,
+			)
+		}
+	}
+
+	active, err := registry.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if active.roomID != "room-a" {
+		t.Fatalf(
+			"active room = %s, want room-a",
+			active.roomID,
+		)
+	}
+}
+
+func TestTerminalRoomRegistryEnsureDesiredRoomsRejectsInvalidID(
+	t *testing.T,
+) {
+	registry := newTerminalRoomRegistry()
+
+	err := registry.EnsureDesiredRooms([]string{
+		"room-a",
+		" ",
+	})
+
+	if !errors.Is(err, errInvalidTerminalRoom) {
+		t.Fatalf(
+			"error = %v, want errInvalidTerminalRoom",
+			err,
+		)
+	}
+
+	if len(registry.List()) != 0 {
+		t.Fatal("invalid input must not partially modify the registry")
+	}
+}

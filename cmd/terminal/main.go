@@ -362,6 +362,25 @@ func runConsole(
 					)
 				}(activeSession, observerDone)
 
+				// Primeiro descobrimos as salas autorizadas pela credencial.
+				if err := loadAuthorizedRooms(
+					consoleCtx,
+					activeSession,
+					state,
+				); err != nil {
+					fmt.Printf(
+						"\n[connection] could not load authorized rooms: %v\n",
+						err,
+					)
+
+					// Sem a lista de permissões não liberamos a sessão
+					// para utilização. O supervisor tentará reconectar.
+					_ = activeSession.Close()
+					retireActiveSession()
+
+					continue
+				}
+
 				// A conexão ainda não está disponível para os comandos.
 				// Primeiro reconstruímos as participações nas salas.
 				if err := restoreDesiredRooms(
@@ -426,6 +445,73 @@ func runConsole(
 			}
 		}
 	}
+}
+
+func loadAuthorizedRooms(
+	ctx context.Context,
+	session *application.Session,
+	state *terminalState,
+) error {
+	if ctx == nil {
+		return application.ErrInvalidContext
+	}
+
+	if session == nil ||
+		state == nil ||
+		state.roomRegistry == nil {
+		return application.ErrSessionClosed
+	}
+
+	commandCtx, cancel := context.WithTimeout(
+		ctx,
+		commandTimeout,
+	)
+
+	roomIDs, err := session.ListAuthorizedRooms(commandCtx)
+
+	cancel()
+
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		select {
+		case <-session.Done():
+			if sessionErr := session.Err(); sessionErr != nil {
+				return sessionErr
+			}
+
+			return application.ErrSessionClosed
+
+		default:
+		}
+
+		return fmt.Errorf(
+			"load authorized rooms from credential: %w",
+			err,
+		)
+	}
+
+	if len(roomIDs) == 0 {
+		return errors.New(
+			"credential does not authorize any rooms",
+		)
+	}
+
+	if err := state.roomRegistry.EnsureDesiredRooms(roomIDs); err != nil {
+		return fmt.Errorf(
+			"register authorized rooms: %w",
+			err,
+		)
+	}
+
+	fmt.Printf(
+		"\n[connection] credential authorizes %d room(s)\n",
+		len(roomIDs),
+	)
+
+	return nil
 }
 
 func restoreDesiredRooms(
