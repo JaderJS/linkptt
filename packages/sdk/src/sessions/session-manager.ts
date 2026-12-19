@@ -1,4 +1,4 @@
-import { LinkPTTClient, type RequestOptions } from '../client/linkptt-client.js';
+import type { LinkPTTClient, RequestOptions } from '../client/linkptt-client.js';
 import type { ConnectionSupervisor, ConnectionSupervisorSnapshot } from '../connection/connection-supervisor.js';
 import { ClientDisconnectedError, ClientNotConnectedError, LinkPTTError } from '../errors.js';
 import { TypedEventEmitter, type ListenerErrorHandler } from '../events/typed-event-emitter.js';
@@ -686,12 +686,12 @@ function parseRoomJoined(
     )
   }
 
-  const hasParticipants = Object.prototype.hasOwnProperty.call(
+  const hasParticipants = Object.hasOwn(
     payload,
     'participants',
   )
 
-  const hasFloor = Object.prototype.hasOwnProperty.call(
+  const hasFloor = Object.hasOwn(
     payload,
     'floor',
   )

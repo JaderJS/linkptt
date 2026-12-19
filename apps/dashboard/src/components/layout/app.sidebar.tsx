@@ -102,6 +102,7 @@ export function AppSidebar() {
                       isActive={isActive}
                       tooltip={item.title}
                     >
+                      {/** biome-ignore lint/correctness/noChildrenProp: <explanation> */}
                       <Icon children={undefined} />
                       <span>{item.title}</span>
                     </SidebarMenuButton>

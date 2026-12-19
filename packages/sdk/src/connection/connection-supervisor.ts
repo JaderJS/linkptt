@@ -301,7 +301,7 @@ function calculateBackoffDelay(
   failureIndex: number,
   options: Pick<NormalizedOptions, 'initialBackoffMs' | 'maxBackoffMs' | 'backoffMultiplier' | 'jitterRatio' | 'random'>,
 ): number {
-  const exponential = options.initialBackoffMs * Math.pow(options.backoffMultiplier, failureIndex);
+  const exponential = options.initialBackoffMs * options.backoffMultiplier ** failureIndex;
   const capped = Math.min(options.maxBackoffMs, exponential);
   const sample = options.random();
   if (!Number.isFinite(sample) || sample < 0 || sample > 1) {

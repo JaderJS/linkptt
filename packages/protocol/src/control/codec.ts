@@ -236,12 +236,12 @@ export function parseControlPayload<TType extends KnownControlMessageType>(
         'participant_id',
       ])
 
-      const hasParticipants = Object.prototype.hasOwnProperty.call(
+      const hasParticipants = Object.hasOwn(
         payload,
         'participants',
       )
 
-      const hasFloor = Object.prototype.hasOwnProperty.call(
+      const hasFloor = Object.hasOwn(
         payload,
         'floor',
       )
