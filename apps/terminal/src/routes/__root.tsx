@@ -1,8 +1,9 @@
 import { HeadContent, Scripts, createRootRoute } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { TanStackDevtools } from "@tanstack/react-devtools";
+import { redirect } from "@tanstack/react-router";
 
-import { LinkPTTProvider } from "#/lib/linkptt/linkptt.provider";
+import { getCurrentTerminalUser } from "#/lib/auth.functions";
 import appCss from "../styles.css?url";
 
 export const Route = createRootRoute({
@@ -26,6 +27,28 @@ export const Route = createRootRoute({
       },
     ],
   }),
+  beforeLoad: async ({ location }) => {
+    const isPublicRoute =
+      location.pathname === "/login" || location.pathname.startsWith("/auth/");
+
+    if (isPublicRoute) {
+      return { user: null };
+    }
+
+    const user = await getCurrentTerminalUser();
+
+    if (!user) {
+      throw redirect({
+        to: "/login",
+        search: {
+          error: undefined,
+          loggedOut: false,
+        },
+      });
+    }
+
+    return { user };
+  },
   shellComponent: RootDocument,
 });
 
@@ -36,7 +59,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <LinkPTTProvider>{children}</LinkPTTProvider>
+        {children}
         <TanStackDevtools
           config={{
             position: "bottom-right",

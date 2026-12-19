@@ -60,7 +60,7 @@ function getIdentityConfig(): IdentityConfig {
   const resourceURL = new URL(env.LINKPTT_IDENTITY_RESOURCE);
   const redirectURL = new URL(env.LINKPTT_IDENTITY_REDIRECT_URI);
 
-  if (env.NODE_ENV === "production") {
+  if (env.NODE_ENV === "PRODUCTION") {
     if (
       issuerURL.protocol !== "https:" ||
       resourceURL.protocol !== "https:" ||
@@ -117,7 +117,7 @@ async function getOIDCConfig() {
 }
 
 function getCookieName(name: string): string {
-  const prefix = env.NODE_ENV === "production" ? "__Host-" : "";
+  const prefix = env.NODE_ENV === "PRODUCTION" ? "__Host-" : "";
 
   return `${prefix}linkptt-terminal-${name}`;
 }
@@ -125,7 +125,7 @@ function getCookieName(name: string): string {
 function getSessionCookieOptions() {
   return {
     httpOnly: true,
-    secure: env.NODE_ENV === "production",
+    secure: env.NODE_ENV === "PRODUCTION",
     sameSite: "lax" as const,
     path: "/",
   };

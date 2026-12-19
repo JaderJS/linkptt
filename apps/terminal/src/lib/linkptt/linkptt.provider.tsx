@@ -76,13 +76,17 @@ const LinkPTTContext = createContext<LinkPTTContextValue | null>(null);
 
 interface LinkPTTProviderProps {
   children: ReactNode;
+  enabled?: boolean;
 }
 
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
 
-export function LinkPTTProvider({ children }: LinkPTTProviderProps) {
+export function LinkPTTProvider({
+  children,
+  enabled = true,
+}: LinkPTTProviderProps) {
   const [runtime, setRuntime] = useState<LinkPTTRuntime | null>(null);
   const [connection, setConnection] =
     useState<ConnectionSupervisorSnapshot>(initialConnection);
@@ -94,6 +98,7 @@ export function LinkPTTProvider({ children }: LinkPTTProviderProps) {
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     const endpoint = import.meta.env.VITE_LINKPTT_WS_URL?.trim();
 
     if (!endpoint) {
@@ -483,7 +488,7 @@ export function LinkPTTProvider({ children }: LinkPTTProviderProps) {
         console.error("Erro ao descartar LinkPTT SDK:", cause);
       });
     };
-  }, []);
+  }, [enabled]);
 
   const joinRoom = useCallback(
     async (roomId: string) => {

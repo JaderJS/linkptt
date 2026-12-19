@@ -19,12 +19,21 @@ import {
 
 import { useBrowserAudio } from "#/lib/linkptt/use.browser.audio";
 import { Button } from "@/components/ui/button";
-import { useLinkPTT } from "#/lib/linkptt/linkptt.provider";
+import { LinkPTTProvider, useLinkPTT } from "#/lib/linkptt/linkptt.provider";
 import { usePushToTalk } from "#/lib/linkptt/use.push.to.talk";
+import { useRouteContext } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/")({
-  component: TerminalPage,
+  component: TerminalRoute,
 });
+
+function TerminalRoute() {
+  return (
+    <LinkPTTProvider enabled={false}>
+      <TerminalPage />
+    </LinkPTTProvider>
+  );
+}
 
 const connectionLabels = {
   idle: "Aguardando inicialização",
@@ -81,6 +90,8 @@ const roomLabels = {
 } as const;
 
 function TerminalPage() {
+  const { user } = useRouteContext({ from: "__root__" });
+
   const browserAudio = useBrowserAudio();
 
   const ptt = usePushToTalk();
@@ -142,6 +153,23 @@ function TerminalPage() {
     <main className="min-h-screen bg-background">
       <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6 md:p-10">
         <header className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="text-right">
+              <p className="text-sm font-medium">
+                {user?.name || user?.email || "Usuário autenticado"}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Sessão autenticada
+              </p>
+            </div>
+
+            <form method="post" action="/auth/logout">
+              <Button type="submit" variant="outline">
+                <LogOut />
+                Sair
+              </Button>
+            </form>
+          </div>
           <Button
             variant={
               browserAudio.state.status === "playing" ? "secondary" : "outline"
