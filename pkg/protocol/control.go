@@ -21,6 +21,8 @@ const (
 	ControlTypeRoomLeft              ControlMessageType = "room.left"
 	ControlTypeRoomParticipantJoined ControlMessageType = "room.participant_joined"
 	ControlTypeRoomParticipantLeft   ControlMessageType = "room.participant_left"
+	ControlTypeRoomAccessList        ControlMessageType = "room.access.list"
+	ControlTypeRoomAccessListed      ControlMessageType = "room.access.listed"
 
 	ControlTypePTTRequest  ControlMessageType = "ptt.request"
 	ControlTypePTTGranted  ControlMessageType = "ptt.granted"
@@ -78,6 +80,12 @@ type RoomParticipantJoined struct {
 type RoomParticipantLeft struct {
 	RoomID        string `json:"room_id"`
 	ParticipantID string `json:"participant_id"`
+}
+
+type RoomAccessListRequest struct{}
+
+type RoomAccessListResponse struct {
+	RoomIDs []string `json:"room_ids"`
 }
 
 type PTTRequest struct {

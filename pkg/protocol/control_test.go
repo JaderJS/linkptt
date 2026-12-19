@@ -178,6 +178,8 @@ func TestControlMessageTypes(t *testing.T) {
 		{"room joined", ControlTypeRoomJoined, "room.joined"},
 		{"room leave", ControlTypeRoomLeave, "room.leave"},
 		{"room left", ControlTypeRoomLeft, "room.left"},
+		{"room access list", ControlTypeRoomAccessList, "room.access.list"},
+		{"room access listed", ControlTypeRoomAccessListed, "room.access.listed"},
 		{"participant joined", ControlTypeRoomParticipantJoined, "room.participant_joined"},
 		{"participant left", ControlTypeRoomParticipantLeft, "room.participant_left"},
 		{"ptt request", ControlTypePTTRequest, "ptt.request"},
@@ -294,6 +296,56 @@ func TestRoomJoinedControlMessageRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(gotPayload, wantPayload) {
 		t.Fatalf(
 			"payload = %+v, want %+v",
+			gotPayload,
+			wantPayload,
+		)
+	}
+}
+
+func TestRoomAccessListedControlMessageRoundTrip(t *testing.T) {
+	wantPayload := RoomAccessListed{
+		RoomIDs: []string{
+			"4f5ead47-6cdf-4291-aeda-dd7a79c73816",
+			"a8648627-873f-4b2e-965b-06b122727136",
+		},
+	}
+
+	message, err := NewControlMessage(
+		ControlTypeRoomAccessListed,
+		"request-001",
+		wantPayload,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	encoded, err := EncodeControlMessage(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	decoded, err := DecodeControlMessage(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if decoded.Type != ControlTypeRoomAccessListed {
+		t.Fatalf(
+			"Type = %s, want %s",
+			decoded.Type,
+			ControlTypeRoomAccessListed,
+		)
+	}
+
+	var gotPayload RoomAccessListed
+
+	if err := decoded.DecodePayload(&gotPayload); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(gotPayload, wantPayload) {
+		t.Fatalf(
+			"Payload = %+v, want %+v",
 			gotPayload,
 			wantPayload,
 		)

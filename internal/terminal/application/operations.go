@@ -214,3 +214,26 @@ func decodeResponse[T any](
 
 	return payload, nil
 }
+
+func (s *Session) ListAuthorizedRooms(
+	ctx context.Context,
+) ([]string, error) {
+	response, err := s.Request(
+		ctx,
+		protocol.ControlTypeRoomAccessList,
+		protocol.RoomAccessListRequest{},
+		protocol.ControlTypeRoomAccessListed,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	payload, err := decodeResponse[protocol.RoomAccessListResponse](
+		response,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return append([]string(nil), payload.RoomIDs...), nil
+}
