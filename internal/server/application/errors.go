@@ -63,4 +63,16 @@ var (
 	ErrInvalidAccessTokenCredential = errors.New(
 		"invalid access token credential",
 	)
+	ErrInvalidRoomPassword = errors.New(
+		"invalid room password",
+	)
+	ErrRoomMembershipKicked = errors.New(
+		"room membership was kicked",
+	)
+	ErrRoomNotJoinable = errors.New(
+		"room is not joinable",
+	)
+	ErrRoomMembershipSessionRequired = errors.New(
+		"room membership requires an authenticated session",
+	)
 )
