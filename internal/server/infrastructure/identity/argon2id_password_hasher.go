@@ -33,10 +33,6 @@ var (
 		"identity: invalid room password",
 	)
 
-	ErrInvalidRoomPasswordHash = errors.New(
-		"identity: invalid room password hash",
-	)
-
 	ErrPasswordRandomSourceUnavailable = errors.New(
 		"identity: password random source unavailable",
 	)
