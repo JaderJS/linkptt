@@ -101,8 +101,8 @@ func (uc *JoinRoomWithPassword) Execute(
 		roomID,
 		identity.UserID,
 	)
-	if err != nil {
-		return JoinRoomWithPasswordResult{}, err
+	if lookupErr != nil {
+		return JoinRoomWithPasswordResult{}, lookupErr
 	}
 
 	if found {
@@ -166,15 +166,13 @@ func (uc *JoinRoomWithPassword) Execute(
 	}
 
 	if err := uc.memberships.Create(ctx, membership); err != nil {
-		// Duas requisições podem tentar criar o mesmo vínculo
-		// simultaneamente. Se outra já venceu a corrida, consultamos
-		// o registro persistido e devolvemos seu estado real.
+		// Uma associação ativa representa uma autorização válida
+		// da conta, independentemente da sessão autenticada.
 		if errors.Is(err, domain.ErrRoomMembershipAlreadyExists) {
 			existing, found, lookupErr := uc.findExistingMembership(
 				ctx,
 				roomID,
 				identity.UserID,
-				identity.SessionID,
 			)
 			if lookupErr != nil {
 				return JoinRoomWithPasswordResult{}, lookupErr
