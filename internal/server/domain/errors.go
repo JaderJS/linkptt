@@ -108,4 +108,16 @@ var (
 	ErrAccessTokenRevoked = errors.New(
 		"Access token has been revoked",
 	)
+	ErrInvalidRoomMembership = errors.New(
+		"Invalid room membership",
+	)
+	ErrRoomMembershipAlreadyExists = errors.New(
+		"Room membership already exists",
+	)
+	ErrRoomMembershipNotFound = errors.New(
+		"Room membership not found",
+	)
+	ErrRoomCredentialNotFound = errors.New(
+		"Room credential not found",
+	)
 )
