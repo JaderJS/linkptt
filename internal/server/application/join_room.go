@@ -12,6 +12,7 @@ type JoinRoomCommand struct {
 	RoomID        string
 	ParticipantID string
 	UserID        string
+	DisplayName   string
 }
 
 type JoinRoomResult struct {
@@ -66,9 +67,10 @@ func (uc *JoinRoom) Execute(
 
 	now := uc.clock.Now()
 
-	participant, err := domain.NewParticipant(
+	participant, err := domain.NewParticipantWithDisplayName(
 		participantID,
 		userID,
+		command.DisplayName,
 		now,
 	)
 	if err != nil {

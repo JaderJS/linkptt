@@ -61,7 +61,8 @@ func newControlTestClient(
 	return newControlTestClientWithIdentity(
 		t,
 		application.Identity{
-			UserID: "user-test-001",
+			UserID:      "user-test-001",
+			DisplayName: "Operador de Rádio",
 		},
 		recordingServices...,
 	)
@@ -480,6 +481,14 @@ func TestControlHandlerJoinsAndLeavesRoom(t *testing.T) {
 		t.Fatalf(
 			"participants = %d, want 1",
 			len(joinedPayload.Participants),
+		)
+	}
+
+	if got := joinedPayload.Participants[0].DisplayName; got != "Operador de Rádio" {
+		t.Fatalf(
+			"DisplayName = %q, want %q",
+			got,
+			"Operador de Rádio",
 		)
 	}
 

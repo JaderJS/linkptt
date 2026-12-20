@@ -585,6 +585,7 @@ func (h *ControlHandler) handleJoin(
 			RoomID:        roomID,
 			ParticipantID: participantID,
 			UserID:        state.userID,
+			DisplayName:   state.identity.DisplayName,
 		},
 	)
 	if err != nil {
@@ -654,6 +655,7 @@ func (h *ControlHandler) handleJoin(
 					participants,
 					protocol.RoomJoinedParticipant{
 						ParticipantID: participant.ID,
+						DisplayName:   participant.DisplayName,
 					},
 				)
 			}
@@ -1567,6 +1569,7 @@ func (h *ControlHandler) writeApplicationEvent(
 		payload = protocol.RoomParticipantJoined{
 			RoomID:        value.RoomID(),
 			ParticipantID: value.Participant.ID,
+			DisplayName:   value.Participant.DisplayName,
 		}
 
 	case application.ParticipantLeft:
@@ -1574,6 +1577,7 @@ func (h *ControlHandler) writeApplicationEvent(
 		payload = protocol.RoomParticipantLeft{
 			RoomID:        value.RoomID(),
 			ParticipantID: value.Participant.ID,
+			DisplayName:   value.Participant.DisplayName,
 		}
 
 	case application.FloorGranted:

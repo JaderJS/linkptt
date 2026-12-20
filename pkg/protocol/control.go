@@ -49,6 +49,7 @@ type RoomJoinRequest struct {
 
 type RoomJoinedParticipant struct {
 	ParticipantID string `json:"participant_id"`
+	DisplayName   string `json:"display_name"`
 }
 
 type RoomJoinedFloor struct {
@@ -81,11 +82,13 @@ type RoomLeft struct {
 type RoomParticipantJoined struct {
 	RoomID        string `json:"room_id"`
 	ParticipantID string `json:"participant_id"`
+	DisplayName   string `json:"display_name"`
 }
 
 type RoomParticipantLeft struct {
 	RoomID        string `json:"room_id"`
 	ParticipantID string `json:"participant_id"`
+	DisplayName   string `json:"display_name"`
 }
 
 type RoomAccessListResponse struct {
