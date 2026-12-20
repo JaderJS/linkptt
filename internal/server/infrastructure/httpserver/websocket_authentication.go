@@ -236,6 +236,8 @@ func authenticateUserWebSocket(
 		return
 	}
 
+	identity.SessionID = strings.TrimSpace(principal.SessionID)
+
 	sessionCtx, cancel := contextWithExpiration(
 		r.Context(),
 		expiresAt,

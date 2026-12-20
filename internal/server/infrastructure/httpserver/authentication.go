@@ -73,7 +73,8 @@ func RequireAuthentication(
 				)
 
 				ctx = application.WithIdentity(ctx, application.Identity{
-					UserID: principal.Subject,
+					UserID:    principal.Subject,
+					SessionID: principal.SessionID,
 				})
 
 				next.ServeHTTP(
