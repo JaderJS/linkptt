@@ -67,6 +67,29 @@ func (h *RoomHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/rooms", h.list)
 }
 
+func (h *RoomHandler) RegisterRoutesWithAdministrator(
+	mux *http.ServeMux,
+	administrator func(http.Handler) http.Handler,
+) {
+	mux.Handle(
+		"POST /api/v1/rooms",
+		administrator(http.HandlerFunc(h.create)),
+	)
+
+	mux.Handle(
+		"GET /api/v1/rooms/{roomID}",
+		administrator(http.HandlerFunc(h.get)),
+	)
+
+	mux.Handle(
+		"DELETE /api/v1/rooms/{roomID}",
+		administrator(http.HandlerFunc(h.archive)),
+	)
+
+	// Consulta disponível para qualquer usuário autenticado.
+	mux.HandleFunc("GET /api/v1/rooms", h.list)
+}
+
 // Response DTOs
 
 type createRoomRequest struct {

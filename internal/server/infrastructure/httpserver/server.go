@@ -136,20 +136,11 @@ func newRouterWithWebSocket(
 		if roomAdministratorIDs == nil {
 			roomHandler.RegisterRoutes(apiMux)
 		} else {
-			roomMux := http.NewServeMux()
-			roomHandler.RegisterRoutes(roomMux)
-
 			adminOnly := RequireAdministrator(roomAdministratorIDs)
-			protectedRoomRoutes := adminOnly(roomMux)
 
-			apiMux.Handle(
-				"/api/v1/rooms",
-				protectedRoomRoutes,
-			)
-
-			apiMux.Handle(
-				"/api/v1/rooms/",
-				protectedRoomRoutes,
+			roomHandler.RegisterRoutesWithAdministrator(
+				apiMux,
+				adminOnly,
 			)
 		}
 	}

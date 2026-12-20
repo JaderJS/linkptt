@@ -3,6 +3,7 @@ package httpserver
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,7 +77,7 @@ func newRoomAdministratorRouterForTest(
 	return router
 }
 
-func TestAuthenticatedRoomRoutesRequireGlobalAdministrator(t *testing.T) {
+func TestAuthenticatedRoomListAllowsAnyAuthenticatedUser(t *testing.T) {
 	tests := []struct {
 		name             string
 		userID           string
@@ -95,7 +96,7 @@ func TestAuthenticatedRoomRoutesRequireGlobalAdministrator(t *testing.T) {
 			userID:           "user-1",
 			administratorIDs: []string{"admin-1"},
 			authorization:    "Bearer valid-token",
-			wantStatus:       http.StatusForbidden,
+			wantStatus:       http.StatusOK,
 		},
 		{
 			name:             "configured administrator",
@@ -109,14 +110,14 @@ func TestAuthenticatedRoomRoutesRequireGlobalAdministrator(t *testing.T) {
 			userID:           "user-1",
 			administratorIDs: nil,
 			authorization:    "Bearer valid-token",
-			wantStatus:       http.StatusForbidden,
+			wantStatus:       http.StatusOK,
 		},
 		{
 			name:             "empty administrator allowlist",
 			userID:           "user-1",
 			administratorIDs: []string{},
 			authorization:    "Bearer valid-token",
-			wantStatus:       http.StatusForbidden,
+			wantStatus:       http.StatusOK,
 		},
 	}
 
@@ -134,6 +135,7 @@ func TestAuthenticatedRoomRoutesRequireGlobalAdministrator(t *testing.T) {
 				"/api/v1/rooms",
 				nil,
 			)
+
 			if tt.authorization != "" {
 				request.Header.Set("Authorization", tt.authorization)
 			}
@@ -191,5 +193,87 @@ func TestNonAdministratorCanStillUseAuthenticatedWebSocketRoute(
 			response.Code,
 			http.StatusNoContent,
 		)
+	}
+}
+
+func TestRoomCreationRequiresGlobalAdministrator(t *testing.T) {
+	tests := []struct {
+		name             string
+		userID           string
+		administratorIDs []string
+		authorization    string
+		wantStatus       int
+	}{
+		{
+			name:             "unauthenticated request",
+			userID:           "admin-1",
+			administratorIDs: []string{"admin-1"},
+			wantStatus:       http.StatusUnauthorized,
+		},
+		{
+			name:             "ordinary authenticated user",
+			userID:           "user-1",
+			administratorIDs: []string{"admin-1"},
+			authorization:    "Bearer valid-token",
+			wantStatus:       http.StatusForbidden,
+		},
+		{
+			name:             "configured administrator",
+			userID:           "admin-1",
+			administratorIDs: []string{"admin-1"},
+			authorization:    "Bearer valid-token",
+			wantStatus:       http.StatusCreated,
+		},
+		{
+			name:             "nil administrator allowlist",
+			userID:           "user-1",
+			administratorIDs: nil,
+			authorization:    "Bearer valid-token",
+			wantStatus:       http.StatusForbidden,
+		},
+		{
+			name:             "empty administrator allowlist",
+			userID:           "user-1",
+			administratorIDs: []string{},
+			authorization:    "Bearer valid-token",
+			wantStatus:       http.StatusForbidden,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			router := newRoomAdministratorRouterForTest(
+				t,
+				tt.userID,
+				tt.administratorIDs,
+				nil,
+			)
+
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/api/v1/rooms",
+				strings.NewReader(
+					`{"name":"Sala de teste","description":"Teste de autorização"}`,
+				),
+			)
+
+			request.Header.Set("Content-Type", "application/json")
+
+			if tt.authorization != "" {
+				request.Header.Set("Authorization", tt.authorization)
+			}
+
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+
+			if response.Code != tt.wantStatus {
+				t.Fatalf(
+					"status = %d, want %d; body: %s",
+					response.Code,
+					tt.wantStatus,
+					response.Body.String(),
+				)
+			}
+		})
 	}
 }
