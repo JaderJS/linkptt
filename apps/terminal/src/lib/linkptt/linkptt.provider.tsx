@@ -13,7 +13,7 @@ import type {
   RoomSessionSnapshot,
 } from "@linkptt/sdk";
 
-import { requestWebSocketTicket } from "./websocket-ticket.client";
+import { requestWebSocketTicket } from "./websocket-ticket";
 
 import { createLinkPTTRuntime, type LinkPTTRuntime } from "./runtime";
 
