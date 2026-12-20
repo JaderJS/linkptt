@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JaderJS/linkptt/internal/server/application"
+	"github.com/JaderJS/linkptt/internal/server/domain"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/authn"
 )
 
@@ -162,6 +163,29 @@ func TestWebSocketTicketAuthenticationConsumesTicketAndAuthenticatesJWT(
 ) {
 	store := NewWebSocketTicketStore()
 
+	jwtExpiresAt := time.Now().UTC().Add(30 * time.Minute)
+
+	principal := &authn.Principal{
+		Subject:   "user-123",
+		ClientID:  "terminal-client",
+		SessionID: "session-123",
+		ExpiresAt: jwtExpiresAt,
+	}
+
+	membership, err := domain.NewRoomMembership(
+		"room-member-002",
+		"user-123",
+		"session-123",
+		time.Now().UTC(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	membershipLister := &websocketRoomMembershipListerFake{
+		memberships: []domain.RoomMembership{membership},
+	}
+
 	ticket, _, err := store.Issue(
 		"jwt-valid",
 		time.Now().UTC().Add(time.Hour),
@@ -221,8 +245,13 @@ func TestWebSocketTicketAuthenticationConsumesTicketAndAuthenticatesJWT(
 			t.Errorf("user ID = %q, want user-123", identity.UserID)
 		}
 
-		if !identity.AllowsRoom("room-001") {
-			t.Error("expected room-001 to be authorized")
+		if !identity.AllowsRoom("room-member-002") {
+			t.Error("active room membership must authorize room-member-002")
+		}
+
+		deadline, ok := r.Context().Deadline()
+		if !ok || !deadline.Equal(jwtExpiresAt) {
+			t.Errorf("WebSocket deadline must match JWT expiration")
 		}
 
 		if identity.AllowsRoom("room-unauthorized") {

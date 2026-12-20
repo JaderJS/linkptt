@@ -339,6 +339,7 @@ func NewAuthenticatedRouterWithWebSocketTickets(
 	managementHandler *OrganizationManagementHandler,
 	accessTokenHandler *AccessTokenHandler,
 	administratorIDs []string,
+	roomMembershipLister ActiveRoomMembershipLister,
 	recordingHandlers ...*RecordingHandler,
 ) (http.Handler, error) {
 	apiAuthentication, err := RequireAuthentication(verifier)
@@ -352,6 +353,7 @@ func NewAuthenticatedRouterWithWebSocketTickets(
 		userAccessTokenLister,
 		sessionRegistry,
 		ticketStore,
+		roomMembershipLister,
 	)
 	if err != nil {
 		return nil, err

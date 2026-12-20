@@ -213,6 +213,7 @@ func run() error {
 		organizationManagementHandler,
 		accessTokenHandler,
 		administratorIDs,
+		deps.roomMemberships,
 		recordingHandler,
 	)
 	if err != nil {

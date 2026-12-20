@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -17,17 +18,42 @@ func RequireWebSocketAuthenticationWithTickets(
 	userAccessTokenLister ListAccessTokensExecutor,
 	sessionRegistry *AccessTokenSessionRegistry,
 	ticketStore *WebSocketTicketStore,
+	membershipListers ...ActiveRoomMembershipLister,
 ) (func(http.Handler) http.Handler, error) {
 	if ticketStore == nil {
 		return nil, application.ErrMissingDependency
 	}
 
-	legacyAuthentication, err := RequireWebSocketAuthentication(
-		jwtVerifier,
-		deviceAuthenticator,
-		userAccessTokenLister,
-		sessionRegistry,
+	if len(membershipListers) > 1 {
+		return nil, errors.New(
+			"only one room membership lister may be provided",
+		)
+	}
+
+	var membershipLister ActiveRoomMembershipLister
+
+	var (
+		legacyAuthentication func(http.Handler) http.Handler
+		err                  error
 	)
+
+	if membershipLister == nil {
+		legacyAuthentication, err = RequireWebSocketAuthentication(
+			jwtVerifier,
+			deviceAuthenticator,
+			userAccessTokenLister,
+			sessionRegistry,
+		)
+	} else {
+		legacyAuthentication, err = RequireWebSocketAuthenticationWithMemberships(
+			jwtVerifier,
+			deviceAuthenticator,
+			userAccessTokenLister,
+			sessionRegistry,
+			membershipLister,
+		)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +93,7 @@ func RequireWebSocketAuthenticationWithTickets(
 				jwtVerifier,
 				userAccessTokenLister,
 				sessionRegistry,
+				membershipLister,
 			)
 		})
 	}, nil

@@ -9,8 +9,17 @@ import (
 	"time"
 
 	"github.com/JaderJS/linkptt/internal/server/application"
+	"github.com/JaderJS/linkptt/internal/server/domain"
 	"github.com/JaderJS/linkptt/internal/server/infrastructure/authn"
 )
+
+type ActiveRoomMembershipLister interface {
+	ListActiveByUserSession(
+		ctx context.Context,
+		userID string,
+		sessionID string,
+	) ([]domain.RoomMembership, error)
+}
 
 type AuthenticateAccessTokenExecutor interface {
 	Execute(
@@ -31,14 +40,6 @@ func RequireWebSocketAuthentication(
 	userAccessTokenLister ListAccessTokensExecutor,
 	registries ...*AccessTokenSessionRegistry,
 ) (func(http.Handler) http.Handler, error) {
-	if jwtVerifier == nil ||
-		deviceAuthenticator == nil ||
-		userAccessTokenLister == nil {
-		return nil, errors.New(
-			"websocket authentication dependencies are required",
-		)
-	}
-
 	if len(registries) > 1 {
 		return nil, errors.New(
 			"only one access token session registry may be provided",
@@ -55,6 +56,51 @@ func RequireWebSocketAuthentication(
 		}
 
 		registry = registries[0]
+	}
+
+	return newWebSocketAuthentication(
+		jwtVerifier,
+		deviceAuthenticator,
+		userAccessTokenLister,
+		registry,
+		nil,
+	)
+}
+
+func RequireWebSocketAuthenticationWithMemberships(
+	jwtVerifier AccessTokenVerifier,
+	deviceAuthenticator AuthenticateAccessTokenExecutor,
+	userAccessTokenLister ListAccessTokensExecutor,
+	registry *AccessTokenSessionRegistry,
+	membershipLister ActiveRoomMembershipLister,
+) (func(http.Handler) http.Handler, error) {
+	if registry == nil || membershipLister == nil {
+		return nil, application.ErrMissingDependency
+	}
+
+	return newWebSocketAuthentication(
+		jwtVerifier,
+		deviceAuthenticator,
+		userAccessTokenLister,
+		registry,
+		membershipLister,
+	)
+}
+
+func newWebSocketAuthentication(
+	jwtVerifier AccessTokenVerifier,
+	deviceAuthenticator AuthenticateAccessTokenExecutor,
+	userAccessTokenLister ListAccessTokensExecutor,
+	registry *AccessTokenSessionRegistry,
+	membershipLister ActiveRoomMembershipLister,
+) (func(http.Handler) http.Handler, error) {
+	if jwtVerifier == nil ||
+		deviceAuthenticator == nil ||
+		userAccessTokenLister == nil ||
+		registry == nil {
+		return nil, errors.New(
+			"websocket authentication dependencies are required",
+		)
 	}
 
 	return func(next http.Handler) http.Handler {
@@ -94,6 +140,7 @@ func RequireWebSocketAuthentication(
 				jwtVerifier,
 				userAccessTokenLister,
 				registry,
+				membershipLister,
 			)
 		})
 	}, nil
@@ -196,6 +243,7 @@ func authenticateUserWebSocket(
 	verifier AccessTokenVerifier,
 	tokenLister ListAccessTokensExecutor,
 	registry *AccessTokenSessionRegistry,
+	membershipLister ActiveRoomMembershipLister,
 ) {
 	principal, err := verifier.Verify(
 		r.Context(),
@@ -237,6 +285,15 @@ func authenticateUserWebSocket(
 	}
 
 	identity.SessionID = strings.TrimSpace(principal.SessionID)
+
+	// A conexão nunca deve sobreviver ao JWT que a autenticou.
+	if !principal.ExpiresAt.IsZero() {
+		jwtExpiration := principal.ExpiresAt.UTC()
+
+		if expiresAt == nil || jwtExpiration.Before(*expiresAt) {
+			expiresAt = &jwtExpiration
+		}
+	}
 
 	sessionCtx, cancel := contextWithExpiration(
 		r.Context(),
@@ -281,6 +338,27 @@ func authenticateUserWebSocket(
 	) {
 		rejectWebSocketAuthentication(w)
 		return
+	}
+
+	if membershipLister != nil && identity.SessionID != "" {
+		memberships, err := membershipLister.ListActiveByUserSession(
+			sessionCtx,
+			identity.UserID,
+			identity.SessionID,
+		)
+		if err != nil {
+			writeAPIError(
+				w,
+				http.StatusServiceUnavailable,
+				"authentication_unavailable",
+			)
+			return
+		}
+
+		identity.AllowedRoomIDs = mergeMembershipRoomIDs(
+			identity,
+			memberships,
+		)
 	}
 
 	sessionCtx = authn.WithPrincipal(sessionCtx, principal)
@@ -445,4 +523,43 @@ func rejectWebSocketAuthentication(w http.ResponseWriter) {
 		http.StatusUnauthorized,
 		"unauthorized",
 	)
+}
+
+func mergeMembershipRoomIDs(
+	identity application.Identity,
+	memberships []domain.RoomMembership,
+) []string {
+	roomIDs := make(map[string]struct{})
+
+	// Preserva as salas já autorizadas pelos Access Tokens.
+	for _, roomID := range identity.AllowedRoomIDs {
+		roomID = strings.TrimSpace(roomID)
+		if roomID != "" {
+			roomIDs[roomID] = struct{}{}
+		}
+	}
+
+	// Acrescenta somente vínculos ativos da sessão autenticada.
+	for _, membership := range memberships {
+		if !membership.IsActive() ||
+			membership.UserID != identity.UserID ||
+			membership.SessionID != identity.SessionID {
+			continue
+		}
+
+		roomID := strings.TrimSpace(membership.RoomID)
+		if roomID != "" {
+			roomIDs[roomID] = struct{}{}
+		}
+	}
+
+	result := make([]string, 0, len(roomIDs))
+
+	for roomID := range roomIDs {
+		result = append(result, roomID)
+	}
+
+	sort.Strings(result)
+
+	return result
 }

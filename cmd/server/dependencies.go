@@ -63,6 +63,8 @@ type serverDependencies struct {
 	transferOrganizationOwnership *application.TransferOrganizationOwnership
 	suspendOrganization           *application.SuspendOrganization
 	reactivateOrganization        *application.ReactivateOrganization
+
+	roomMemberships *postgresinfra.RoomMembershipRepository
 }
 
 func newServerDependencies() (serverDependencies, error) {
@@ -98,6 +100,16 @@ func newServerDependencies() (serverDependencies, error) {
 
 		return serverDependencies{}, fmt.Errorf(
 			"create postgres room repository: %w",
+			err,
+		)
+	}
+
+	roomMemberships, err := postgresinfra.NewRoomMembershipRepository(pool)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"create postgres room membership repository: %w",
 			err,
 		)
 	}
@@ -512,5 +524,7 @@ func newServerDependencies() (serverDependencies, error) {
 		transferOrganizationOwnership: transferOrganizationOwnership,
 		suspendOrganization:           suspendOrganization,
 		reactivateOrganization:        reactivateOrganization,
+
+		roomMemberships: roomMemberships,
 	}, nil
 }
