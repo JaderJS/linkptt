@@ -18,10 +18,16 @@ export const Route = createFileRoute("/auth/callback")({
             },
           });
         } catch (error) {
-          console.error(
-            "[LinkPTT Auth] OAuth callback failed:",
-            error instanceof Error ? error.name : "unknown",
-          );
+          if (error instanceof Error) {
+            console.error("[LinkPTT Auth] OAuth callback failed:", {
+              name: error.name,
+              message: error.message,
+            });
+          } else {
+            console.error("[LinkPTT Auth] OAuth callback failed:", {
+              type: typeof error,
+            });
+          }
 
           return new Response(null, {
             status: 303,

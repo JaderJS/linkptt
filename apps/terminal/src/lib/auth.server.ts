@@ -247,8 +247,16 @@ export async function completeAuthorizationResponse(
     throw new Error("Unexpected OAuth callback URL.");
   }
 
-  if (incomingURL.searchParams.has("error")) {
-    throw new Error("Identity authorization was not completed.");
+  const authorizationError = incomingURL.searchParams.get("error");
+
+  if (authorizationError) {
+    const description = incomingURL.searchParams.get("error_description");
+
+    throw new Error(
+      `Identity authorization failed: ${authorizationError}${
+        description ? ` - ${description}` : ""
+      }`,
+    );
   }
 
   expectedRedirect.search = incomingURL.search;
