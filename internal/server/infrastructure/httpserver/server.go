@@ -3,6 +3,8 @@ package httpserver
 import (
 	"net/http"
 	"time"
+
+	"github.com/JaderJS/linkptt/internal/server/application"
 )
 
 const (
@@ -323,6 +325,63 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenA
 		accessTokenHandler,
 		recordingHandlers...,
 	), nil
+}
+
+func NewAuthenticatedRouterWithWebSocketTicketsAndRoomMemberships(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	deviceAuthenticator AuthenticateAccessTokenExecutor,
+	userAccessTokenLister ListAccessTokensExecutor,
+	sessionRegistry *AccessTokenSessionRegistry,
+	ticketStore *WebSocketTicketStore,
+	organizationHandler *OrganizationHandler,
+	managementHandler *OrganizationManagementHandler,
+	accessTokenHandler *AccessTokenHandler,
+	administratorIDs []string,
+	roomMembershipLister ActiveRoomMembershipLister,
+	roomMembershipHandler *RoomMembershipHandler,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	if roomMembershipHandler == nil {
+		return nil, application.ErrMissingDependency
+	}
+
+	baseRouter, err := NewAuthenticatedRouterWithWebSocketTickets(
+		roomHandler,
+		websocketHandler,
+		verifier,
+		deviceAuthenticator,
+		userAccessTokenLister,
+		sessionRegistry,
+		ticketStore,
+		organizationHandler,
+		managementHandler,
+		accessTokenHandler,
+		administratorIDs,
+		roomMembershipLister,
+		recordingHandlers...,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	apiAuthentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	mux := http.NewServeMux()
+
+	roomMembershipHandler.registerRoutes(
+		mux,
+		apiAuthentication,
+	)
+
+	// As demais rotas continuam no roteador existente.
+	mux.Handle("/", baseRouter)
+
+	return mux, nil
 }
 
 // NewAuthenticatedRouterWithWebSocketTickets registra o roteador
