@@ -67,9 +67,10 @@ func (r *Room) ID() string {
 func (r *Room) AddParticipant(
 	participant Participant,
 ) error {
-	normalized, err := NewParticipant(
+	normalized, err := NewParticipantWithDisplayName(
 		participant.ID,
 		participant.UserID,
+		participant.DisplayName,
 		participant.joinedAt,
 	)
 	if err != nil {

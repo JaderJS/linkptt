@@ -765,3 +765,54 @@ func TestRoomArchiveRejectsZeroTime(t *testing.T) {
 		t.Fatalf("error = %v, want ErrInvalidTime", err)
 	}
 }
+
+func TestRoomAddParticipantPreservesDisplayName(t *testing.T) {
+	room, now := newTestRoom(t)
+
+	participant, err := NewParticipantWithDisplayName(
+		"terminal-a",
+		"user-test-001",
+		"Operador de Rádio",
+		now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := room.AddParticipant(participant); err != nil {
+		t.Fatal(err)
+	}
+
+	stored, exists := room.Participant("terminal-a")
+	if !exists {
+		t.Fatal("participant was not stored in room")
+	}
+
+	if stored.DisplayName != "Operador de Rádio" {
+		t.Fatalf(
+			"DisplayName = %q, want %q",
+			stored.DisplayName,
+			"Operador de Rádio",
+		)
+	}
+
+	snapshot, err := room.Snapshot(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(snapshot.Participants) != 1 {
+		t.Fatalf(
+			"participants = %d, want 1",
+			len(snapshot.Participants),
+		)
+	}
+
+	if snapshot.Participants[0].DisplayName != "Operador de Rádio" {
+		t.Fatalf(
+			"snapshot DisplayName = %q, want %q",
+			snapshot.Participants[0].DisplayName,
+			"Operador de Rádio",
+		)
+	}
+}
