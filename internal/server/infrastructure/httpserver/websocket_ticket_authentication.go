@@ -32,6 +32,14 @@ func RequireWebSocketAuthenticationWithTickets(
 
 	var membershipLister ActiveRoomMembershipLister
 
+	if len(membershipListers) == 1 {
+		membershipLister = membershipListers[0]
+
+		if membershipLister == nil {
+			return nil, application.ErrMissingDependency
+		}
+	}
+
 	var (
 		legacyAuthentication func(http.Handler) http.Handler
 		err                  error
