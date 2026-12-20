@@ -195,7 +195,7 @@ test("forwards participant events for rooms managed by this session", async () =
     participants: [
       {
         participant_id: "self",
-        display_name: "Operador externo",
+        display_name: "Minha Conta",
       },
     ],
     floor: null,
@@ -204,13 +204,9 @@ test("forwards participant events for rooms managed by this session", async () =
   await joining;
 
   const joined: string[] = [];
+  const joinedNames: string[] = [];
   const left: string[] = [];
 
-  sessions.on("room.participant.joined", (event) => {
-    joined.push(event.participantId);
-  });
-
-  const joinedNames: string[] = [];
   sessions.on("room.participant.joined", (event) => {
     joined.push(event.participantId);
     joinedNames.push(event.displayName ?? "");
@@ -220,7 +216,29 @@ test("forwards participant events for rooms managed by this session", async () =
     left.push(event.participantId);
   });
 
-  expect(joinedNames).toEqual(["Operador externo"]);
+  // Estado inicial recebido pelo snapshot.
+  expect(sessions.getRoom("room-a")?.participants).toEqual(["self"]);
+
+  expect(sessions.getRoom("room-a")?.participantDetails).toEqual([
+    {
+      participantId: "self",
+      displayName: "Minha Conta",
+    },
+  ]);
+
+  // Participante externo entrou.
+  transport.emitMessage({
+    version: 1,
+    type: "room.participant_joined",
+    payload: {
+      room_id: "room-a",
+      participant_id: "other",
+      display_name: "Operador externo",
+    },
+  });
+
+  // O estado e o evento devem refletir a entrada.
+  expect(sessions.getRoom("room-a")?.participants).toEqual(["other", "self"]);
 
   expect(sessions.getRoom("room-a")?.participantDetails).toEqual([
     {
@@ -233,28 +251,8 @@ test("forwards participant events for rooms managed by this session", async () =
     },
   ]);
 
-  expect(sessions.getRoom("room-a")?.participantDetails).toEqual([
-    {
-      participantId: "self",
-      displayName: "Minha Conta",
-    },
-  ]);
-
-  // Estado inicial recebido pelo snapshot.
-  expect(sessions.getRoom("room-a")?.participants).toEqual(["self"]);
-
-  // Participante externo entrou.
-  transport.emitMessage({
-    version: 1,
-    type: "room.participant_joined",
-    payload: {
-      room_id: "room-a",
-      participant_id: "other",
-    },
-  });
-
-  expect(sessions.getRoom("room-a")?.participants).toEqual(["other", "self"]);
-
+  expect(joined).toEqual(["other"]);
+  expect(joinedNames).toEqual(["Operador externo"]);
   // Participante externo saiu.
   transport.emitMessage({
     version: 1,
@@ -297,6 +295,17 @@ test("forwards participant events for rooms managed by this session", async () =
   });
 
   expect(joined).toEqual(["other"]);
+  expect(left).toEqual(["other"]);
+
+  expect(sessions.getRoom("room-a")?.participants).toEqual(["self"]);
+
+  expect(sessions.getRoom("room-a")?.participantDetails).toEqual([
+    {
+      participantId: "self",
+      displayName: "Minha Conta",
+    },
+  ]);
+
   expect(left).toEqual(["other"]);
 
   sessions.dispose();
