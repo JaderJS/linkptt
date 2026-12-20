@@ -192,7 +192,12 @@ test("forwards participant events for rooms managed by this session", async () =
   await respond(transport, "room.join", "room.joined", {
     room_id: "room-a",
     participant_id: "self",
-    participants: [{ participant_id: "self" }],
+    participants: [
+      {
+        participant_id: "self",
+        display_name: "Operador externo",
+      },
+    ],
     floor: null,
   });
 
@@ -205,9 +210,35 @@ test("forwards participant events for rooms managed by this session", async () =
     joined.push(event.participantId);
   });
 
+  const joinedNames: string[] = [];
+  sessions.on("room.participant.joined", (event) => {
+    joined.push(event.participantId);
+    joinedNames.push(event.displayName ?? "");
+  });
+
   sessions.on("room.participant.left", (event) => {
     left.push(event.participantId);
   });
+
+  expect(joinedNames).toEqual(["Operador externo"]);
+
+  expect(sessions.getRoom("room-a")?.participantDetails).toEqual([
+    {
+      participantId: "other",
+      displayName: "Operador externo",
+    },
+    {
+      participantId: "self",
+      displayName: "Minha Conta",
+    },
+  ]);
+
+  expect(sessions.getRoom("room-a")?.participantDetails).toEqual([
+    {
+      participantId: "self",
+      displayName: "Minha Conta",
+    },
+  ]);
 
   // Estado inicial recebido pelo snapshot.
   expect(sessions.getRoom("room-a")?.participants).toEqual(["self"]);
@@ -370,7 +401,16 @@ test("captures participants and active floor from room.joined snapshot", async (
   await respond(transport, "room.join", "room.joined", {
     room_id: "room-a",
     participant_id: "self",
-    participants: [{ participant_id: "other" }, { participant_id: "self" }],
+    participants: [
+      {
+        participant_id: "other",
+        display_name: "Operador B",
+      },
+      {
+        participant_id: "self",
+        display_name: "Operador A",
+      },
+    ],
     floor: {
       participant_id: "other",
       lease_id: "lease-other",
@@ -391,6 +431,17 @@ test("captures participants and active floor from room.joined snapshot", async (
       expiresAt,
     },
   });
+
+  expect(joined.participantDetails).toEqual([
+    {
+      participantId: "other",
+      displayName: "Operador B",
+    },
+    {
+      participantId: "self",
+      displayName: "Operador A",
+    },
+  ]);
 
   expect(sessions.getRoom("room-a")).toEqual(joined);
 

@@ -43,6 +43,7 @@ export interface RoomJoinRequest {
 
 export interface RoomJoinedParticipant {
   participant_id: string;
+  display_name?: string;
 }
 
 export interface RoomJoinedFloor {
@@ -69,11 +70,13 @@ export interface RoomLeft {
 export interface RoomParticipantJoined {
   room_id: string;
   participant_id: string;
+  display_name?: string;
 }
 
 export interface RoomParticipantLeft {
   room_id: string;
   participant_id: string;
+  display_name?: string;
 }
 
 export interface PTTRequest {

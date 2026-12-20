@@ -10,8 +10,8 @@ export declare const AUDIO_FLAG_TALKSPURT_END: number;
 export declare const SUPPORTED_AUDIO_FLAGS: number;
 export interface AudioFrame {
     /**
-   * Empty/omitted selects the legacy V1 format. A non-empty ID selects V2.
-   */
+     * Empty/omitted selects the legacy V1 format. A non-empty ID selects V2.
+     */
     roomId?: string;
     flags: number;
     sequence: number;

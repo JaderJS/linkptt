@@ -3,6 +3,7 @@ import type { RoomSessionSnapshot } from "./session-types.js";
 export interface RoomParticipantEvent {
   readonly roomId: string;
   readonly participantId: string;
+  readonly displayName?: string;
 }
 
 export interface RoomErrorEvent {

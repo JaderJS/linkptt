@@ -73,6 +73,7 @@ export type {
   RoomParticipantPayload,
   RoomSessionSnapshot,
   RoomSessionStatus,
+  RoomParticipantDetails,
 } from "./sessions/session-types.js";
 export type {
   RoomErrorEvent,

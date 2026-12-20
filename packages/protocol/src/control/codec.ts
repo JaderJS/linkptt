@@ -140,6 +140,17 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function assertOptionalStringField(payload: unknown, field: string): void {
+  if (!isObject(payload)) return;
+
+  if (payload[field] !== undefined && typeof payload[field] !== "string") {
+    throw new ProtocolError(
+      "INVALID_CONTROL_MESSAGE",
+      `Control payload field "${field}" must be a string when provided.`,
+    );
+  }
+}
+
 function assertStringFields(
   payload: unknown,
   fields: readonly string[],
@@ -263,6 +274,7 @@ export function parseControlPayload<TType extends KnownControlMessageType>(
 
       for (const participant of payload.participants) {
         assertNonEmptyStringFields(participant, ["participant_id"]);
+        assertOptionalStringField(participant, "display_name");
       }
 
       // Floor pode ser null quando ninguém está falando.
@@ -281,6 +293,7 @@ export function parseControlPayload<TType extends KnownControlMessageType>(
     case "room.participant_left":
     case "ptt.released":
     case "ptt.expired":
+      assertOptionalStringField(payload, "display_name");
       assertStringFields(payload, ["room_id", "participant_id"]);
       if (messageType === "ptt.released" || messageType === "ptt.expired") {
         assertStringFields(payload, ["room_id", "participant_id", "lease_id"]);

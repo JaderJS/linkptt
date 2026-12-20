@@ -23,6 +23,7 @@ import type {
   RoomFloorSnapshot,
   RoomJoinedPayload,
   RoomLeftPayload,
+  RoomParticipantDetails,
   RoomParticipantPayload,
   RoomSessionSnapshot,
 } from "./session-types.js";
@@ -63,6 +64,7 @@ interface RoomEntry {
   status: RoomSessionSnapshot["status"];
   participantId?: string;
   participants?: readonly string[];
+  participantDetails?: readonly RoomParticipantDetails[];
   floor: RoomFloorSnapshot;
   error?: unknown;
   joinPromise?: Promise<RoomSessionSnapshot>;
@@ -73,6 +75,7 @@ interface ParsedRoomJoined {
   readonly room_id: string;
   readonly participant_id: string;
   readonly participants?: readonly string[];
+  readonly participantDetails?: readonly RoomParticipantDetails[];
   readonly floor: RoomFloorSnapshot;
 }
 
@@ -277,6 +280,7 @@ export class SessionManager {
     entry.status = "joining";
     entry.error = undefined;
     entry.participants = undefined;
+    entry.participantDetails = undefined;
     entry.floor = {
       status: "unknown",
     };
@@ -303,6 +307,7 @@ export class SessionManager {
       const payload = parseRoomJoined(response.payload, entry.roomId);
       entry.participantId = payload.participant_id;
       entry.participants = payload.participants;
+      entry.participantDetails = payload.participantDetails;
       entry.floor = payload.floor;
       entry.status = "joined";
       entry.error = undefined;
@@ -436,6 +441,7 @@ export class SessionManager {
 
         entry.participantId = undefined;
         entry.participants = undefined;
+        entry.participantDetails = undefined;
         entry.floor = {
           status: "unknown",
         };
@@ -533,17 +539,36 @@ export class SessionManager {
     if (!entry?.desired || entry.status !== "joined") return;
     if (entry.participantId === participant.participant_id) return;
 
-    // Só atualizamos a lista quando temos um snapshot completo.
     if (entry.participants !== undefined) {
       const alreadyPresent = entry.participants.includes(
         participant.participant_id,
       );
 
-      if (type === ROOM_PARTICIPANT_JOINED && !alreadyPresent) {
-        entry.participants = [
-          ...entry.participants,
-          participant.participant_id,
-        ].sort();
+      if (type === ROOM_PARTICIPANT_JOINED) {
+        if (!alreadyPresent) {
+          entry.participants = [
+            ...entry.participants,
+            participant.participant_id,
+          ].sort();
+        }
+
+        if (entry.participantDetails !== undefined) {
+          const previous = entry.participantDetails.find(
+            (item) => item.participantId === participant.participant_id,
+          );
+
+          const displayName = participant.display_name ?? previous?.displayName;
+
+          entry.participantDetails = [
+            ...entry.participantDetails.filter(
+              (item) => item.participantId !== participant.participant_id,
+            ),
+            {
+              participantId: participant.participant_id,
+              ...(displayName ? { displayName } : {}),
+            },
+          ].sort((a, b) => a.participantId.localeCompare(b.participantId));
+        }
 
         this.publishRoomState(entry);
       }
@@ -552,6 +577,12 @@ export class SessionManager {
         entry.participants = entry.participants.filter(
           (participantId) => participantId !== participant.participant_id,
         );
+
+        if (entry.participantDetails !== undefined) {
+          entry.participantDetails = entry.participantDetails.filter(
+            (item) => item.participantId !== participant.participant_id,
+          );
+        }
 
         this.publishRoomState(entry);
       }
@@ -564,6 +595,9 @@ export class SessionManager {
       {
         roomId: participant.room_id,
         participantId: participant.participant_id,
+        ...(participant.display_name
+          ? { displayName: participant.display_name }
+          : {}),
       },
     );
   }
@@ -687,6 +721,15 @@ function snapshotOf(entry: RoomEntry): RoomSessionSnapshot {
       ? { participants: Object.freeze([...entry.participants]) }
       : {}),
 
+    ...(entry.participantDetails !== undefined
+      ? {
+          participantDetails: Object.freeze(
+            entry.participantDetails.map((participant) =>
+              Object.freeze({ ...participant }),
+            ),
+          ),
+        }
+      : {}),
     floor: Object.freeze({ ...entry.floor }),
 
     ...(entry.error !== undefined ? { error: entry.error } : {}),
@@ -746,6 +789,7 @@ function parseRoomJoined(
   }
 
   const participants: string[] = [];
+  const participantDetails: RoomParticipantDetails[] = [];
 
   for (const item of payload.participants as unknown[]) {
     if (!isRecord(item)) {
@@ -762,14 +806,36 @@ function parseRoomJoined(
       );
     }
 
+    if (
+      item.display_name !== undefined &&
+      typeof item.display_name !== "string"
+    ) {
+      throw new InvalidRoomResponseError(
+        "room.joined participant display_name must be a string.",
+      );
+    }
+
     if (participants.includes(id)) {
       throw new InvalidRoomResponseError(
         `room.joined contains duplicated participant "${id}".`,
       );
     }
 
+    const displayName = nonEmptyString(item.display_name);
+
     participants.push(id);
+
+    participantDetails.push({
+      participantId: id,
+      ...(displayName ? { displayName } : {}),
+    });
   }
+
+  participants.sort();
+
+  participantDetails.sort((a, b) =>
+    a.participantId.localeCompare(b.participantId),
+  );
 
   if (!participants.includes(participantId)) {
     throw new InvalidRoomResponseError(
@@ -784,6 +850,7 @@ function parseRoomJoined(
       room_id: roomId,
       participant_id: participantId,
       participants,
+      participantDetails,
       floor: {
         status: "free",
       },
@@ -824,6 +891,7 @@ function parseRoomJoined(
     room_id: roomId,
     participant_id: participantId,
     participants,
+    participantDetails,
     floor: {
       status: "held",
       participantId: floorParticipantId,
@@ -858,10 +926,26 @@ function parseRoomParticipant(
   payload: unknown,
 ): RoomParticipantPayload | undefined {
   if (!isRecord(payload)) return undefined;
+
   const roomId = nonEmptyString(payload.room_id);
   const participantId = nonEmptyString(payload.participant_id);
+
   if (!roomId || !participantId) return undefined;
-  return { room_id: roomId, participant_id: participantId };
+
+  if (
+    payload.display_name !== undefined &&
+    typeof payload.display_name !== "string"
+  ) {
+    return undefined;
+  }
+
+  const displayName = nonEmptyString(payload.display_name);
+
+  return {
+    room_id: roomId,
+    participant_id: participantId,
+    ...(displayName ? { display_name: displayName } : {}),
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

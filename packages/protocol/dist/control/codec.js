@@ -1,22 +1,22 @@
-import { CURRENT_PROTOCOL_VERSION, MAX_CONTROL_MESSAGE_SIZE, } from './messages';
-import { ProtocolError } from '../errors';
+import { CURRENT_PROTOCOL_VERSION, MAX_CONTROL_MESSAGE_SIZE, } from "./messages";
+import { ProtocolError } from "../errors";
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function isRecord(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function validateControlMessage(value) {
     if (!isRecord(value)) {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control message must be a JSON object.');
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control message must be a JSON object.");
     }
     if (value.version !== CURRENT_PROTOCOL_VERSION) {
-        throw new ProtocolError('UNSUPPORTED_PROTOCOL_VERSION', `Unsupported control protocol version: ${String(value.version)}.`);
+        throw new ProtocolError("UNSUPPORTED_PROTOCOL_VERSION", `Unsupported control protocol version: ${String(value.version)}.`);
     }
-    if (typeof value.type !== 'string' || value.type.trim().length === 0) {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control message type is required.');
+    if (typeof value.type !== "string" || value.type.trim().length === 0) {
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control message type is required.");
     }
-    if (value.request_id !== undefined && typeof value.request_id !== 'string') {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control message request_id must be a string when provided.');
+    if (value.request_id !== undefined && typeof value.request_id !== "string") {
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control message request_id must be a string when provided.");
     }
 }
 /**
@@ -30,13 +30,13 @@ export function encodeControlMessage(message) {
         encoded = JSON.stringify(message);
     }
     catch (cause) {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control message could not be serialized as JSON.', { cause });
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control message could not be serialized as JSON.", { cause });
     }
     if (encoded === undefined) {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control message serialization produced no JSON output.');
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control message serialization produced no JSON output.");
     }
     if (encoder.encode(encoded).byteLength > MAX_CONTROL_MESSAGE_SIZE) {
-        throw new ProtocolError('CONTROL_MESSAGE_TOO_LARGE', `Control message exceeds ${MAX_CONTROL_MESSAGE_SIZE} bytes.`);
+        throw new ProtocolError("CONTROL_MESSAGE_TOO_LARGE", `Control message exceeds ${MAX_CONTROL_MESSAGE_SIZE} bytes.`);
     }
     return encoded;
 }
@@ -47,62 +47,69 @@ export function encodeControlMessage(message) {
 export function decodeControlMessage(data) {
     let text;
     try {
-        text = typeof data === 'string' ? data : decoder.decode(data);
+        text = typeof data === "string" ? data : decoder.decode(data);
     }
     catch (cause) {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control message is not valid UTF-8.', { cause });
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control message is not valid UTF-8.", { cause });
     }
     const encodedLength = encoder.encode(text).byteLength;
     if (encodedLength === 0) {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control message cannot be empty.');
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control message cannot be empty.");
     }
     if (encodedLength > MAX_CONTROL_MESSAGE_SIZE) {
-        throw new ProtocolError('CONTROL_MESSAGE_TOO_LARGE', `Control message exceeds ${MAX_CONTROL_MESSAGE_SIZE} bytes.`);
+        throw new ProtocolError("CONTROL_MESSAGE_TOO_LARGE", `Control message exceeds ${MAX_CONTROL_MESSAGE_SIZE} bytes.`);
     }
     let parsed;
     try {
         parsed = JSON.parse(text);
     }
     catch (cause) {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control message contains invalid JSON.', { cause });
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control message contains invalid JSON.", { cause });
     }
     validateControlMessage(parsed);
     return parsed;
 }
 function isObject(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function assertOptionalStringField(payload, field) {
+    if (!isObject(payload))
+        return;
+    if (payload[field] !== undefined && typeof payload[field] !== "string") {
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", `Control payload field "${field}" must be a string when provided.`);
+    }
 }
 function assertStringFields(payload, fields) {
     if (!isObject(payload)) {
-        throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control payload must be a JSON object.');
+        throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Control payload must be a JSON object.");
     }
     for (const field of fields) {
-        if (typeof payload[field] !== 'string') {
-            throw new ProtocolError('INVALID_CONTROL_MESSAGE', `Control payload field "${field}" must be a string.`);
+        if (typeof payload[field] !== "string") {
+            throw new ProtocolError("INVALID_CONTROL_MESSAGE", `Control payload field "${field}" must be a string.`);
         }
     }
 }
 function assertRoomJoinedPayload(payload) {
-    assertStringFields(payload, ['room_id', 'participant_id']);
+    assertStringFields(payload, ["room_id", "participant_id"]);
     if (!isObject(payload))
         return;
     if (payload.participants !== undefined) {
         if (!Array.isArray(payload.participants)) {
-            throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Room joined participants must be an array.');
+            throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Room joined participants must be an array.");
         }
         for (const [index, participant] of payload.participants.entries()) {
             if (!isObject(participant) ||
-                typeof participant.participant_id !== 'string' ||
+                typeof participant.participant_id !== "string" ||
                 participant.participant_id.trim().length === 0) {
-                throw new ProtocolError('INVALID_CONTROL_MESSAGE', `Room joined participant at index ${index} is invalid.`);
+                throw new ProtocolError("INVALID_CONTROL_MESSAGE", `Room joined participant at index ${index} is invalid.`);
             }
         }
     }
     if (payload.floor !== undefined && payload.floor !== null) {
         assertStringFields(payload.floor, [
-            'participant_id',
-            'lease_id',
-            'expires_at',
+            "participant_id",
+            "lease_id",
+            "expires_at",
         ]);
     }
 }
@@ -110,8 +117,8 @@ function assertNonEmptyStringFields(payload, fields) {
     assertStringFields(payload, fields);
     for (const field of fields) {
         const value = payload[field];
-        if (typeof value !== 'string' || value.trim().length === 0) {
-            throw new ProtocolError('INVALID_CONTROL_MESSAGE', `Control payload field "${field}" must be a non-empty string.`);
+        if (typeof value !== "string" || value.trim().length === 0) {
+            throw new ProtocolError("INVALID_CONTROL_MESSAGE", `Control payload field "${field}" must be a non-empty string.`);
         }
     }
 }
@@ -122,73 +129,71 @@ function assertNonEmptyStringFields(payload, fields) {
  */
 export function parseControlPayload(messageType, payload) {
     switch (messageType) {
-        case 'room.join':
-        case 'room.leave':
-        case 'room.left':
-        case 'ptt.request':
-            assertStringFields(payload, ['room_id']);
+        case "room.join":
+        case "room.leave":
+        case "room.left":
+        case "ptt.request":
+            assertStringFields(payload, ["room_id"]);
             break;
-        case 'room.joined': {
-            assertNonEmptyStringFields(payload, [
-                'room_id',
-                'participant_id',
-            ]);
-            const hasParticipants = Object.prototype.hasOwnProperty.call(payload, 'participants');
-            const hasFloor = Object.prototype.hasOwnProperty.call(payload, 'floor');
+        case "room.joined": {
+            assertNonEmptyStringFields(payload, ["room_id", "participant_id"]);
+            const hasParticipants = Object.hasOwn(payload, "participants");
+            const hasFloor = Object.hasOwn(payload, "floor");
             // O snapshot deve estar completo ou ausente (payload legado).
             if (hasParticipants !== hasFloor) {
-                throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Room joined snapshot must include both participants and floor.');
+                throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Room joined snapshot must include both participants and floor.");
             }
             // Compatibilidade com servidores antigos.
             if (!hasParticipants) {
                 break;
             }
             if (!Array.isArray(payload.participants)) {
-                throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Room joined participants must be an array.');
+                throw new ProtocolError("INVALID_CONTROL_MESSAGE", "Room joined participants must be an array.");
             }
             for (const participant of payload.participants) {
-                assertNonEmptyStringFields(participant, ['participant_id']);
+                assertNonEmptyStringFields(participant, ["participant_id"]);
+                assertOptionalStringField(participant, "display_name");
             }
             // Floor pode ser null quando ninguém está falando.
             if (payload.floor !== null) {
                 assertNonEmptyStringFields(payload.floor, [
-                    'participant_id',
-                    'lease_id',
-                    'expires_at',
+                    "participant_id",
+                    "lease_id",
+                    "expires_at",
                 ]);
             }
             break;
         }
-        case 'room.participant_joined':
-        case 'room.participant_left':
-        case 'ptt.released':
-        case 'ptt.expired':
-            assertStringFields(payload, ['room_id', 'participant_id']);
-            if (messageType === 'ptt.released' ||
-                messageType === 'ptt.expired') {
-                assertStringFields(payload, ['room_id', 'participant_id', 'lease_id']);
+        case "room.participant_joined":
+        case "room.participant_left":
+        case "ptt.released":
+        case "ptt.expired":
+            assertOptionalStringField(payload, "display_name");
+            assertStringFields(payload, ["room_id", "participant_id"]);
+            if (messageType === "ptt.released" || messageType === "ptt.expired") {
+                assertStringFields(payload, ["room_id", "participant_id", "lease_id"]);
             }
             break;
-        case 'ptt.renew':
-        case 'ptt.release':
-            assertStringFields(payload, ['room_id', 'lease_id']);
+        case "ptt.renew":
+        case "ptt.release":
+            assertStringFields(payload, ["room_id", "lease_id"]);
             break;
-        case 'ptt.granted':
-        case 'ptt.renewed':
+        case "ptt.granted":
+        case "ptt.renewed":
             assertStringFields(payload, [
-                'room_id',
-                'participant_id',
-                'lease_id',
-                'expires_at',
+                "room_id",
+                "participant_id",
+                "lease_id",
+                "expires_at",
             ]);
             break;
-        case 'ptt.denied':
-            assertStringFields(payload, ['room_id', 'code', 'message']);
+        case "ptt.denied":
+            assertStringFields(payload, ["room_id", "code", "message"]);
             break;
-        case 'error':
-            assertStringFields(payload, ['code', 'message']);
-            if (!isObject(payload) || typeof payload.retryable !== 'boolean') {
-                throw new ProtocolError('INVALID_CONTROL_MESSAGE', 'Control payload field "retryable" must be a boolean.');
+        case "error":
+            assertStringFields(payload, ["code", "message"]);
+            if (!isObject(payload) || typeof payload.retryable !== "boolean") {
+                throw new ProtocolError("INVALID_CONTROL_MESSAGE", 'Control payload field "retryable" must be a boolean.');
             }
             break;
     }

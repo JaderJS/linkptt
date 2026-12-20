@@ -21,6 +21,7 @@ export interface RoomJoinRequest {
 }
 export interface RoomJoinedParticipant {
     participant_id: string;
+    display_name?: string;
 }
 export interface RoomJoinedFloor {
     participant_id: string;
@@ -42,10 +43,12 @@ export interface RoomLeft {
 export interface RoomParticipantJoined {
     room_id: string;
     participant_id: string;
+    display_name?: string;
 }
 export interface RoomParticipantLeft {
     room_id: string;
     participant_id: string;
+    display_name?: string;
 }
 export interface PTTRequest {
     room_id: string;
@@ -89,20 +92,20 @@ export interface ErrorPayload {
 }
 /** Maps each known control message to its wire payload shape. */
 export interface ControlPayloadMap {
-    'room.join': RoomJoinRequest;
-    'room.joined': RoomJoined;
-    'room.leave': RoomLeaveRequest;
-    'room.left': RoomLeft;
-    'room.participant_joined': RoomParticipantJoined;
-    'room.participant_left': RoomParticipantLeft;
-    'ptt.request': PTTRequest;
-    'ptt.granted': PTTGranted;
-    'ptt.denied': PTTDenied;
-    'ptt.renew': PTTRenewRequest;
-    'ptt.renewed': PTTRenewed;
-    'ptt.release': PTTReleaseRequest;
-    'ptt.released': PTTReleased;
-    'ptt.expired': PTTExpired;
+    "room.join": RoomJoinRequest;
+    "room.joined": RoomJoined;
+    "room.leave": RoomLeaveRequest;
+    "room.left": RoomLeft;
+    "room.participant_joined": RoomParticipantJoined;
+    "room.participant_left": RoomParticipantLeft;
+    "ptt.request": PTTRequest;
+    "ptt.granted": PTTGranted;
+    "ptt.denied": PTTDenied;
+    "ptt.renew": PTTRenewRequest;
+    "ptt.renewed": PTTRenewed;
+    "ptt.release": PTTReleaseRequest;
+    "ptt.released": PTTReleased;
+    "ptt.expired": PTTExpired;
     error: ErrorPayload;
 }
 export type ControlMessageFor<TType extends KnownControlMessageType> = ControlMessage<ControlPayloadMap[TType]> & {

@@ -1,4 +1,4 @@
-import { type ControlMessage, type ControlPayloadMap, type KnownControlMessageType } from './messages';
+import { type ControlMessage, type ControlPayloadMap, type KnownControlMessageType } from "./messages";
 /**
  * Encodes a control envelope as JSON text, matching Go's EncodeControlMessage.
  * Unknown non-empty message types are allowed for forward compatibility.

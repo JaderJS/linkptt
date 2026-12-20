@@ -3,6 +3,11 @@ export type RoomSessionStatus =
 
 export type RoomFloorStatus = "unknown" | "free" | "held";
 
+export interface RoomParticipantDetails {
+  readonly participantId: string;
+  readonly displayName?: string;
+}
+
 export interface RoomFloorSnapshot {
   readonly status: RoomFloorStatus;
   readonly participantId?: string;
@@ -12,6 +17,7 @@ export interface RoomFloorSnapshot {
 
 export interface RoomJoinedParticipantPayload {
   readonly participant_id: string;
+  readonly display_name?: string;
 }
 
 export interface RoomJoinedFloorPayload {
@@ -31,6 +37,7 @@ export interface RoomSessionSnapshot {
   readonly status: RoomSessionStatus;
   readonly participantId?: string;
   readonly participants?: readonly string[];
+  readonly participantDetails?: readonly RoomParticipantDetails[];
   readonly floor: RoomFloorSnapshot;
   readonly error?: unknown;
 }
@@ -59,4 +66,5 @@ export interface RoomLeftPayload {
 export interface RoomParticipantPayload {
   readonly room_id: string;
   readonly participant_id: string;
+  readonly display_name?: string;
 }
