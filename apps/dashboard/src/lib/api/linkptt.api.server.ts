@@ -10,6 +10,8 @@ import type {
   CreateAccessTokenResponse,
   CreateRoomInput,
   CreateRoomResponse,
+  SetRoomPasswordInput,
+  SetRoomPasswordResponse,
 } from "./linkptt.types";
 import { getDashboardAuthContext } from "../auth.server";
 
@@ -43,59 +45,44 @@ function getApiBaseUrl(): string {
 
 function getApiErrorMessage(status: number, code?: string): string {
   switch (code) {
+    case "room_not_joinable":
+      return "Não é possível configurar a senha de uma sala fechada ou arquivada.";
     case "administrator_required":
       return "Esta área está disponível somente para administradores do LinkPTT.";
-
     case "access_token_not_found":
       return "A credencial solicitada não foi encontrada.";
-
     case "access_token_conflict":
       return "A credencial não pôde ser alterada devido a um conflito.";
-
     case "access_token_rooms_unavailable":
       return "Uma ou mais salas selecionadas não estão disponíveis.";
     case "room_not_found":
       return "A sala solicitada não foi encontrada.";
-
     case "room_not_empty":
       return "Não é possível encerrar uma sala que possui participantes.";
-
     case "invalid_request":
       return "A solicitação enviada para o servidor é inválida.";
-
     case "request_timeout":
       return "A solicitação expirou no servidor.";
-
     case "recording_not_found":
       return "A gravação solicitada não foi encontrada.";
-
     case "recording_audio_not_found":
       return "O arquivo de áudio desta gravação não foi encontrado.";
-
     case "recording_audio_unavailable":
       return "O áudio desta gravação ainda não está disponível.";
-
     case "organization_not_found":
       return "A organização solicitada não foi encontrada.";
-
     case "organization_forbidden":
       return "Você não possui permissão para realizar esta operação.";
-
     case "organization_member_not_found":
       return "O membro solicitado não foi encontrado.";
-
     case "organization_member_already_exists":
       return "Este usuário já pertence à organização.";
-
     case "organization_owner_protected":
       return "O proprietário não pode ser removido, suspenso ou rebaixado.";
-
     case "organization_member_suspended":
       return "O novo proprietário precisa ter uma associação ativa.";
-
     case "organization_suspended":
       return "A organização está suspensa e não pode receber novos membros.";
-
     default:
       return `Erro na API LinkPTT (HTTP ${status}).`;
   }
@@ -456,4 +443,16 @@ export function revokeAccessTokenInApi(tokenId: string) {
   return request<void>(`/api/v1/access-tokens/${encodeURIComponent(tokenId)}`, {
     method: "DELETE",
   });
+}
+
+export function setRoomPasswordInApi(input: SetRoomPasswordInput) {
+  return request<SetRoomPasswordResponse>(
+    `/api/v1/rooms/${encodeURIComponent(input.roomId)}/password`,
+    {
+      method: "PUT",
+      body: JSON.stringify({
+        password: input.password,
+      }),
+    },
+  );
 }

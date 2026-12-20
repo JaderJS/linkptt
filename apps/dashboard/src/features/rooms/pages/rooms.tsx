@@ -7,8 +7,11 @@ import {
   Radio,
   RefreshCw,
   Users,
+  KeyRound,
   X,
 } from "lucide-react";
+
+import { RoomPasswordSheet } from "../components/room-password-sheet";
 
 import {
   AlertDialog,
@@ -107,12 +110,25 @@ export function RoomsPage() {
   const [newRoomName, setNewRoomName] = useState("");
   const [newRoomDescription, setNewRoomDescription] = useState("");
 
+  const [roomForPassword, setRoomForPassword] = useState<RoomResponse | null>(
+    null,
+  );
+
+  const [passwordUpdatedRoomName, setPasswordUpdatedRoomName] = useState<
+    string | null
+  >(null);
+
   const rooms = roomsQuery.data ?? [];
   const openRooms = rooms.filter((room) => room.status === "open");
   const totalParticipants = rooms.reduce(
     (total, room) => total + room.participants.length,
     0,
   );
+
+  function openRoomPasswordSheet(room: RoomResponse) {
+    setPasswordUpdatedRoomName(null);
+    setRoomForPassword(room);
+  }
 
   function openCreateForm() {
     createMutation.reset();
@@ -426,22 +442,32 @@ export function RoomsPage() {
                       </TableCell>
 
                       <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Encerrar sala ${room.id}`}
-                          disabled={
-                            room.status !== "open" ||
-                            room.participants.length > 0 ||
-                            closeMutation.isPending
-                          }
-                          onClick={() => setRoomToClose(room)}
-                        >
-                          <Archive
-                            className="size-4 text-destructive"
-                            aria-label={`Arquivar sala ${room.id}`}
-                          />
-                        </Button>
+                        <div className="flex justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Configurar ou alterar senha de ${room.name}`}
+                            title="Configurar ou alterar senha"
+                            disabled={room.status !== "open"}
+                            onClick={() => openRoomPasswordSheet(room)}
+                          >
+                            <KeyRound className="size-4" />
+                          </Button>
+
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Encerrar sala ${room.id}`}
+                            disabled={
+                              room.status !== "open" ||
+                              room.participants.length > 0 ||
+                              closeMutation.isPending
+                            }
+                            onClick={() => setRoomToClose(room)}
+                          >
+                            <Archive className="size-4 text-destructive" />
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -461,6 +487,27 @@ export function RoomsPage() {
           )}
         </CardContent>
       </Card>
+
+      {passwordUpdatedRoomName && (
+        <div
+          role="status"
+          className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm"
+        >
+          A senha da sala <strong>{passwordUpdatedRoomName}</strong> foi
+          atualizada com sucesso.
+        </div>
+      )}
+
+      <RoomPasswordSheet
+        room={roomForPassword}
+        open={roomForPassword !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRoomForPassword(null);
+          }
+        }}
+        onSaved={setPasswordUpdatedRoomName}
+      />
 
       <AlertDialog
         open={roomToClose !== null}

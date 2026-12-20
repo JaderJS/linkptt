@@ -5,6 +5,7 @@ import type {
   OrganizationMemberStatus,
   CreateAccessTokenInput,
   CreateRoomInput,
+  SetRoomPasswordInput,
 } from "./linkptt.types";
 
 import {
@@ -27,6 +28,7 @@ import {
   getAccessTokensFromApi,
   createAccessTokenInApi,
   revokeAccessTokenInApi,
+  setRoomPasswordInApi,
 } from "./linkptt.api.server";
 
 export const getHealth = createServerFn({
@@ -416,4 +418,33 @@ export const revokeAccessToken = createServerFn({
       tokenId: data.tokenId,
       userId: data.userId,
     };
+  });
+
+export const setRoomPassword = createServerFn({
+  method: "POST",
+})
+  .validator((data: SetRoomPasswordInput) => {
+    const roomId = data.roomId.trim();
+    const password = data.password;
+
+    if (!roomId || roomId.length > 128) {
+      throw new Error("Identificador de sala inválido.");
+    }
+
+    if (
+      typeof password !== "string" ||
+      password.length === 0 ||
+      new TextEncoder().encode(password).byteLength > 1024
+    ) {
+      throw new Error("A senha deve possuir entre 1 e 1024 bytes.");
+    }
+
+    // Não aplicar trim na senha. Espaços são significativos.
+    return {
+      roomId,
+      password,
+    };
+  })
+  .handler(async ({ data }) => {
+    return setRoomPasswordInApi(data);
   });

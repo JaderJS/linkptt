@@ -125,3 +125,13 @@ export type CreateRoomResponse = {
   description: string;
   status: "open";
 };
+
+export type SetRoomPasswordInput = {
+  roomId: string;
+  password: string;
+};
+
+export type SetRoomPasswordResponse = {
+  room_id: string;
+  updated_at: string;
+};
