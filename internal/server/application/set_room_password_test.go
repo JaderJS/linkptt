@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/JaderJS/linkptt/internal/server/domain"
-	"github.com/JaderJS/linkptt/internal/server/infrastructure/memory"
 )
 
 type setRoomPasswordCredentialsFake struct {
@@ -66,17 +65,48 @@ func (f setRoomPasswordClockFake) Now() time.Time {
 	return f.now
 }
 
+type setRoomPasswordRoomsFake struct {
+	room *domain.Room
+}
+
+func (f *setRoomPasswordRoomsFake) FindByID(
+	ctx context.Context,
+	roomID string,
+) (*domain.Room, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if f.room == nil || f.room.ID() != roomID {
+		return nil, nil
+	}
+
+	return f.room, nil
+}
+
+func (f *setRoomPasswordRoomsFake) FindAll(
+	ctx context.Context,
+) ([]*domain.Room, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if f.room == nil {
+		return []*domain.Room{}, nil
+	}
+
+	return []*domain.Room{f.room}, nil
+}
+
 func newSetRoomPasswordFixture(
 	t *testing.T,
 ) (
 	*SetRoomPassword,
-	*memory.RoomRepository,
+	*setRoomPasswordRoomsFake,
 	*setRoomPasswordCredentialsFake,
 	*setRoomPasswordHasherFake,
 ) {
 	t.Helper()
-
-	rooms := memory.NewRoomRepository()
 
 	room, err := domain.NewRoomWithMetadata(
 		"room-001",
@@ -87,8 +117,8 @@ func newSetRoomPasswordFixture(
 		t.Fatal(err)
 	}
 
-	if err := rooms.Create(context.Background(), room); err != nil {
-		t.Fatal(err)
+	rooms := &setRoomPasswordRoomsFake{
+		room: room,
 	}
 
 	credentials := &setRoomPasswordCredentialsFake{}
