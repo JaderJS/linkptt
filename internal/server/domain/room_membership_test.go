@@ -16,7 +16,6 @@ func TestNewRoomMembership(t *testing.T) {
 	membership, err := NewRoomMembership(
 		" room-001 ",
 		" user-001 ",
-		" session-001 ",
 		now,
 	)
 	if err != nil {
@@ -29,10 +28,6 @@ func TestNewRoomMembership(t *testing.T) {
 
 	if membership.UserID != "user-001" {
 		t.Errorf("UserID = %q", membership.UserID)
-	}
-
-	if membership.SessionID != "session-001" {
-		t.Errorf("SessionID = %q", membership.SessionID)
 	}
 
 	if membership.JoinedAt.Location() != time.UTC {
@@ -48,40 +43,29 @@ func TestNewRoomMembershipRejectsInvalidData(t *testing.T) {
 	now := time.Now().UTC()
 
 	tests := []struct {
-		name      string
-		roomID    string
-		userID    string
-		sessionID string
-		joinedAt  time.Time
-		wantErr   error
+		name     string
+		roomID   string
+		userID   string
+		joinedAt time.Time
+		wantErr  error
 	}{
 		{
-			name:      "missing room",
-			userID:    "user-001",
-			sessionID: "session-001",
-			joinedAt:  now,
-			wantErr:   ErrInvalidRoomMembership,
-		},
-		{
-			name:      "missing user",
-			roomID:    "room-001",
-			sessionID: "session-001",
-			joinedAt:  now,
-			wantErr:   ErrInvalidRoomMembership,
-		},
-		{
-			name:     "missing session",
-			roomID:   "room-001",
+			name:     "missing room",
 			userID:   "user-001",
 			joinedAt: now,
 			wantErr:  ErrInvalidRoomMembership,
 		},
 		{
-			name:      "missing join time",
-			roomID:    "room-001",
-			userID:    "user-001",
-			sessionID: "session-001",
-			wantErr:   ErrInvalidTime,
+			name:     "missing user",
+			roomID:   "room-001",
+			joinedAt: now,
+			wantErr:  ErrInvalidRoomMembership,
+		},
+		{
+			name:    "missing join time",
+			roomID:  "room-001",
+			userID:  "user-001",
+			wantErr: ErrInvalidTime,
 		},
 	}
 
@@ -90,7 +74,6 @@ func TestNewRoomMembershipRejectsInvalidData(t *testing.T) {
 			_, err := NewRoomMembership(
 				test.roomID,
 				test.userID,
-				test.sessionID,
 				test.joinedAt,
 			)
 
@@ -113,7 +96,6 @@ func TestRoomMembershipKick(t *testing.T) {
 	membership, err := NewRoomMembership(
 		"room-001",
 		"user-001",
-		"session-001",
 		joinedAt,
 	)
 	if err != nil {
@@ -133,7 +115,6 @@ func TestRoomMembershipKick(t *testing.T) {
 		t.Fatal("unexpected kicked timestamp")
 	}
 
-	// Expulsar novamente não deve alterar o primeiro registro.
 	if err := membership.Kick(kickedAt.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +130,6 @@ func TestRoomMembershipKickRejectsInvalidTime(t *testing.T) {
 	membership, err := NewRoomMembership(
 		"room-001",
 		"user-001",
-		"session-001",
 		joinedAt,
 	)
 	if err != nil {
@@ -169,7 +149,6 @@ func TestRestoreRoomMembership(t *testing.T) {
 	membership, err := RestoreRoomMembership(
 		"room-001",
 		"user-001",
-		"session-001",
 		joinedAt,
 		&kickedAt,
 	)
@@ -184,7 +163,6 @@ func TestRestoreRoomMembership(t *testing.T) {
 	_, err = RestoreRoomMembership(
 		"room-001",
 		"user-001",
-		"session-001",
 		kickedAt,
 		&joinedAt,
 	)

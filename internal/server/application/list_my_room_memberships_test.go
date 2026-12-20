@@ -68,7 +68,6 @@ func newListMyRoomMembershipsTestMembership(
 	t *testing.T,
 	roomID string,
 	userID string,
-	sessionID string,
 	kickedAt *time.Time,
 ) domain.RoomMembership {
 	t.Helper()
@@ -82,7 +81,6 @@ func newListMyRoomMembershipsTestMembership(
 	membership, err := domain.RestoreRoomMembership(
 		roomID,
 		userID,
-		sessionID,
 		joinedAt,
 		kickedAt,
 	)
@@ -93,7 +91,7 @@ func newListMyRoomMembershipsTestMembership(
 	return membership
 }
 
-func TestListMyRoomMembershipsReturnsOnlyCurrentSession(t *testing.T) {
+func TestListMyRoomMembershipsReturnsOnlyCurrentUser(t *testing.T) {
 	kickedAt := time.Date(
 		2026, time.December, 20,
 		10, 30, 0, 0,
@@ -103,19 +101,16 @@ func TestListMyRoomMembershipsReturnsOnlyCurrentSession(t *testing.T) {
 	repository := &listMyRoomMembershipsRepositoryFake{
 		memberships: []domain.RoomMembership{
 			newListMyRoomMembershipsTestMembership(
-				t, "room-001", "user-001", "session-001", nil,
+				t, "room-001", "user-001", nil,
 			),
 			newListMyRoomMembershipsTestMembership(
-				t, "room-002", "user-001", "session-001", nil,
+				t, "room-002", "user-001", nil,
 			),
 			newListMyRoomMembershipsTestMembership(
-				t, "room-003", "user-001", "session-002", nil,
+				t, "room-003", "user-002", nil,
 			),
 			newListMyRoomMembershipsTestMembership(
-				t, "room-004", "user-002", "session-001", nil,
-			),
-			newListMyRoomMembershipsTestMembership(
-				t, "room-005", "user-001", "session-001", &kickedAt,
+				t, "room-004", "user-001", &kickedAt,
 			),
 		},
 	}
@@ -128,8 +123,7 @@ func TestListMyRoomMembershipsReturnsOnlyCurrentSession(t *testing.T) {
 	ctx := WithIdentity(
 		context.Background(),
 		Identity{
-			UserID:    "user-001",
-			SessionID: "session-001",
+			UserID: "user-001",
 		},
 	)
 
@@ -151,14 +145,19 @@ func TestListMyRoomMembershipsReturnsOnlyCurrentSession(t *testing.T) {
 		t.Fatalf("repository calls = %d, want 1", repository.calls)
 	}
 
-	if repository.userID != "user-001" ||
-		repository.sessionID != "session-001" {
-		t.Fatal("repository received the wrong identity")
+	if repository.userID != "user-001" {
+		t.Fatalf("repository user ID = %q, want user-001", repository.userID)
 	}
 }
 
-func TestListMyRoomMembershipsRequiresSessionID(t *testing.T) {
-	repository := &listMyRoomMembershipsRepositoryFake{}
+func TestListMyRoomMembershipsDoesNotRequireSessionID(t *testing.T) {
+	repository := &listMyRoomMembershipsRepositoryFake{
+		memberships: []domain.RoomMembership{
+			newListMyRoomMembershipsTestMembership(
+				t, "room-001", "user-001", nil,
+			),
+		},
+	}
 
 	useCase, err := NewListMyRoomMemberships(repository)
 	if err != nil {
@@ -172,17 +171,13 @@ func TestListMyRoomMembershipsRequiresSessionID(t *testing.T) {
 		},
 	)
 
-	_, err = useCase.Execute(ctx)
-
-	if !errors.Is(err, ErrRoomMembershipSessionRequired) {
-		t.Fatalf(
-			"error = %v, want ErrRoomMembershipSessionRequired",
-			err,
-		)
+	result, err := useCase.Execute(ctx)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
 	}
 
-	if repository.calls != 0 {
-		t.Fatal("repository must not be called without a session")
+	if len(result) != 1 || result[0].RoomID != "room-001" {
+		t.Fatalf("unexpected memberships: %+v", result)
 	}
 }
 

@@ -109,9 +109,8 @@ func newJoinRoomWithPasswordTestMemberships() *joinRoomWithPasswordTestMembershi
 func roomMembershipTestKey(
 	roomID string,
 	userID string,
-	sessionID string,
 ) string {
-	return roomID + "\x00" + userID + "\x00" + sessionID
+	return roomID + "\x00" + userID
 }
 
 func (r *joinRoomWithPasswordTestMemberships) Create(
@@ -127,7 +126,6 @@ func (r *joinRoomWithPasswordTestMemberships) Create(
 	key := roomMembershipTestKey(
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 	)
 
 	if _, exists := r.items[key]; exists {
@@ -139,22 +137,20 @@ func (r *joinRoomWithPasswordTestMemberships) Create(
 	return nil
 }
 
-func (r *joinRoomWithPasswordTestMemberships) FindByRoomUserSession(
+func (r *joinRoomWithPasswordTestMemberships) FindByRoomUser(
 	ctx context.Context,
 	roomID string,
 	userID string,
-	sessionID string,
 ) (domain.RoomMembership, bool, error) {
 	r.findCalls++
 
-	membership, exists := r.items[roomMembershipTestKey(roomID, userID, sessionID)]
+	membership, exists := r.items[roomMembershipTestKey(roomID, userID)]
 
 	return membership, exists, nil
 }
 
-func (r *joinRoomWithPasswordTestMemberships) ListActiveByUserSession(
+func (r *joinRoomWithPasswordTestMemberships) ListActiveByUser(
 	context.Context,
-	string,
 	string,
 ) ([]domain.RoomMembership, error) {
 	return nil, nil
@@ -162,7 +158,6 @@ func (r *joinRoomWithPasswordTestMemberships) ListActiveByUserSession(
 
 func (r *joinRoomWithPasswordTestMemberships) Kick(
 	context.Context,
-	string,
 	string,
 	string,
 	time.Time,
@@ -278,8 +273,7 @@ func TestJoinRoomWithPasswordJoinsPublicRoom(t *testing.T) {
 	}
 
 	if result.Membership.RoomID != "room-001" ||
-		result.Membership.UserID != "user-001" ||
-		result.Membership.SessionID != "session-001" {
+		result.Membership.UserID != "user-001" {
 		t.Fatalf("unexpected membership: %+v", result.Membership)
 	}
 
@@ -365,7 +359,6 @@ func TestJoinRoomWithPasswordReusesActiveMembership(t *testing.T) {
 	existing, err := domain.NewRoomMembership(
 		"room-001",
 		"user-001",
-		"session-001",
 		f.clock.now.Add(-time.Minute),
 	)
 	if err != nil {
@@ -375,7 +368,6 @@ func TestJoinRoomWithPasswordReusesActiveMembership(t *testing.T) {
 	f.memberships.items[roomMembershipTestKey(
 		"room-001",
 		"user-001",
-		"session-001",
 	)] = existing
 
 	result, err := f.useCase.Execute(
@@ -414,7 +406,6 @@ func TestJoinRoomWithPasswordRejectsKickedMembership(t *testing.T) {
 	existing, err := domain.RestoreRoomMembership(
 		"room-001",
 		"user-001",
-		"session-001",
 		joinedAt,
 		&kickedAt,
 	)
@@ -425,7 +416,6 @@ func TestJoinRoomWithPasswordRejectsKickedMembership(t *testing.T) {
 	f.memberships.items[roomMembershipTestKey(
 		"room-001",
 		"user-001",
-		"session-001",
 	)] = existing
 
 	_, err = f.useCase.Execute(
@@ -452,7 +442,7 @@ func TestJoinRoomWithPasswordRejectsKickedMembership(t *testing.T) {
 	}
 }
 
-func TestJoinRoomWithPasswordRequiresSessionID(t *testing.T) {
+func TestJoinRoomWithPasswordDoesNotRequireSessionID(t *testing.T) {
 	f := newJoinRoomWithPasswordFixture(t)
 
 	ctx := WithIdentity(
@@ -462,22 +452,22 @@ func TestJoinRoomWithPasswordRequiresSessionID(t *testing.T) {
 		},
 	)
 
-	_, err := f.useCase.Execute(
+	result, err := f.useCase.Execute(
 		ctx,
 		JoinRoomWithPasswordCommand{
 			RoomID: "room-001",
 		},
 	)
-
-	if !errors.Is(err, ErrRoomMembershipSessionRequired) {
-		t.Fatalf(
-			"error = %v, want ErrRoomMembershipSessionRequired",
-			err,
-		)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
 	}
 
-	if f.rooms.calls != 0 {
-		t.Fatal("room repository must not be called without a session")
+	if !result.Created {
+		t.Fatal("expected membership to be created")
+	}
+
+	if result.Membership.UserID != "user-001" {
+		t.Fatalf("unexpected membership: %+v", result.Membership)
 	}
 }
 

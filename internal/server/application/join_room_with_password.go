@@ -96,7 +96,7 @@ func (uc *JoinRoomWithPassword) Execute(
 	// Uma associação ativa já representa uma autorização válida
 	// desta sessão. Isso permite reconexões sem solicitar a senha
 	// novamente.
-	existing, found, err := uc.findExistingMembership(
+	existing, found, lookupErr := uc.findExistingMembership(
 		ctx,
 		roomID,
 		identity.UserID,
