@@ -21,7 +21,7 @@ import {
 
 import { useBrowserAudio } from "#/lib/linkptt/use.browser.audio";
 import { Button } from "@/components/ui/button";
-import { LinkPTTProvider, useLinkPTT } from "#/lib/linkptt/linkptt.provider";
+import { useLinkPTT } from "#/lib/linkptt/linkptt.provider";
 import { usePushToTalk } from "#/lib/linkptt/use.push.to.talk";
 import { useRouteContext } from "@tanstack/react-router";
 
@@ -29,38 +29,24 @@ import { useMemo, useState, type FormEvent } from "react";
 
 import {
   getTerminalRooms,
-  getTerminalRoomMemberships,
   joinTerminalRoom,
   type TerminalRoom,
 } from "#/lib/linkptt/rooms.functions";
 
 export const Route = createFileRoute("/rooms/$roomId")({
   loader: async () => {
-    const [availableRooms, memberships] = await Promise.all([
-      getTerminalRooms(),
-      getTerminalRoomMemberships(),
-    ]);
+    const [availableRooms] = await Promise.all([getTerminalRooms()]);
     return {
       availableRooms,
-      memberships,
     };
   },
   component: TerminalRoute,
 });
 
 function TerminalRoute() {
-  const { availableRooms, memberships } = Route.useLoaderData();
+  const { availableRooms } = Route.useLoaderData();
 
-  const initialRoomIds = useMemo(
-    () => memberships.map((membership) => membership.room_id),
-    [memberships],
-  );
-
-  return (
-    <LinkPTTProvider enabled={true} initialRoomIds={initialRoomIds}>
-      <TerminalPage availableRooms={availableRooms} />
-    </LinkPTTProvider>
-  );
+  return <TerminalPage availableRooms={availableRooms} />;
 }
 
 const connectionLabels = {

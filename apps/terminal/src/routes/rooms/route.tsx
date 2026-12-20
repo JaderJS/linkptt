@@ -15,6 +15,7 @@ export const Route = createFileRoute("/rooms")({
 
     return {
       availableRooms,
+      memberships,
       initialRoomIds: memberships.map((membership) => membership.room_id),
     };
   },
