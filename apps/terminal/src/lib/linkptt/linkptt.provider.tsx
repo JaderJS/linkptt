@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useRef,
   type ReactNode,
 } from "react";
 
@@ -66,6 +67,7 @@ interface LinkPTTContextValue {
   error: Error | null;
   joinRoom: (roomId: string) => Promise<RoomSessionSnapshot>;
   leaveRoom: (roomId: string) => Promise<void>;
+  refreshAuthorization: () => Promise<void>;
 }
 
 const initialConnection: ConnectionSupervisorSnapshot = {
@@ -79,15 +81,92 @@ const LinkPTTContext = createContext<LinkPTTContextValue | null>(null);
 interface LinkPTTProviderProps {
   children: ReactNode;
   enabled?: boolean;
+  initialRoomIds?: readonly string[];
 }
 
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
 
+type Supervisor = LinkPTTRuntime["supervisor"];
+
+type ConnectedClient = NonNullable<ConnectionSupervisorSnapshot["client"]>;
+
+function waitForSupervisorClient(
+  supervisor: Supervisor,
+  afterDisconnect: boolean,
+): Promise<ConnectedClient> {
+  const current = supervisor.state;
+
+  if (!afterDisconnect && current.status === "connected" && current.client) {
+    return Promise.resolve(current.client);
+  }
+
+  return new Promise((resolve, reject) => {
+    let disconnected = supervisor.state.status !== "connected";
+    let settled = false;
+
+    let timeout: ReturnType<typeof setTimeout>;
+
+    const unsubscribe = supervisor.on("state", (snapshot) => {
+      if (snapshot.status !== "connected") {
+        disconnected = true;
+      }
+
+      if (
+        snapshot.status === "connected" &&
+        snapshot.client &&
+        (!afterDisconnect || disconnected)
+      ) {
+        settled = true;
+        clearTimeout(timeout);
+        unsubscribe();
+        resolve(snapshot.client);
+        return;
+      }
+
+      if (snapshot.status === "stopped") {
+        settled = true;
+        clearTimeout(timeout);
+        unsubscribe();
+        reject(new Error("O supervisor WebSocket foi encerrado."));
+      }
+    });
+
+    timeout = setTimeout(() => {
+      if (settled) return;
+
+      settled = true;
+      unsubscribe();
+
+      reject(new Error("Tempo limite aguardando a reconexão WebSocket."));
+    }, 60_000);
+
+    // Revalida o estado depois de instalar o listener.
+    const latest = supervisor.state;
+
+    if (latest.status !== "connected") {
+      disconnected = true;
+    }
+
+    if (!afterDisconnect && latest.status === "connected" && latest.client) {
+      settled = true;
+      clearTimeout(timeout);
+      unsubscribe();
+      resolve(latest.client);
+    } else if (latest.status === "stopped") {
+      settled = true;
+      clearTimeout(timeout);
+      unsubscribe();
+      reject(new Error("O supervisor WebSocket foi encerrado."));
+    }
+  });
+}
+
 export function LinkPTTProvider({
   children,
   enabled = true,
+  initialRoomIds = [],
 }: LinkPTTProviderProps) {
   const [runtime, setRuntime] = useState<LinkPTTRuntime | null>(null);
   const [connection, setConnection] =
@@ -98,6 +177,8 @@ export function LinkPTTProvider({
   );
   const [floorStates, setFloorStates] = useState<readonly RoomFloorState[]>([]);
   const [error, setError] = useState<Error | null>(null);
+
+  const initialRoomsApplied = useRef(false);
 
   useEffect(() => {
     if (!enabled) return;
@@ -495,6 +576,45 @@ export function LinkPTTProvider({
     };
   }, [enabled]);
 
+  useEffect(() => {
+    if (
+      !runtime ||
+      connection.status !== "connected" ||
+      initialRoomsApplied.current
+    ) {
+      return;
+    }
+
+    initialRoomsApplied.current = true;
+
+    for (const roomId of initialRoomIds) {
+      void runtime.sessions.joinRoom(roomId).catch((cause: unknown) => {
+        console.error(`[LinkPTT] Falha ao restaurar a sala ${roomId}:`, cause);
+      });
+    }
+  }, [runtime, connection.status, initialRoomIds]);
+
+  const refreshAuthorization = useCallback(async () => {
+    if (!runtime) {
+      throw new Error("LinkPTT ainda não foi inicializado.");
+    }
+
+    const supervisor = runtime.supervisor;
+
+    const currentClient =
+      supervisor.currentClient ??
+      (await waitForSupervisorClient(supervisor, false));
+
+    // Instala o observador antes de desconectar.
+    const nextConnection = waitForSupervisorClient(supervisor, true);
+
+    await currentClient.disconnect();
+
+    // A ConnectionSupervisor tentará conectar novamente.
+    // O novo ticket será emitido e os vínculos serão consultados pelo Go.
+    await nextConnection;
+  }, [runtime]);
+
   const joinRoom = useCallback(
     async (roomId: string) => {
       if (!runtime) {
@@ -527,6 +647,7 @@ export function LinkPTTProvider({
       error,
       joinRoom,
       leaveRoom,
+      refreshAuthorization,
     }),
     [
       runtime,
@@ -537,6 +658,7 @@ export function LinkPTTProvider({
       error,
       joinRoom,
       leaveRoom,
+      refreshAuthorization,
     ],
   );
 

@@ -1,4 +1,3 @@
-import { useState, type FormEvent } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   LogOut,
@@ -15,6 +14,9 @@ import {
   UserPlus,
   UserMinus,
   Activity,
+  LoaderCircle,
+  LockKeyhole,
+  Search,
 } from "lucide-react";
 
 import { useBrowserAudio } from "#/lib/linkptt/use.browser.audio";
@@ -23,14 +25,40 @@ import { LinkPTTProvider, useLinkPTT } from "#/lib/linkptt/linkptt.provider";
 import { usePushToTalk } from "#/lib/linkptt/use.push.to.talk";
 import { useRouteContext } from "@tanstack/react-router";
 
+import { useMemo, useState, type FormEvent } from "react";
+
+import {
+  getTerminalRooms,
+  getTerminalRoomMemberships,
+  joinTerminalRoom,
+  type TerminalRoom,
+} from "#/lib/linkptt/rooms.functions";
+
 export const Route = createFileRoute("/")({
+  loader: async () => {
+    const [availableRooms, memberships] = await Promise.all([
+      getTerminalRooms(),
+      getTerminalRoomMemberships(),
+    ]);
+    return {
+      availableRooms,
+      memberships,
+    };
+  },
   component: TerminalRoute,
 });
 
 function TerminalRoute() {
+  const { availableRooms, memberships } = Route.useLoaderData();
+
+  const initialRoomIds = useMemo(
+    () => memberships.map((membership) => membership.room_id),
+    [memberships],
+  );
+
   return (
-    <LinkPTTProvider enabled={true}>
-      <TerminalPage />
+    <LinkPTTProvider enabled={true} initialRoomIds={initialRoomIds}>
+      <TerminalPage availableRooms={availableRooms} />
     </LinkPTTProvider>
   );
 }
@@ -89,7 +117,11 @@ const roomLabels = {
   failed: "Falha na operação",
 } as const;
 
-function TerminalPage() {
+function TerminalPage({
+  availableRooms,
+}: {
+  availableRooms: readonly TerminalRoom[];
+}) {
   const { user } = useRouteContext({ from: "__root__" });
 
   const browserAudio = useBrowserAudio();
@@ -104,13 +136,36 @@ function TerminalPage() {
     error,
     joinRoom,
     leaveRoom,
+    refreshAuthorization,
   } = useLinkPTT();
 
-  const [roomId, setRoomId] = useState("");
+  const [roomSearch, setRoomSearch] = useState("");
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [roomPassword, setRoomPassword] = useState("");
   const [busyRoomId, setBusyRoomId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const connected = connection.status === "connected";
+
+  const selectedRoom = availableRooms.find(
+    (room) => room.id === selectedRoomId,
+  );
+
+  const filteredAvailableRooms = useMemo(() => {
+    const search = roomSearch.trim().toLocaleLowerCase("pt-BR");
+
+    return availableRooms.filter((room) => {
+      if (!search) return true;
+
+      return [room.name, room.description, room.id].some((value) =>
+        value.toLocaleLowerCase("pt-BR").includes(search),
+      );
+    });
+  }, [availableRooms, roomSearch]);
+
+  const desiredRoomIds = new Set(
+    rooms.filter((room) => room.desired).map((room) => room.roomId),
+  );
 
   const floorStateByRoom = new Map(
     floorStates.map((state) => [state.roomId, state]),
@@ -119,16 +174,29 @@ function TerminalPage() {
   async function handleJoin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const normalizedRoomId = roomId.trim();
+    if (!selectedRoom || !connected) return;
 
-    if (!normalizedRoomId || !connected) return;
-
-    setBusyRoomId(normalizedRoomId);
+    setBusyRoomId(selectedRoom.id);
     setActionError(null);
 
     try {
-      await joinRoom(normalizedRoomId);
-      setRoomId("");
+      // 1. Cria ou reutiliza o vínculo persistente da sessão.
+      await joinTerminalRoom({
+        data: {
+          roomId: selectedRoom.id,
+          password: roomPassword,
+        },
+      });
+
+      // 2. Reconecta o WebSocket para atualizar AllowedRoomIDs.
+      //    As salas anteriormente desejadas serão restauradas pelo SDK.
+      await refreshAuthorization();
+
+      // 3. Entra na nova sala pelo protocolo PTT.
+      await joinRoom(selectedRoom.id);
+
+      setSelectedRoomId(null);
+      setRoomPassword("");
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -275,40 +343,182 @@ function TerminalPage() {
 
         <section className="flex flex-col gap-4">
           <div>
-            <h2 className="text-lg font-semibold">Entrar em uma sala</h2>
+            <h2 className="text-lg font-semibold">Descobrir salas</h2>
             <p className="text-sm text-muted-foreground">
-              Informe o identificador da sala que deseja acessar.
+              Pesquise as salas disponíveis e solicite acesso.
             </p>
           </div>
 
-          <form
-            onSubmit={handleJoin}
-            className="flex flex-col gap-3 sm:flex-row"
-          >
+          <div className="relative">
+            <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+
             <input
-              value={roomId}
-              onChange={(event) => setRoomId(event.target.value)}
-              placeholder="ID da sala"
-              disabled={!connected || busyRoomId !== null}
-              className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              value={roomSearch}
+              onChange={(event) => setRoomSearch(event.target.value)}
+              placeholder="Pesquisar por nome, descrição ou ID"
+              className="h-10 w-full rounded-lg border border-input bg-background pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
             />
+          </div>
 
-            <Button
-              type="submit"
-              disabled={
-                !connected ||
-                !roomId.trim() ||
-                busyRoomId !== null ||
-                rooms.some((room) => room.roomId === roomId.trim())
-              }
+          {filteredAvailableRooms.length === 0 ? (
+            <div className="rounded-xl border border-dashed p-8 text-center">
+              <p className="font-medium">Nenhuma sala encontrada</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Tente outro termo de pesquisa.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              {filteredAvailableRooms.map((room) => {
+                const alreadyDesired = desiredRoomIds.has(room.id);
+                const isSelected = selectedRoomId === room.id;
+                const isOpen = room.status === "open";
+
+                return (
+                  <article
+                    key={room.id}
+                    className={[
+                      "flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between",
+                      isSelected ? "border-primary bg-primary/5" : "bg-card",
+                    ].join(" ")}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate font-medium">{room.name}</p>
+
+                        {room.status !== "open" && (
+                          <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                            {room.status === "closed" ? "Fechada" : "Arquivada"}
+                          </span>
+                        )}
+                      </div>
+
+                      {room.description && (
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          {room.description}
+                        </p>
+                      )}
+
+                      <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                        {room.id}
+                      </p>
+
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {room.participants.length} participantes
+                      </p>
+                    </div>
+
+                    {alreadyDesired ? (
+                      <span className="shrink-0 rounded-md bg-green-500/10 px-3 py-2 text-xs font-medium text-green-600">
+                        Na sua sessão
+                      </span>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant={isSelected ? "secondary" : "outline"}
+                        disabled={!connected || !isOpen || busyRoomId !== null}
+                        onClick={() => {
+                          setSelectedRoomId(isSelected ? null : room.id);
+                          setRoomPassword("");
+                          setActionError(null);
+                        }}
+                      >
+                        {isSelected ? "Selecionada" : "Selecionar"}
+                      </Button>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {selectedRoom && (
+            <form
+              onSubmit={handleJoin}
+              className="flex flex-col gap-4 rounded-xl border bg-card p-4"
             >
-              <Radio />
-              Entrar na sala
-            </Button>
-          </form>
+              <div>
+                <h3 className="font-medium">{selectedRoom.name}</h3>
+                <p className="text-xs text-muted-foreground">
+                  Confirme a entrada nesta sala.
+                </p>
+              </div>
 
-          {actionError && (
-            <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+              <div className="flex flex-col gap-2">
+                <label htmlFor="room-password" className="text-sm font-medium">
+                  Senha da sala (quando necessária)
+                </label>
+
+                <div className="relative">
+                  <LockKeyhole className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+
+                  <input
+                    id="room-password"
+                    type="password"
+                    autoComplete="off"
+                    value={roomPassword}
+                    onChange={(event) => setRoomPassword(event.target.value)}
+                    placeholder="Deixe vazio para salas públicas"
+                    disabled={busyRoomId !== null}
+                    className="h-10 w-full rounded-lg border border-input bg-background pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  />
+                </div>
+
+                <p className="text-xs text-muted-foreground">
+                  A senha diferencia maiúsculas, minúsculas e espaços.
+                </p>
+              </div>
+
+              {actionError && (
+                <p
+                  role="alert"
+                  className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+                >
+                  {actionError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busyRoomId !== null}
+                  onClick={() => {
+                    setSelectedRoomId(null);
+                    setRoomPassword("");
+                    setActionError(null);
+                  }}
+                >
+                  Cancelar
+                </Button>
+
+                <Button
+                  type="submit"
+                  disabled={!connected || busyRoomId !== null}
+                >
+                  {busyRoomId === selectedRoom.id ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <Radio className="size-4" />
+                  )}
+                  Entrar na sala
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {!connected && (
+            <p className="text-xs text-muted-foreground">
+              A entrada em salas estará disponível quando a conexão estiver
+              ativa.
+            </p>
+          )}
+
+          {actionError && !selectedRoom && (
+            <p
+              role="alert"
+              className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+            >
               {actionError}
             </p>
           )}
@@ -341,6 +551,10 @@ function TerminalPage() {
           ) : (
             <div className="grid gap-3">
               {rooms.map((room) => {
+                const roomInfo = availableRooms.find(
+                  (item) => item.id === room.roomId,
+                );
+
                 const floorState = floorStateByRoom.get(room.roomId);
 
                 const floorStatusText =
@@ -373,7 +587,15 @@ function TerminalPage() {
                     className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0">
-                      <p className="truncate font-medium">Sala {room.roomId}</p>
+                      <p className="truncate font-medium">
+                        {roomInfo?.name ?? `Sala ${room.roomId}`}
+                      </p>
+
+                      {roomInfo?.description && (
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          {roomInfo.description}
+                        </p>
+                      )}
 
                       <p className="mt-1 text-sm text-muted-foreground">
                         {roomLabels[room.status]}
@@ -524,7 +746,7 @@ function TerminalPage() {
                           }[ptt.status]
                         : "Segure para falar"}
                     </Button>
-                    <Button
+                    {/* <Button
                       type="button"
                       variant="outline"
                       size="sm"
@@ -535,7 +757,7 @@ function TerminalPage() {
                     >
                       <LogOut />
                       Sair
-                    </Button>
+                    </Button> */}
                   </article>
                 );
               })}
