@@ -74,6 +74,16 @@ func run() error {
 		)
 	}
 
+	roomPasswordHandler, err := httpserver.NewRoomPasswordHandler(
+		deps.setRoomPassword,
+	)
+	if err != nil {
+		return fmt.Errorf(
+			"initialize room password HTTP handler: %w",
+			err,
+		)
+	}
+
 	recordingHandler, err := httpserver.NewRecordingHandler(
 		deps.listRoomRecordings,
 		deps.getRecording,
@@ -212,7 +222,7 @@ func run() error {
 		)
 	}
 
-	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketTicketsAndRoomMemberships(
+	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketTicketsAndRoomMembershipsAndRoomPasswords(
 		roomHandler,
 		websocketGateway,
 		accessTokenVerifier,
@@ -226,6 +236,7 @@ func run() error {
 		administratorIDs,
 		deps.roomMemberships,
 		roomMembershipHandler,
+		roomPasswordHandler,
 		recordingHandler,
 	)
 	if err != nil {

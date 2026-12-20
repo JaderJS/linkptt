@@ -71,6 +71,7 @@ type serverDependencies struct {
 
 	joinRoomWithPassword  *application.JoinRoomWithPassword
 	listMyRoomMemberships *application.ListMyRoomMemberships
+	setRoomPassword       *application.SetRoomPassword
 }
 
 func newServerDependencies() (serverDependencies, error) {
@@ -169,6 +170,21 @@ func newServerDependencies() (serverDependencies, error) {
 
 		return serverDependencies{}, fmt.Errorf(
 			"initialize list my room memberships: %w",
+			err,
+		)
+	}
+
+	setRoomPassword, err := application.NewSetRoomPassword(
+		rooms,
+		roomCredentials,
+		roomPasswordHasher,
+		systemClock,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize set room password: %w",
 			err,
 		)
 	}
@@ -578,5 +594,6 @@ func newServerDependencies() (serverDependencies, error) {
 
 		joinRoomWithPassword:  joinRoomWithPassword,
 		listMyRoomMemberships: listMyRoomMemberships,
+		setRoomPassword:       setRoomPassword,
 	}, nil
 }

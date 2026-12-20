@@ -451,3 +451,64 @@ func NewAuthenticatedRouterWithWebSocketTickets(
 
 	return mux, nil
 }
+
+func NewAuthenticatedRouterWithWebSocketTicketsAndRoomMembershipsAndRoomPasswords(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	deviceAuthenticator AuthenticateAccessTokenExecutor,
+	userAccessTokenLister ListAccessTokensExecutor,
+	sessionRegistry *AccessTokenSessionRegistry,
+	ticketStore *WebSocketTicketStore,
+	organizationHandler *OrganizationHandler,
+	managementHandler *OrganizationManagementHandler,
+	accessTokenHandler *AccessTokenHandler,
+	administratorIDs []string,
+	roomMembershipLister ActiveRoomMembershipLister,
+	roomMembershipHandler *RoomMembershipHandler,
+	roomPasswordHandler *RoomPasswordHandler,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	if roomPasswordHandler == nil {
+		return nil, application.ErrMissingDependency
+	}
+
+	baseRouter, err := NewAuthenticatedRouterWithWebSocketTicketsAndRoomMemberships(
+		roomHandler,
+		websocketHandler,
+		verifier,
+		deviceAuthenticator,
+		userAccessTokenLister,
+		sessionRegistry,
+		ticketStore,
+		organizationHandler,
+		managementHandler,
+		accessTokenHandler,
+		administratorIDs,
+		roomMembershipLister,
+		roomMembershipHandler,
+		recordingHandlers...,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	apiAuthentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	administratorAuthorization := RequireAdministrator(administratorIDs)
+
+	mux := http.NewServeMux()
+
+	roomPasswordHandler.registerRoutes(
+		mux,
+		apiAuthentication,
+		administratorAuthorization,
+	)
+
+	mux.Handle("/", baseRouter)
+
+	return mux, nil
+}
