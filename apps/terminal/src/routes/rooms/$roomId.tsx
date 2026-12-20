@@ -1,53 +1,40 @@
-import { createFileRoute } from "@tanstack/react-router";
+/** biome-ignore-all lint/suspicious/useIterableCallbackReturn: <explanation> */
 import {
-  LogOut,
-  Radio,
-  RefreshCw,
-  Wifi,
-  WifiOff,
-  Volume2,
-  VolumeX,
+  createFileRoute,
+  getRouteApi,
+  Link,
+  useRouteContext,
+} from "@tanstack/react-router";
+import {
+  Activity,
+  ArrowLeft,
+  History,
+  LoaderCircle,
   Mic,
   MicOff,
+  Radio,
+  RefreshCw,
   ShieldAlert,
   Unplug,
-  UserPlus,
   UserMinus,
-  Activity,
-  LoaderCircle,
-  LockKeyhole,
-  Search,
+  UserPlus,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { useBrowserAudio } from "#/lib/linkptt/use.browser.audio";
 import { Button } from "@/components/ui/button";
 import { useLinkPTT } from "#/lib/linkptt/linkptt.provider";
+import { useBrowserAudio } from "#/lib/linkptt/use.browser.audio";
 import { usePushToTalk } from "#/lib/linkptt/use.push.to.talk";
-import { useRouteContext } from "@tanstack/react-router";
 
-import { useMemo, useState, type FormEvent } from "react";
-
-import {
-  getTerminalRooms,
-  joinTerminalRoom,
-  type TerminalRoom,
-} from "#/lib/linkptt/rooms.functions";
+const roomsRoute = getRouteApi("/rooms");
 
 export const Route = createFileRoute("/rooms/$roomId")({
-  loader: async () => {
-    const [availableRooms] = await Promise.all([getTerminalRooms()]);
-    return {
-      availableRooms,
-    };
-  },
-  component: TerminalRoute,
+  component: RoomPage,
 });
-
-function TerminalRoute() {
-  const { availableRooms } = Route.useLoaderData();
-
-  return <TerminalPage availableRooms={availableRooms} />;
-}
 
 const connectionLabels = {
   idle: "Aguardando inicialização",
@@ -55,6 +42,23 @@ const connectionLabels = {
   connected: "Conectado",
   reconnecting: "Reconectando",
   stopped: "Desconectado",
+} as const;
+
+const roomLabels = {
+  desired: "Aguardando conexão",
+  joining: "Entrando na sala",
+  joined: "Conectado à sala",
+  leaving: "Saindo da sala",
+  failed: "Falha na conexão",
+} as const;
+
+const pttLabels = {
+  idle: "Segure para falar",
+  requesting: "Solicitando transmissão...",
+  starting: "Abrindo microfone...",
+  transmitting: "Transmitindo — solte para encerrar",
+  releasing: "Liberando transmissão...",
+  failed: "Falha na transmissão",
 } as const;
 
 const activityPresentation = {
@@ -95,23 +99,24 @@ const activityPresentation = {
   },
 } as const;
 
-const roomLabels = {
-  desired: "Aguardando conexão",
-  joining: "Entrando na sala",
-  joined: "Conectado à sala",
-  leaving: "Saindo da sala",
-  failed: "Falha na operação",
-} as const;
+type ActivityItem = {
+  id: number;
+  type: keyof typeof activityPresentation;
+  roomId: string;
+  participantId?: string;
+  actor: "self" | "participant";
+  detail?: string;
+  receivedAt: number;
+};
 
-function TerminalPage({
-  availableRooms,
-}: {
-  availableRooms: readonly TerminalRoom[];
-}) {
+type RoomTab = "events" | "history";
+
+function RoomPage() {
+  const { roomId } = Route.useParams();
+  const { availableRooms, memberships } = roomsRoute.useLoaderData();
   const { user } = useRouteContext({ from: "__root__" });
 
   const browserAudio = useBrowserAudio();
-
   const ptt = usePushToTalk();
 
   const {
@@ -119,96 +124,229 @@ function TerminalPage({
     rooms,
     roomActivity,
     floorStates,
-    error,
+    error: connectionError,
     joinRoom,
-    leaveRoom,
-    refreshAuthorization,
   } = useLinkPTT();
 
-  const [roomSearch, setRoomSearch] = useState("");
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
-  const [roomPassword, setRoomPassword] = useState("");
-  const [busyRoomId, setBusyRoomId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<RoomTab>("events");
+  const [retrying, setRetrying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<readonly ActivityItem[]>(
+    [],
+  );
+
+  const lastSeenEventId = useRef<number | null>(null);
+
+  const roomInfo = availableRooms.find((room) => room.id === roomId);
+  const roomSession = rooms.find((room) => room.roomId === roomId);
+  const floorState = floorStates.find((state) => state.roomId === roomId);
+
+  const isLinked = memberships.some(
+    (membership) => membership.room_id === roomId,
+  );
 
   const connected = connection.status === "connected";
+  const joined = roomSession?.status === "joined";
 
-  const selectedRoom = availableRooms.find(
-    (room) => room.id === selectedRoomId,
+  const participants =
+    roomSession?.participants ?? roomInfo?.participants ?? [];
+
+  const roomEvents = useMemo(
+    () => roomActivity.filter((event) => event.roomId === roomId),
+    [roomActivity, roomId],
   );
 
-  const filteredAvailableRooms = useMemo(() => {
-    const search = roomSearch.trim().toLocaleLowerCase("pt-BR");
+  const isCurrentPTT = ptt.activeRoomId === roomId;
 
-    return availableRooms.filter((room) => {
-      if (!search) return true;
+  const anotherRoomIsTransmitting = ptt.activeRoomId !== null && !isCurrentPTT;
 
-      return [room.name, room.description, room.id].some((value) =>
-        value.toLocaleLowerCase("pt-BR").includes(search),
-      );
-    });
-  }, [availableRooms, roomSearch]);
+  const floorAvailable =
+    floorState?.status === "free" ||
+    (floorState?.status === "held" && floorState.owner === "self") ||
+    isCurrentPTT;
 
-  const desiredRoomIds = new Set(
-    rooms.filter((room) => room.desired).map((room) => room.roomId),
-  );
+  const canUsePTT =
+    connected &&
+    joined &&
+    floorAvailable &&
+    !anotherRoomIsTransmitting &&
+    ptt.status !== "releasing";
 
-  const floorStateByRoom = new Map(
-    floorStates.map((state) => [state.roomId, state]),
-  );
+  const floorDescription =
+    floorState?.status === "free"
+      ? "Canal livre"
+      : floorState?.status === "held"
+        ? floorState.owner === "self"
+          ? "Você está com o direito de fala"
+          : "Outro participante está falando"
+        : "Aguardando estado do canal";
 
-  async function handleJoin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const floorTone =
+    floorState?.status === "free"
+      ? "bg-green-500"
+      : floorState?.status === "held"
+        ? floorState.owner === "self"
+          ? "bg-green-500"
+          : "bg-amber-500"
+        : "bg-muted-foreground/50";
 
-    if (!selectedRoom || !connected) return;
+  const floorTextTone =
+    floorState?.status === "held" && floorState.owner === "participant"
+      ? "text-amber-600 dark:text-amber-400"
+      : floorState?.status === "free" ||
+          (floorState?.status === "held" && floorState.owner === "self")
+        ? "text-green-600 dark:text-green-400"
+        : "text-muted-foreground";
 
-    setBusyRoomId(selectedRoom.id);
+  useEffect(() => {
+    const newestEventId = roomActivity.reduce(
+      (latest, event) => Math.max(latest, event.id),
+      0,
+    );
+
+    // Não exibe notificações antigas ao abrir ou trocar de sala.
+    if (lastSeenEventId.current === null) {
+      lastSeenEventId.current = newestEventId;
+      return;
+    }
+
+    const newEvents = roomActivity.filter(
+      (event) => event.roomId === roomId && event.id > lastSeenEventId.current!,
+    );
+
+    if (newEvents.length > 0) {
+      setNotifications((current) => [...newEvents, ...current].slice(0, 3));
+    }
+
+    lastSeenEventId.current = Math.max(lastSeenEventId.current, newestEventId);
+  }, [roomActivity, roomId]);
+
+  useEffect(() => {
+    if (notifications.length === 0) return;
+
+    const timers = notifications.map((notification) =>
+      window.setTimeout(() => {
+        setNotifications((current) =>
+          current.filter((item) => item.id !== notification.id),
+        );
+      }, 5_000),
+    );
+
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
+  }, [notifications]);
+
+  async function handleRetryJoin() {
+    setRetrying(true);
     setActionError(null);
 
     try {
-      // 1. Cria ou reutiliza o vínculo persistente da sessão.
-      await joinTerminalRoom({
-        data: {
-          roomId: selectedRoom.id,
-          password: roomPassword,
-        },
-      });
-
-      // 2. Reconecta o WebSocket para atualizar AllowedRoomIDs.
-      //    As salas anteriormente desejadas serão restauradas pelo SDK.
-      await refreshAuthorization();
-
-      // 3. Entra na nova sala pelo protocolo PTT.
-      await joinRoom(selectedRoom.id);
-
-      setSelectedRoomId(null);
-      setRoomPassword("");
+      await joinRoom(roomId);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusyRoomId(null);
+      setRetrying(false);
     }
   }
 
-  async function handleLeave(targetRoomId: string) {
-    setBusyRoomId(targetRoomId);
-    setActionError(null);
+  function handlePTTPress() {
+    void ptt.press(roomId);
+  }
 
-    try {
-      await leaveRoom(targetRoomId);
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusyRoomId(null);
-    }
+  function handlePTTRelease() {
+    void ptt.release(roomId);
+  }
+
+  if (!isLinked) {
+    return (
+      <main className="min-h-screen bg-background">
+        <div className="mx-auto flex max-w-3xl flex-col gap-4 p-6 md:p-10">
+          <Link
+            to="/rooms"
+            className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="size-4" />
+            Voltar às salas
+          </Link>
+
+          <section className="rounded-xl border border-dashed p-10 text-center">
+            <ShieldAlert className="mx-auto size-9 text-muted-foreground" />
+            <h1 className="mt-4 font-semibold">
+              Sala não vinculada à sua conta
+            </h1>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Solicite acesso à sala antes de tentar utilizá-la.
+            </p>
+          </section>
+        </div>
+      </main>
+    );
   }
 
   return (
     <main className="min-h-screen bg-background">
-      <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6 md:p-10">
-        <header className="flex items-center justify-between">
+      {/* Notificações de eventos em tempo real */}
+      <div
+        aria-live="polite"
+        aria-relevant="additions"
+        className="pointer-events-none fixed top-4 right-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+      >
+        {notifications.map((event) => {
+          const presentation = activityPresentation[event.type];
+          const Icon = presentation.Icon;
+
+          return (
+            <div
+              key={event.id}
+              className="pointer-events-auto flex items-start gap-3 rounded-xl border bg-card p-4 shadow-lg"
+            >
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <Icon className="size-4" />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold">{presentation.label}</p>
+                <p className="mt-1 truncate text-xs text-muted-foreground">
+                  {event.actor === "self"
+                    ? "Você"
+                    : `Participante: ${event.participantId ?? "não identificado"}`}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6 md:p-10">
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-col gap-3">
+            <Link
+              to="/rooms"
+              className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+            >
+              <ArrowLeft className="size-4" />
+              Voltar às salas
+            </Link>
+
+            <div className="flex items-center gap-3">
+              <div className="flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                <Radio className="size-6" />
+              </div>
+
+              <div>
+                <h1 className="text-2xl font-bold tracking-tight">
+                  {roomInfo?.name ?? `Sala ${roomId}`}
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {roomInfo?.description || "Comunicação Push-to-Talk"}
+                </p>
+              </div>
+            </div>
+          </div>
+
           <div className="flex items-center gap-3">
-            <div className="text-right">
+            <div className="hidden text-right sm:block">
               <p className="text-sm font-medium">
                 {user?.name || user?.email || "Usuário autenticado"}
               </p>
@@ -217,55 +355,37 @@ function TerminalPage({
               </p>
             </div>
 
-            <form method="post" action="/auth/logout">
-              <Button type="submit" variant="outline">
-                <LogOut />
-                Sair
-              </Button>
-            </form>
-          </div>
-          <Button
-            variant={
-              browserAudio.state.status === "playing" ? "secondary" : "outline"
-            }
-            disabled={!browserAudio.ready}
-            onClick={() => {
-              if (browserAudio.state.status === "playing") {
-                void browserAudio.stopAudio();
-              } else {
-                void browserAudio.enableAudio();
+            <Button
+              type="button"
+              variant={
+                browserAudio.state.status === "playing"
+                  ? "secondary"
+                  : "outline"
               }
-            }}
-          >
-            {browserAudio.state.status === "playing" ? (
-              <Volume2 />
-            ) : (
-              <VolumeX />
-            )}
-
-            {browserAudio.state.status === "playing"
-              ? "Áudio ativado"
-              : "Ativar áudio"}
-          </Button>
-
-          <div className="flex items-center gap-3">
-            <div className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <Radio className="size-6" />
-            </div>
-
-            <div>
-              <h1 className="text-xl font-bold tracking-tight">
-                LinkPTT Terminal
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                Comunicação Push-to-Talk
-              </p>
-            </div>
+              disabled={!browserAudio.ready}
+              onClick={() => {
+                if (browserAudio.state.status === "playing") {
+                  void browserAudio.stopAudio();
+                } else {
+                  void browserAudio.enableAudio();
+                }
+              }}
+            >
+              {browserAudio.state.status === "playing" ? (
+                <Volume2 />
+              ) : (
+                <VolumeX />
+              )}
+              {browserAudio.state.status === "playing"
+                ? "Áudio ativado"
+                : "Ativar áudio"}
+            </Button>
           </div>
         </header>
 
-        <section className="rounded-xl border bg-card p-5">
-          <div className="flex items-center justify-between gap-4">
+        {/* Estado da conexão */}
+        <section className="rounded-xl border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div
                 className={[
@@ -304,538 +424,349 @@ function TerminalPage({
             )}
           </div>
 
-          <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-            <span>Frames recebidos: {browserAudio.state.receivedFrames}</span>
-
-            <span>Frames reproduzidos: {browserAudio.state.playedFrames}</span>
-
-            <span>Frames descartados: {browserAudio.state.droppedFrames}</span>
-
-            <span>Frames no buffer: {browserAudio.state.bufferedFrames}</span>
-          </div>
-
-          {browserAudio.error && (
-            <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              {browserAudio.error.message}
-            </p>
-          )}
-
-          {error && (
-            <p className="mt-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              {error.message}
+          {(connectionError || browserAudio.error) && (
+            <p className="mt-3 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+              {(connectionError ?? browserAudio.error)?.message}
             </p>
           )}
         </section>
 
-        <section className="flex flex-col gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">Descobrir salas</h2>
-            <p className="text-sm text-muted-foreground">
-              Pesquise as salas disponíveis e solicite acesso.
+        {/* Informações da sala */}
+        <section className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border bg-card p-4">
+            <p className="text-sm text-muted-foreground">Estado da sala</p>
+            <p className="mt-1 font-medium">
+              {roomSession
+                ? roomLabels[roomSession.status]
+                : connected
+                  ? "Aguardando entrada na sala"
+                  : "Aguardando conexão"}
+            </p>
+
+            {roomSession?.error instanceof Error && (
+              <p className="mt-2 text-sm text-destructive">
+                {roomSession.error.message}
+              </p>
+            )}
+
+            {roomSession?.status === "failed" && connected && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-3"
+                disabled={retrying}
+                onClick={() => void handleRetryJoin()}
+              >
+                {retrying ? (
+                  <LoaderCircle className="size-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-4" />
+                )}
+                Tentar novamente
+              </Button>
+            )}
+          </div>
+
+          <div className="rounded-xl border bg-card p-4">
+            <p className="text-sm text-muted-foreground">Participantes</p>
+            <p className="mt-1 font-medium">
+              {participants.length}{" "}
+              {participants.length === 1
+                ? "participante conectado"
+                : "participantes conectados"}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {participants.map((participantId) => (
+                <span
+                  key={participantId}
+                  className="rounded-md bg-muted px-2 py-1 text-xs"
+                >
+                  {participantId === roomSession?.participantId
+                    ? "Você"
+                    : participantId}
+                </span>
+              ))}
+
+              {participants.length === 0 && (
+                <span className="text-xs text-muted-foreground">
+                  Nenhum participante informado.
+                </span>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Controle PTT */}
+        <section className="flex flex-col items-center gap-5 rounded-2xl border bg-card p-6 md:p-10">
+          <div className="text-center">
+            <h2 className="text-lg font-semibold">Push-to-Talk</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Pressione e mantenha pressionado para transmitir.
             </p>
           </div>
 
-          <div className="relative">
-            <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-
-            <input
-              value={roomSearch}
-              onChange={(event) => setRoomSearch(event.target.value)}
-              placeholder="Pesquisar por nome, descrição ou ID"
-              className="h-10 w-full rounded-lg border border-input bg-background pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          <div className="flex items-center gap-2">
+            <span
+              className={[
+                "size-2.5 rounded-full",
+                floorTone,
+                floorState?.status === "held" ? "animate-pulse" : "",
+              ].join(" ")}
             />
+            <span className={`text-sm font-medium ${floorTextTone}`}>
+              {floorDescription}
+            </span>
           </div>
 
-          {filteredAvailableRooms.length === 0 ? (
-            <div className="rounded-xl border border-dashed p-8 text-center">
-              <p className="font-medium">Nenhuma sala encontrada</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Tente outro termo de pesquisa.
-              </p>
-            </div>
-          ) : (
-            <div className="grid gap-2">
-              {filteredAvailableRooms.map((room) => {
-                const alreadyDesired = desiredRoomIds.has(room.id);
-                const isSelected = selectedRoomId === room.id;
-                const isOpen = room.status === "open";
+          <Button
+            type="button"
+            size="lg"
+            variant={
+              isCurrentPTT && ptt.status === "transmitting"
+                ? "destructive"
+                : "default"
+            }
+            className="h-44 w-full max-w-sm touch-none select-none rounded-3xl text-xl font-semibold shadow-lg"
+            disabled={!canUsePTT}
+            aria-label={
+              isCurrentPTT ? pttLabels[ptt.status] : "Segure para falar"
+            }
+            aria-pressed={isCurrentPTT && ptt.status === "transmitting"}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
 
-                return (
-                  <article
-                    key={room.id}
-                    className={[
-                      "flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between",
-                      isSelected ? "border-primary bg-primary/5" : "bg-card",
-                    ].join(" ")}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate font-medium">{room.name}</p>
-
-                        {room.status !== "open" && (
-                          <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                            {room.status === "closed" ? "Fechada" : "Arquivada"}
-                          </span>
-                        )}
-                      </div>
-
-                      {room.description && (
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          {room.description}
-                        </p>
-                      )}
-
-                      <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                        {room.id}
-                      </p>
-
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        {room.participants.length} participantes
-                      </p>
-                    </div>
-
-                    {alreadyDesired ? (
-                      <span className="shrink-0 rounded-md bg-green-500/10 px-3 py-2 text-xs font-medium text-green-600">
-                        Na sua sessão
-                      </span>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant={isSelected ? "secondary" : "outline"}
-                        disabled={!connected || !isOpen || busyRoomId !== null}
-                        onClick={() => {
-                          setSelectedRoomId(isSelected ? null : room.id);
-                          setRoomPassword("");
-                          setActionError(null);
-                        }}
-                      >
-                        {isSelected ? "Selecionada" : "Selecionar"}
-                      </Button>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-
-          {selectedRoom && (
-            <form
-              onSubmit={handleJoin}
-              className="flex flex-col gap-4 rounded-xl border bg-card p-4"
-            >
-              <div>
-                <h3 className="font-medium">{selectedRoom.name}</h3>
-                <p className="text-xs text-muted-foreground">
-                  Confirme a entrada nesta sala.
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <label htmlFor="room-password" className="text-sm font-medium">
-                  Senha da sala (quando necessária)
-                </label>
-
-                <div className="relative">
-                  <LockKeyhole className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-
-                  <input
-                    id="room-password"
-                    type="password"
-                    autoComplete="off"
-                    value={roomPassword}
-                    onChange={(event) => setRoomPassword(event.target.value)}
-                    placeholder="Deixe vazio para salas públicas"
-                    disabled={busyRoomId !== null}
-                    className="h-10 w-full rounded-lg border border-input bg-background pr-3 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                  />
-                </div>
-
-                <p className="text-xs text-muted-foreground">
-                  A senha diferencia maiúsculas, minúsculas e espaços.
-                </p>
-              </div>
-
-              {actionError && (
-                <p
-                  role="alert"
-                  className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
-                >
-                  {actionError}
-                </p>
+              event.currentTarget.setPointerCapture(event.pointerId);
+              handlePTTPress();
+            }}
+            onPointerUp={handlePTTRelease}
+            onPointerCancel={handlePTTRelease}
+            onLostPointerCapture={handlePTTRelease}
+            onKeyDown={(event) => {
+              if (
+                (event.key === " " || event.key === "Enter") &&
+                !event.repeat
+              ) {
+                event.preventDefault();
+                handlePTTPress();
+              }
+            }}
+            onKeyUp={(event) => {
+              if (event.key === " " || event.key === "Enter") {
+                event.preventDefault();
+                handlePTTRelease();
+              }
+            }}
+            onBlur={handlePTTRelease}
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            <span className="flex flex-col items-center gap-3 text-center">
+              {isCurrentPTT && ptt.status === "transmitting" ? (
+                <Mic className="size-12" />
+              ) : (
+                <MicOff className="size-12" />
               )}
 
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busyRoomId !== null}
-                  onClick={() => {
-                    setSelectedRoomId(null);
-                    setRoomPassword("");
-                    setActionError(null);
-                  }}
-                >
-                  Cancelar
-                </Button>
-
-                <Button
-                  type="submit"
-                  disabled={!connected || busyRoomId !== null}
-                >
-                  {busyRoomId === selectedRoom.id ? (
-                    <LoaderCircle className="size-4 animate-spin" />
-                  ) : (
-                    <Radio className="size-4" />
-                  )}
-                  Entrar na sala
-                </Button>
-              </div>
-            </form>
-          )}
+              {isCurrentPTT ? pttLabels[ptt.status] : "Segure para falar"}
+            </span>
+          </Button>
 
           {!connected && (
-            <p className="text-xs text-muted-foreground">
-              A entrada em salas estará disponível quando a conexão estiver
-              ativa.
+            <p className="text-center text-sm text-muted-foreground">
+              Aguarde a conexão com o servidor.
             </p>
           )}
 
-          {actionError && !selectedRoom && (
+          {connected && !joined && (
+            <p className="text-center text-sm text-muted-foreground">
+              A transmissão estará disponível após entrar na sala.
+            </p>
+          )}
+
+          {joined &&
+            floorState?.status === "held" &&
+            floorState.owner === "participant" && (
+              <p className="text-center text-sm text-muted-foreground">
+                O canal está sendo utilizado por outro participante.
+              </p>
+            )}
+
+          {joined && floorState?.status === "unknown" && (
+            <p className="text-center text-sm text-muted-foreground">
+              Aguardando confirmação do estado do canal.
+            </p>
+          )}
+
+          {anotherRoomIsTransmitting && (
+            <p className="text-center text-sm text-muted-foreground">
+              Você já está transmitindo ou solicitando fala em outra sala.
+            </p>
+          )}
+
+          {(ptt.error || actionError) && (
             <p
               role="alert"
-              className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
+              className="w-full max-w-sm rounded-lg bg-destructive/10 p-3 text-sm text-destructive"
             >
-              {actionError}
+              {actionError ?? ptt.error?.message}
             </p>
           )}
         </section>
 
+        {/* Abas de atividade e histórico */}
         <section className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-semibold">Minhas salas</h2>
-              <p className="text-sm text-muted-foreground">
-                {rooms.length}{" "}
-                {rooms.length === 1 ? "sala registrada" : "salas registradas"}
-              </p>
-            </div>
+          <div
+            role="tablist"
+            aria-label="Conteúdo da sala"
+            className="flex border-b"
+          >
+            <button
+              type="button"
+              role="tab"
+              id="room-events-tab"
+              aria-selected={activeTab === "events"}
+              aria-controls="room-events-panel"
+              onClick={() => setActiveTab("events")}
+              className={[
+                "flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors",
+                activeTab === "events"
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              ].join(" ")}
+            >
+              <Activity className="size-4" />
+              Eventos WebSocket
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              id="room-history-tab"
+              aria-selected={activeTab === "history"}
+              aria-controls="room-history-panel"
+              onClick={() => setActiveTab("history")}
+              className={[
+                "flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors",
+                activeTab === "history"
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground",
+              ].join(" ")}
+            >
+              <History className="size-4" />
+              Histórico de áudio
+            </button>
           </div>
 
-          {rooms.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed p-10 text-center">
-              <div className="flex size-12 items-center justify-center rounded-full bg-muted">
-                <Radio className="size-6 text-muted-foreground" />
-              </div>
-
+          {activeTab === "events" && (
+            <div
+              id="room-events-panel"
+              role="tabpanel"
+              aria-labelledby="room-events-tab"
+              className="flex flex-col gap-4"
+            >
               <div>
-                <p className="font-medium">Nenhuma sala adicionada</p>
+                <h2 className="font-semibold">Atividade da sala</h2>
                 <p className="text-sm text-muted-foreground">
-                  Entre em uma sala para começar.
+                  Entradas, saídas e movimentações do Push-to-Talk.
                 </p>
               </div>
-            </div>
-          ) : (
-            <div className="grid gap-3">
-              {rooms.map((room) => {
-                const roomInfo = availableRooms.find(
-                  (item) => item.id === room.roomId,
-                );
 
-                const floorState = floorStateByRoom.get(room.roomId);
+              {roomEvents.length === 0 ? (
+                <div className="rounded-xl border border-dashed p-10 text-center">
+                  <Activity className="mx-auto size-8 text-muted-foreground" />
+                  <p className="mt-3 font-medium">Nenhum evento recebido</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Os eventos desta sala aparecerão aqui em tempo real.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col divide-y rounded-xl border bg-card">
+                  {roomEvents.map((event) => {
+                    const presentation = activityPresentation[event.type];
 
-                const floorStatusText =
-                  floorState?.status === "held"
-                    ? floorState.owner === "self"
-                      ? "Você está com o direito de fala"
-                      : "Outro participante está falando"
-                    : floorState?.status === "free"
-                      ? "Canal livre"
-                      : "Estado do direito de fala desconhecido";
+                    const Icon = presentation.Icon;
 
-                const floorStatusTone =
-                  floorState?.status === "held"
-                    ? floorState.owner === "self"
-                      ? "bg-green-500"
-                      : "bg-amber-500"
-                    : floorState?.status === "free"
-                      ? "bg-muted-foreground"
-                      : "bg-muted-foreground/50";
+                    const toneClass = {
+                      success: "bg-green-500/10 text-green-600",
+                      muted: "bg-muted text-muted-foreground",
+                      warning: "bg-amber-500/10 text-amber-600",
+                    }[presentation.tone];
 
-                const floorTextTone =
-                  floorState?.status === "held"
-                    ? floorState.owner === "self"
-                      ? "text-green-600 dark:text-green-400"
-                      : "text-amber-600 dark:text-amber-400"
-                    : "text-muted-foreground";
-                return (
-                  <article
-                    key={room.roomId}
-                    className="flex flex-col gap-4 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">
-                        {roomInfo?.name ?? `Sala ${room.roomId}`}
-                      </p>
-
-                      {roomInfo?.description && (
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          {roomInfo.description}
-                        </p>
-                      )}
-
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {roomLabels[room.status]}
-                      </p>
-
-                      {room.participantId && (
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          Participante: {room.participantId}
-                        </p>
-                      )}
-
-                      {room.participants !== undefined && (
-                        <div className="mt-3 rounded-lg border p-3">
-                          <div className="mb-2 flex items-center justify-between">
-                            <p className="text-sm font-medium">Participantes</p>
-
-                            <span className="text-xs text-muted-foreground">
-                              {room.participants.length}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap gap-2">
-                            {room.participants.map((participantId) => (
-                              <span
-                                key={participantId}
-                                className="rounded-md bg-muted px-2 py-1 text-xs"
-                              >
-                                {participantId === room.participantId
-                                  ? "Você"
-                                  : participantId}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="mt-3 flex items-start gap-3 rounded-lg border p-3">
-                        <span
+                    return (
+                      <article
+                        key={event.id}
+                        className="flex items-center gap-3 p-4"
+                      >
+                        <div
                           className={[
-                            "mt-1.5 size-2 shrink-0 rounded-full",
-                            floorStatusTone,
-                            floorState?.status === "held"
-                              ? "animate-pulse"
-                              : "",
+                            "flex size-9 shrink-0 items-center justify-center rounded-full",
+                            toneClass,
                           ].join(" ")}
-                        />
+                        >
+                          <Icon className="size-4" />
+                        </div>
 
-                        <div className="min-w-0">
-                          <p className={`text-sm font-medium ${floorTextTone}`}>
-                            {floorStatusText}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium">
+                            {presentation.label}
                           </p>
 
-                          {floorState?.status === "held" && (
-                            <>
-                              <p className="mt-1 truncate text-xs text-muted-foreground">
-                                Titular:{" "}
-                                {floorState.owner === "self"
-                                  ? "Você"
-                                  : (floorState.participantId ??
-                                    "Não identificado")}
-                              </p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {event.actor === "self"
+                              ? "Você"
+                              : `Participante: ${event.participantId ?? "não informado"}`}
+                          </p>
 
-                              {floorState.expiresAt &&
-                                Number.isFinite(
-                                  Date.parse(floorState.expiresAt),
-                                ) && (
-                                  <p className="mt-1 text-xs text-muted-foreground">
-                                    Expira às{" "}
-                                    {new Date(
-                                      floorState.expiresAt,
-                                    ).toLocaleTimeString("pt-BR")}
-                                  </p>
-                                )}
-                            </>
+                          {event.detail && (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {event.detail}
+                            </p>
                           )}
                         </div>
-                      </div>
 
-                      {room.error instanceof Error && (
-                        <p className="mt-2 text-sm text-destructive">
-                          {room.error.message}
-                        </p>
-                      )}
-                    </div>
-                    <Button
-                      type="button"
-                      size="lg"
-                      variant={
-                        ptt.activeRoomId === room.roomId &&
-                        ptt.status === "transmitting"
-                          ? "destructive"
-                          : "secondary"
-                      }
-                      className="touch-none select-none"
-                      disabled={
-                        !connected ||
-                        room.status !== "joined" ||
-                        (ptt.activeRoomId !== null &&
-                          ptt.activeRoomId !== room.roomId) ||
-                        ptt.status === "releasing"
-                      }
-                      onPointerDown={(event) => {
-                        if (event.button !== 0) return;
+                        <time
+                          dateTime={new Date(event.receivedAt).toISOString()}
+                          className="shrink-0 text-xs text-muted-foreground"
+                        >
+                          {new Date(event.receivedAt).toLocaleTimeString(
+                            "pt-BR",
+                          )}
+                        </time>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
-                        event.currentTarget.setPointerCapture(event.pointerId);
-
-                        void ptt.press(room.roomId);
-                      }}
-                      onPointerUp={() => {
-                        void ptt.release(room.roomId);
-                      }}
-                      onPointerCancel={() => {
-                        void ptt.release(room.roomId);
-                      }}
-                      onLostPointerCapture={() => {
-                        void ptt.release(room.roomId);
-                      }}
-                      onKeyDown={(event) => {
-                        if (
-                          (event.key === " " || event.key === "Enter") &&
-                          !event.repeat
-                        ) {
-                          event.preventDefault();
-                          void ptt.press(room.roomId);
-                        }
-                      }}
-                      onKeyUp={(event) => {
-                        if (event.key === " " || event.key === "Enter") {
-                          event.preventDefault();
-                          void ptt.release(room.roomId);
-                        }
-                      }}
-                      onBlur={() => {
-                        void ptt.release(room.roomId);
-                      }}
-                      onContextMenu={(event) => event.preventDefault()}
-                    >
-                      <Radio className="size-5" />
-
-                      {ptt.activeRoomId === room.roomId
-                        ? {
-                            requesting: "Solicitando transmissão...",
-                            starting: "Abrindo microfone...",
-                            transmitting: "Transmitindo — solte para encerrar",
-                            releasing: "Liberando transmissão...",
-                            failed: "Falha na transmissão",
-                            idle: "Segure para falar",
-                          }[ptt.status]
-                        : "Segure para falar"}
-                    </Button>
-                    {/* <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        busyRoomId !== null || room.status === "leaving"
-                      }
-                      onClick={() => void handleLeave(room.roomId)}
-                    >
-                      <LogOut />
-                      Sair
-                    </Button> */}
-                  </article>
-                );
-              })}
+          {activeTab === "history" && (
+            <div
+              id="room-history-panel"
+              role="tabpanel"
+              aria-labelledby="room-history-tab"
+              className="rounded-xl border border-dashed p-10 text-center"
+            >
+              <History className="mx-auto size-8 text-muted-foreground" />
+              <p className="mt-3 font-medium">Histórico de áudio</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                O histórico de transmissões desta sala será disponibilizado
+                nesta aba.
+              </p>
             </div>
           )}
         </section>
 
-        <section className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-semibold">Atividade das salas</h2>
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
+          <span className="break-all">ID da sala: {roomId}</span>
 
-              <p className="text-sm text-muted-foreground">
-                Entradas, saídas e movimentações do Push-to-Talk.
-              </p>
-            </div>
-
-            <Activity className="size-5 text-muted-foreground" />
-          </div>
-
-          {roomActivity.length === 0 ? (
-            <div className="rounded-xl border border-dashed p-8 text-center">
-              <p className="text-sm text-muted-foreground">
-                Nenhuma atividade recebida até agora.
-              </p>
-            </div>
-          ) : (
-            <div className="flex flex-col divide-y rounded-xl border bg-card">
-              {roomActivity.map((event) => {
-                const presentation = activityPresentation[event.type];
-                const Icon = presentation.Icon;
-
-                const toneClass = {
-                  success: "bg-green-500/10 text-green-600",
-                  muted: "bg-muted text-muted-foreground",
-                  warning: "bg-amber-500/10 text-amber-600",
-                }[presentation.tone];
-
-                return (
-                  <article
-                    key={event.id}
-                    className="flex items-center gap-3 p-4"
-                  >
-                    <div
-                      className={[
-                        "flex size-9 shrink-0 items-center justify-center rounded-full",
-                        toneClass,
-                      ].join(" ")}
-                    >
-                      <Icon className="size-4" />
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium">
-                        {presentation.label}
-                      </p>
-
-                      <p className="truncate text-xs text-muted-foreground">
-                        Sala: {event.roomId}
-                      </p>
-
-                      <p className="truncate text-xs text-muted-foreground">
-                        {event.actor === "self"
-                          ? "Você"
-                          : `Participante: ${event.participantId ?? "não informado"}`}
-                      </p>
-
-                      {event.detail && (
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {event.detail}
-                        </p>
-                      )}
-                    </div>
-
-                    <time
-                      dateTime={new Date(event.receivedAt).toISOString()}
-                      className="shrink-0 text-xs text-muted-foreground"
-                    >
-                      {new Date(event.receivedAt).toLocaleTimeString("pt-BR")}
-                    </time>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {ptt.error && (
-          <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-            {ptt.error.message}
-          </p>
-        )}
+          <Link
+            to="/rooms"
+            className="font-medium text-primary hover:underline"
+          >
+            Voltar à lista de salas
+          </Link>
+        </footer>
       </div>
     </main>
   );
