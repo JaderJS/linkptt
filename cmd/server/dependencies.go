@@ -65,6 +65,12 @@ type serverDependencies struct {
 	reactivateOrganization        *application.ReactivateOrganization
 
 	roomMemberships *postgresinfra.RoomMembershipRepository
+	roomCredentials *postgresinfra.RoomCredentialRepository
+
+	roomPasswordHasher *identity.RoomPasswordHasher
+
+	joinRoomWithPassword  *application.JoinRoomWithPassword
+	listMyRoomMemberships *application.ListMyRoomMemberships
 }
 
 func newServerDependencies() (serverDependencies, error) {
@@ -114,6 +120,16 @@ func newServerDependencies() (serverDependencies, error) {
 		)
 	}
 
+	roomCredentials, err := postgresinfra.NewRoomCredentialRepository(pool)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"create postgres room credential repository: %w",
+			err,
+		)
+	}
+
 	organizations, err := postgresinfra.NewOrganizationRepository(pool)
 	if err != nil {
 		pool.Close()
@@ -126,6 +142,36 @@ func newServerDependencies() (serverDependencies, error) {
 
 	ids := identity.NewUUIDGenerator()
 	systemClock := clockinfra.NewSystemClock()
+
+	roomPasswordHasher := identity.NewRoomPasswordHasher()
+
+	joinRoomWithPassword, err := application.NewJoinRoomWithPassword(
+		rooms,
+		roomCredentials,
+		roomMemberships,
+		roomPasswordHasher,
+		systemClock,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize join room with password: %w",
+			err,
+		)
+	}
+
+	listMyRoomMemberships, err := application.NewListMyRoomMemberships(
+		roomMemberships,
+	)
+	if err != nil {
+		pool.Close()
+
+		return serverDependencies{}, fmt.Errorf(
+			"initialize list my room memberships: %w",
+			err,
+		)
+	}
 
 	accessTokens, err := postgresinfra.NewAccessTokenRepository(pool)
 	if err != nil {
@@ -526,5 +572,11 @@ func newServerDependencies() (serverDependencies, error) {
 		reactivateOrganization:        reactivateOrganization,
 
 		roomMemberships: roomMemberships,
+		roomCredentials: roomCredentials,
+
+		roomPasswordHasher: roomPasswordHasher,
+
+		joinRoomWithPassword:  joinRoomWithPassword,
+		listMyRoomMemberships: listMyRoomMemberships,
 	}, nil
 }
