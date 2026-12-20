@@ -195,10 +195,7 @@ func TestWebSocketTicketAuthenticationConsumesTicketAndAuthenticatesJWT(
 	}
 
 	verifier := websocketAuthVerifierFake{
-		principal: &authn.Principal{
-			Subject:  "user-123",
-			ClientID: "terminal-client",
-		},
+		principal: principal,
 	}
 
 	tokenLister := &websocketUserTokenListerFake{
@@ -222,6 +219,7 @@ func TestWebSocketTicketAuthenticationConsumesTicketAndAuthenticatesJWT(
 		tokenLister,
 		registry,
 		store,
+		membershipLister,
 	)
 	if err != nil {
 		t.Fatalf("create middleware: %v", err)
@@ -243,6 +241,25 @@ func TestWebSocketTicketAuthenticationConsumesTicketAndAuthenticatesJWT(
 
 		if identity.UserID != "user-123" {
 			t.Errorf("user ID = %q, want user-123", identity.UserID)
+		}
+
+		if identity.SessionID != "session-123" {
+			t.Errorf(
+				"session ID = %q, want session-123",
+				identity.SessionID,
+			)
+		}
+
+		if membershipLister.calls != 1 {
+			t.Errorf(
+				"membership lookup calls = %d, want 1",
+				membershipLister.calls,
+			)
+		}
+
+		if membershipLister.userID != "user-123" ||
+			membershipLister.sessionID != "session-123" {
+			t.Error("membership lookup used the wrong identity")
 		}
 
 		if !identity.AllowsRoom("room-member-002") {
