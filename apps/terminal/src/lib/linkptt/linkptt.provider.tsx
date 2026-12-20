@@ -34,6 +34,7 @@ interface RoomActivityItem {
   readonly type: RoomActivityType;
   readonly roomId: string;
   readonly participantId?: string;
+  readonly displayName?: string;
   readonly actor: RoomActivityActor;
   readonly detail?: string;
   readonly receivedAt: number;
@@ -356,6 +357,7 @@ export function LinkPTTProvider({
       event: {
         roomId: string;
         participantId?: string;
+        displayName?: string;
       },
       actor: RoomActivityActor,
       detail?: string,
@@ -369,6 +371,7 @@ export function LinkPTTProvider({
         actor,
         receivedAt: Date.now(),
         ...(event.participantId ? { participantId: event.participantId } : {}),
+        ...(event.displayName ? { displayName: event.displayName } : {}),
         ...(detail ? { detail } : {}),
       };
 

@@ -104,6 +104,7 @@ type ActivityItem = {
   type: keyof typeof activityPresentation;
   roomId: string;
   participantId?: string;
+  displayName?: string;
   actor: "self" | "participant";
   detail?: string;
   receivedAt: number;
@@ -150,6 +151,18 @@ function RoomPage() {
 
   const participants =
     roomSession?.participants ?? roomInfo?.participants ?? [];
+
+  const participantItems = participants.map((participantId) => {
+    const displayName = roomSession?.participantDetails
+      ?.find((participant) => participant.participantId === participantId)
+      ?.displayName?.trim();
+
+    return {
+      participantId,
+      displayName: displayName || participantId,
+      isSelf: participantId === roomSession?.participantId,
+    };
+  });
 
   const roomEvents = useMemo(
     () => roomActivity.filter((event) => event.roomId === roomId),
@@ -477,18 +490,23 @@ function RoomPage() {
                 : "participantes conectados"}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {participants.map((participantId) => (
-                <span
-                  key={participantId}
-                  className="rounded-md bg-muted px-2 py-1 text-xs"
-                >
-                  {participantId === roomSession?.participantId
-                    ? "Você"
-                    : participantId}
-                </span>
-              ))}
+              {participantItems.map(
+                ({ participantId, displayName, isSelf }) => (
+                  <span
+                    key={participantId}
+                    title={`ID: ${participantId}`}
+                    className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs"
+                  >
+                    <span>{displayName}</span>
 
-              {participants.length === 0 && (
+                    {isSelf && (
+                      <span className="text-muted-foreground">(você)</span>
+                    )}
+                  </span>
+                ),
+              )}
+
+              {participantItems.length === 0 && (
                 <span className="text-xs text-muted-foreground">
                   Nenhum participante informado.
                 </span>
@@ -686,6 +704,17 @@ function RoomPage() {
 
                     const Icon = presentation.Icon;
 
+                    const participantDisplayName =
+                      event.displayName?.trim() ||
+                      roomSession?.participantDetails
+                        ?.find(
+                          (participant) =>
+                            participant.participantId === event.participantId,
+                        )
+                        ?.displayName?.trim() ||
+                      event.participantId ||
+                      "não informado";
+
                     const toneClass = {
                       success: "bg-green-500/10 text-green-600",
                       muted: "bg-muted text-muted-foreground",
@@ -714,7 +743,7 @@ function RoomPage() {
                           <p className="truncate text-xs text-muted-foreground">
                             {event.actor === "self"
                               ? "Você"
-                              : `Participante: ${event.participantId ?? "não informado"}`}
+                              : `Participante: ${participantDisplayName}`}
                           </p>
 
                           {event.detail && (
