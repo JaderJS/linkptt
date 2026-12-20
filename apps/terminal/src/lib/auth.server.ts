@@ -86,8 +86,8 @@ function getIdentityConfig(): IdentityConfig {
   return {
     issuer: env.LINKPTT_IDENTITY_ISSUER,
     resource: env.LINKPTT_IDENTITY_RESOURCE,
-    clientId: env.LINKPTT_IDENTITY_CLIENT_ID,
-    clientSecret: env.LINKPTT_IDENTITY_CLIENT_SECRET,
+    clientId: env.LINKPTT_TERMINAL_IDENTITY_CLIENT_ID,
+    clientSecret: env.LINKPTT_TERMINAL_IDENTITY_CLIENT_SECRET,
     redirectURI: env.LINKPTT_TERMINAL_IDENTITY_REDIRECT_URI,
   };
 }
