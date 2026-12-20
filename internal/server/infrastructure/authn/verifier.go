@@ -44,8 +44,9 @@ type Principal struct {
 }
 
 type discoveryDocument struct {
-	Issuer  string `json:"issuer"`
-	JWKSURI string `json:"jwks_uri"`
+	Issuer           string `json:"issuer"`
+	JWKSURI          string `json:"jwks_uri"`
+	UserInfoEndpoint string `json:"userinfo_endpoint"`
 }
 
 type accessTokenClaims struct {
@@ -60,6 +61,9 @@ type accessTokenClaims struct {
 type Verifier struct {
 	issuer   string
 	resource string
+
+	client           *http.Client
+	userInfoEndpoint string
 
 	jwks *jwksCache
 	now  func() time.Time
@@ -176,15 +180,37 @@ func NewVerifier(
 		return nil, err
 	}
 
+	var userInfoEndpoint string
+
+	if discovery.UserInfoEndpoint != "" {
+		userInfoURL, err := validateEndpointURL(
+			discovery.UserInfoEndpoint,
+			"UserInfo endpoint",
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		if issuerURL.Scheme == "https" && userInfoURL.Scheme != "https" {
+			return nil, errors.New(
+				"UserInfo endpoint must use HTTPS when issuer uses HTTPS",
+			)
+		}
+
+		userInfoEndpoint = userInfoURL.String()
+	}
+
 	// Não aceitamos downgrade HTTPS -> HTTP.
 	if issuerURL.Scheme == "https" && jwksURL.Scheme != "https" {
 		return nil, errors.New("JWKS URI must use HTTPS when issuer uses HTTPS")
 	}
 
 	return &Verifier{
-		issuer:   issuer,
-		resource: resource,
-		now:      now,
+		issuer:           issuer,
+		resource:         resource,
+		client:           client,
+		userInfoEndpoint: userInfoEndpoint,
+		now:              now,
 		jwks: newJWKSCache(
 			jwksURL.String(),
 			client,
@@ -405,4 +431,79 @@ func isLoopbackHost(host string) bool {
 	ip := net.ParseIP(host)
 
 	return ip != nil && ip.IsLoopback()
+}
+
+func (v *Verifier) ResolveDisplayName(
+	ctx context.Context,
+	accessToken string,
+	expectedSubject string,
+) (string, error) {
+	if v == nil || v.client == nil || v.userInfoEndpoint == "" {
+		return "", errors.New("OIDC UserInfo endpoint unavailable")
+	}
+
+	if ctx == nil {
+		return "", errors.New("authentication context is required")
+	}
+
+	accessToken = strings.TrimSpace(accessToken)
+	expectedSubject = strings.TrimSpace(expectedSubject)
+
+	if accessToken == "" ||
+		strings.ContainsAny(accessToken, "\r\n\t ") ||
+		expectedSubject == "" {
+		return "", errors.New("invalid UserInfo request parameters")
+	}
+
+	request, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		v.userInfoEndpoint,
+		nil,
+	)
+	if err != nil {
+		return "", err
+	}
+
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Authorization", "Bearer "+accessToken)
+
+	response, err := v.client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("request OIDC UserInfo: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf(
+			"OIDC UserInfo returned HTTP %d",
+			response.StatusCode,
+		)
+	}
+
+	body, err := io.ReadAll(
+		io.LimitReader(response.Body, maxDiscoveryBytes+1),
+	)
+	if err != nil {
+		return "", err
+	}
+
+	if len(body) > maxDiscoveryBytes {
+		return "", errors.New("OIDC UserInfo response exceeds size limit")
+	}
+
+	var userInfo struct {
+		Subject string `json:"sub"`
+		Name    string `json:"name"`
+	}
+
+	if err := json.Unmarshal(body, &userInfo); err != nil {
+		return "", fmt.Errorf("decode OIDC UserInfo: %w", err)
+	}
+
+	if strings.TrimSpace(userInfo.Subject) != expectedSubject {
+		return "", errors.New("OIDC UserInfo subject mismatch")
+	}
+
+	return strings.TrimSpace(userInfo.Name), nil
 }

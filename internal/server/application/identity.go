@@ -6,8 +6,9 @@ import (
 )
 
 type Identity struct {
-	UserID    string
-	SessionID string
+	UserID      string
+	SessionID   string
+	DisplayName string
 
 	// AccessTokenIDs identifica as credenciais que concederam
 	// acesso a esta sessão. Pode conter mais de um ID para OIDC.
@@ -33,6 +34,7 @@ func WithIdentity(
 
 	identity.UserID = strings.TrimSpace(identity.UserID)
 	identity.SessionID = strings.TrimSpace(identity.SessionID)
+	identity.DisplayName = strings.TrimSpace(identity.DisplayName)
 	identity.AccessTokenIDs = normalizeIdentityValues(
 		identity.AccessTokenIDs,
 	)

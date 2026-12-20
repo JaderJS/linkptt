@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,13 +26,14 @@ type verifierTestClaims struct {
 }
 
 type verifierTestEnvironment struct {
-	verifier   *Verifier
-	server     *httptest.Server
-	issuer     string
-	resource   string
-	kid        string
-	now        time.Time
-	privateKey ed25519.PrivateKey
+	verifier        *Verifier
+	server          *httptest.Server
+	issuer          string
+	resource        string
+	userInfoSubject string
+	kid             string
+	now             time.Time
+	privateKey      ed25519.PrivateKey
 }
 
 func newVerifierTestEnvironment(
@@ -45,10 +47,11 @@ func newVerifierTestEnvironment(
 	}
 
 	env := &verifierTestEnvironment{
-		resource:   "https://linkptt.fieldlink.net.br",
-		kid:        "test-signing-key",
-		now:        time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
-		privateKey: privateKey,
+		resource:        "https://linkptt.fieldlink.net.br",
+		kid:             "test-signing-key",
+		userInfoSubject: "user-123",
+		now:             time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
+		privateKey:      privateKey,
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(
@@ -56,6 +59,21 @@ func newVerifierTestEnvironment(
 			w.Header().Set("Content-Type", "application/json")
 
 			switch r.URL.Path {
+
+			case "/userinfo":
+				if !strings.HasPrefix(
+					r.Header.Get("Authorization"),
+					"Bearer ",
+				) {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"sub":  env.userInfoSubject,
+					"name": "Operador de Rádio",
+				})
+
 			case "/issuer/.well-known/openid-configuration":
 				_ = json.NewEncoder(w).Encode(discoveryDocument{
 					Issuer:  env.issuer,
@@ -455,5 +473,38 @@ func TestVerifierVerifyWrapsInvalidJWTError(t *testing.T) {
 			"expected ErrInvalidAccessToken, got %v",
 			err,
 		)
+	}
+}
+
+func TestVerifierResolveDisplayName(t *testing.T) {
+	env := newVerifierTestEnvironment(t)
+
+	name, err := env.verifier.ResolveDisplayName(
+		context.Background(),
+		"test-access-token",
+		"user-123",
+	)
+
+	if err != nil {
+		t.Fatalf("ResolveDisplayName() error = %v", err)
+	}
+
+	if name != "Operador de Rádio" {
+		t.Fatalf("name = %q, want Operador de Rádio", name)
+	}
+}
+
+func TestVerifierResolveDisplayNameRejectsSubjectMismatch(t *testing.T) {
+	env := newVerifierTestEnvironment(t)
+	env.userInfoSubject = "another-user"
+
+	_, err := env.verifier.ResolveDisplayName(
+		context.Background(),
+		"test-access-token",
+		"user-123",
+	)
+
+	if err == nil {
+		t.Fatal("expected subject mismatch error")
 	}
 }

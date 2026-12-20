@@ -27,6 +27,14 @@ type AuthenticateAccessTokenExecutor interface {
 	) (application.AuthenticateAccessTokenResult, error)
 }
 
+type AccessTokenDisplayNameResolver interface {
+	ResolveDisplayName(
+		ctx context.Context,
+		accessToken string,
+		expectedSubject string,
+	) (string, error)
+}
+
 // RequireWebSocketAuthentication aceita JWT do Identity ou um token
 // de dispositivo LinkPTT. A identidade resultante sempre possui
 // escopo restrito de salas.
@@ -221,6 +229,7 @@ func authenticateDeviceWebSocket(
 
 	identity := application.Identity{
 		UserID:               userID,
+		DisplayName:          userID,
 		AccessTokenIDs:       []string{tokenID},
 		AllowedRoomIDs:       confirmed.RoomIDs,
 		RoomAccessRestricted: true,
@@ -357,6 +366,33 @@ func authenticateUserWebSocket(
 			identity,
 			memberships,
 		)
+	}
+
+	// O nome é informação de apresentação. Uma falha no UserInfo
+	// não pode impedir uma autenticação válida.
+	identity.DisplayName = identity.UserID
+
+	if resolver, ok := verifier.(AccessTokenDisplayNameResolver); ok {
+		hasProfileScope := false
+
+		for _, scope := range principal.Scopes {
+			if scope == "profile" {
+				hasProfileScope = true
+				break
+			}
+		}
+
+		if hasProfileScope {
+			displayName, err := resolver.ResolveDisplayName(
+				sessionCtx,
+				rawToken,
+				identity.UserID,
+			)
+
+			if err == nil && strings.TrimSpace(displayName) != "" {
+				identity.DisplayName = strings.TrimSpace(displayName)
+			}
+		}
 	}
 
 	sessionCtx = authn.WithPrincipal(sessionCtx, principal)
