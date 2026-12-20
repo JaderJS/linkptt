@@ -7,6 +7,13 @@ import (
 	"github.com/JaderJS/linkptt/internal/server/domain"
 )
 
+// RoomPasswordHasher hashes and verifies room passwords.
+type RoomPasswordHasher interface {
+	Hash(password string) (string, error)
+
+	Verify(encodedHash string, password string) (bool, error)
+}
+
 // EventPublisher publishes application events to interested components.
 //
 // Events passed in the same call must preserve their order.
