@@ -29,7 +29,7 @@ export const Route = createFileRoute("/")({
 
 function TerminalRoute() {
   return (
-    <LinkPTTProvider enabled={false}>
+    <LinkPTTProvider enabled={true}>
       <TerminalPage />
     </LinkPTTProvider>
   );

@@ -99,6 +99,8 @@ func run() error {
 
 	sessionRegistry := httpserver.NewAccessTokenSessionRegistry()
 
+	websocketTicketStore := httpserver.NewWebSocketTicketStore()
+
 	accessTokenHandler, err := httpserver.NewAccessTokenHandler(
 		deps.createAccessToken,
 		deps.listAccessTokens,
@@ -199,13 +201,14 @@ func run() error {
 		)
 	}
 
-	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenAuthentication(
+	handler, err := httpserver.NewAuthenticatedRouterWithWebSocketTickets(
 		roomHandler,
 		websocketGateway,
 		accessTokenVerifier,
 		deps.authenticateAccessToken,
 		deps.listAccessTokens,
 		sessionRegistry,
+		websocketTicketStore,
 		organizationHandler,
 		organizationManagementHandler,
 		accessTokenHandler,

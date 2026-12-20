@@ -13,6 +13,8 @@ import type {
   RoomSessionSnapshot,
 } from "@linkptt/sdk";
 
+import { requestWebSocketTicket } from "./websocket-ticket.client";
+
 import { createLinkPTTRuntime, type LinkPTTRuntime } from "./runtime";
 
 type RoomActivityType =
@@ -109,7 +111,10 @@ export function LinkPTTProvider({
     let active = true;
     let nextRoomEventId = 0;
 
-    const instance = createLinkPTTRuntime({ endpoint });
+    const instance = createLinkPTTRuntime({
+      endpoint,
+      getWebSocketTicket: requestWebSocketTicket,
+    });
 
     function syncRoomFloorStates(nextRooms: readonly RoomSessionSnapshot[]) {
       if (!active) return;

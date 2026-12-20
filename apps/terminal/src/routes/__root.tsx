@@ -29,7 +29,9 @@ export const Route = createRootRoute({
   }),
   beforeLoad: async ({ location }) => {
     const isPublicRoute =
-      location.pathname === "/login" || location.pathname.startsWith("/auth/");
+      location.pathname === "/login" ||
+      location.pathname === "/api/websocket-ticket" ||
+      location.pathname.startsWith("/auth/");
 
     if (isPublicRoute) {
       return { user: null };

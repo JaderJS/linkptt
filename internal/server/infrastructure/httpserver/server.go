@@ -324,3 +324,69 @@ func NewAuthenticatedRouterWithWebSocketAndOrganizationManagementAndAccessTokenA
 		recordingHandlers...,
 	), nil
 }
+
+// NewAuthenticatedRouterWithWebSocketTickets registra o roteador
+// autenticado com suporte a tickets temporários para WebSocket.
+func NewAuthenticatedRouterWithWebSocketTickets(
+	roomHandler *RoomHandler,
+	websocketHandler http.Handler,
+	verifier AccessTokenVerifier,
+	deviceAuthenticator AuthenticateAccessTokenExecutor,
+	userAccessTokenLister ListAccessTokensExecutor,
+	sessionRegistry *AccessTokenSessionRegistry,
+	ticketStore *WebSocketTicketStore,
+	organizationHandler *OrganizationHandler,
+	managementHandler *OrganizationManagementHandler,
+	accessTokenHandler *AccessTokenHandler,
+	administratorIDs []string,
+	recordingHandlers ...*RecordingHandler,
+) (http.Handler, error) {
+	apiAuthentication, err := RequireAuthentication(verifier)
+	if err != nil {
+		return nil, err
+	}
+
+	websocketAuthentication, err := RequireWebSocketAuthenticationWithTickets(
+		verifier,
+		deviceAuthenticator,
+		userAccessTokenLister,
+		sessionRegistry,
+		ticketStore,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	ticketHandler, err := NewWebSocketTicketHandler(ticketStore)
+	if err != nil {
+		return nil, err
+	}
+
+	if administratorIDs == nil {
+		administratorIDs = []string{}
+	}
+
+	baseRouter := newRouterWithWebSocket(
+		roomHandler,
+		organizationHandler,
+		managementHandler,
+		websocketHandler,
+		apiAuthentication,
+		websocketAuthentication,
+		administratorIDs,
+		accessTokenHandler,
+		recordingHandlers...,
+	)
+
+	mux := http.NewServeMux()
+
+	// A rota específica é registrada antes do roteador geral.
+	mux.Handle(
+		"POST /api/v1/websocket-tickets",
+		apiAuthentication(ticketHandler),
+	)
+
+	mux.Handle("/", baseRouter)
+
+	return mux, nil
+}

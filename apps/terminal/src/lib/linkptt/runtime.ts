@@ -54,18 +54,27 @@ const audioCodec = createAudioFrameCodec({
 
 export interface LinkPTTRuntimeOptions {
   endpoint: string;
+  getWebSocketTicket: () => Promise<string>;
 }
 
-export function createLinkPTTRuntime({ endpoint }: LinkPTTRuntimeOptions) {
+export function createLinkPTTRuntime({
+  endpoint,
+  getWebSocketTicket,
+}: LinkPTTRuntimeOptions) {
   const supervisor = new ConnectionSupervisor({
-    createClient: () =>
-      new LinkPTTClient({
+    createClient: async () => {
+      // Cada tentativa de conexão recebe um ticket novo.
+      const ticket = await getWebSocketTicket();
+
+      return new LinkPTTClient({
         transport: new WebSocketControlTransport({
           endpoint,
+          protocols: `linkptt-ticket.${ticket}`,
           codec: controlCodec,
           audioCodec,
         }),
-      }),
+      });
+    },
   });
 
   const sessions = new SessionManager({

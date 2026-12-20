@@ -244,16 +244,6 @@ export async function completeAuthorizationResponse(
     incomingURL.host !== expectedRedirect.host ||
     incomingURL.pathname !== expectedRedirect.pathname
   ) {
-    // console.error("[LinkPTT Auth] OAuth callback URL mismatch:", {
-    //   received: {
-    //     origin: incomingURL.origin,
-    //     pathname: incomingURL.pathname,
-    //   },
-    //   expected: {
-    //     origin: expectedRedirect.origin,
-    //     pathname: expectedRedirect.pathname,
-    //   },
-    // });
     throw new Error("Unexpected OAuth callback URL.");
   }
 
