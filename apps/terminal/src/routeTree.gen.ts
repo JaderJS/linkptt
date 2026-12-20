@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as RoomsRouteRouteImport } from './routes/rooms/route'
 import { Route as ApiWebsocketTicketRouteImport } from './routes/api/websocket-ticket'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as AuthLoginRouteImport } from './routes/auth/login'
@@ -26,6 +27,11 @@ const IndexRoute = IndexRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RoomsRouteRoute = RoomsRouteRouteImport.update({
+  id: '/rooms',
+  path: '/rooms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiWebsocketTicketRoute = ApiWebsocketTicketRouteImport.update({
@@ -49,18 +55,19 @@ const AuthLogoutRoute = AuthLogoutRouteImport.update({
   getParentRoute: () => rootRouteImport,
 } as any)
 const RoomsIndexRoute = RoomsIndexRouteImport.update({
-  id: '/rooms/',
-  path: '/rooms/',
-  getParentRoute: () => rootRouteImport,
+  id: '/',
+  path: '/',
+  getParentRoute: () => RoomsRouteRoute,
 } as any)
 const RoomsRoomIdRoute = RoomsRoomIdRouteImport.update({
-  id: '/rooms/$roomId',
-  path: '/rooms/$roomId',
-  getParentRoute: () => rootRouteImport,
+  id: '/$roomId',
+  path: '/$roomId',
+  getParentRoute: () => RoomsRouteRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/rooms': typeof RoomsRouteRouteWithChildren
   '/login': typeof LoginRoute
   '/api/websocket-ticket': typeof ApiWebsocketTicketRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -82,6 +89,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/rooms': typeof RoomsRouteRouteWithChildren
   '/login': typeof LoginRoute
   '/api/websocket-ticket': typeof ApiWebsocketTicketRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -94,6 +102,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/rooms'
     | '/login'
     | '/api/websocket-ticket'
     | '/auth/callback'
@@ -114,6 +123,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/rooms'
     | '/login'
     | '/api/websocket-ticket'
     | '/auth/callback'
@@ -125,13 +135,12 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  RoomsRouteRoute: typeof RoomsRouteRouteWithChildren
   LoginRoute: typeof LoginRoute
   ApiWebsocketTicketRoute: typeof ApiWebsocketTicketRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
   AuthLoginRoute: typeof AuthLoginRoute
   AuthLogoutRoute: typeof AuthLogoutRoute
-  RoomsRoomIdRoute: typeof RoomsRoomIdRoute
-  RoomsIndexRoute: typeof RoomsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -148,6 +157,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/rooms': {
+      id: '/rooms'
+      path: '/rooms'
+      fullPath: '/rooms'
+      preLoaderRoute: typeof RoomsRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/websocket-ticket': {
@@ -180,30 +196,43 @@ declare module '@tanstack/react-router' {
     }
     '/rooms/': {
       id: '/rooms/'
-      path: '/rooms'
+      path: '/'
       fullPath: '/rooms/'
       preLoaderRoute: typeof RoomsIndexRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof RoomsRouteRoute
     }
     '/rooms/$roomId': {
       id: '/rooms/$roomId'
-      path: '/rooms/$roomId'
+      path: '/$roomId'
       fullPath: '/rooms/$roomId'
       preLoaderRoute: typeof RoomsRoomIdRouteImport
-      parentRoute: typeof rootRouteImport
+      parentRoute: typeof RoomsRouteRoute
     }
   }
 }
 
+interface RoomsRouteRouteChildren {
+  RoomsRoomIdRoute: typeof RoomsRoomIdRoute
+  RoomsIndexRoute: typeof RoomsIndexRoute
+}
+
+const RoomsRouteRouteChildren: RoomsRouteRouteChildren = {
+  RoomsRoomIdRoute: RoomsRoomIdRoute,
+  RoomsIndexRoute: RoomsIndexRoute,
+}
+
+const RoomsRouteRouteWithChildren = RoomsRouteRoute._addFileChildren(
+  RoomsRouteRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  RoomsRouteRoute: RoomsRouteRouteWithChildren,
   LoginRoute: LoginRoute,
   ApiWebsocketTicketRoute: ApiWebsocketTicketRoute,
   AuthCallbackRoute: AuthCallbackRoute,
   AuthLoginRoute: AuthLoginRoute,
   AuthLogoutRoute: AuthLogoutRoute,
-  RoomsRoomIdRoute: RoomsRoomIdRoute,
-  RoomsIndexRoute: RoomsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
