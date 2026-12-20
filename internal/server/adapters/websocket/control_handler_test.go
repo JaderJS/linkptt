@@ -369,7 +369,14 @@ func readTestControl(
 }
 
 func TestControlHandlerJoinsAndLeavesRoom(t *testing.T) {
-	client, repository, _, subscription, _ := newControlTestClient(t)
+	client, repository, _, subscription, _ :=
+		newControlTestClientWithIdentity(
+			t,
+			application.Identity{
+				UserID:      "user-test-001",
+				DisplayName: "Operador de Rádio",
+			},
+		)
 
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
