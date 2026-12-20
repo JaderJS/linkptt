@@ -76,8 +76,9 @@ func newVerifierTestEnvironment(
 
 			case "/issuer/.well-known/openid-configuration":
 				_ = json.NewEncoder(w).Encode(discoveryDocument{
-					Issuer:  env.issuer,
-					JWKSURI: env.server.URL + "/jwks",
+					Issuer:           env.issuer,
+					JWKSURI:          env.server.URL + "/jwks",
+					UserInfoEndpoint: env.server.URL + "/userinfo",
 				})
 
 			case "/jwks":
