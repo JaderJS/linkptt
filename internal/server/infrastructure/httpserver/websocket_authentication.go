@@ -339,11 +339,10 @@ func authenticateUserWebSocket(
 		return
 	}
 
-	if membershipLister != nil && identity.SessionID != "" {
-		memberships, err := membershipLister.ListActiveByUserSession(
+	if membershipLister != nil {
+		memberships, err := membershipLister.ListActiveByUser(
 			sessionCtx,
 			identity.UserID,
-			identity.SessionID,
 		)
 		if err != nil {
 			writeAPIError(

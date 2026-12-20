@@ -573,19 +573,16 @@ func TestJWTSessionRejectsTokenRevokedDuringRegistration(
 type websocketRoomMembershipListerFake struct {
 	memberships []domain.RoomMembership
 	userID      string
-	sessionID   string
 	calls       int
 	err         error
 }
 
-func (f *websocketRoomMembershipListerFake) ListActiveByUserSession(
+func (f *websocketRoomMembershipListerFake) ListActiveByUser(
 	_ context.Context,
 	userID string,
-	sessionID string,
 ) ([]domain.RoomMembership, error) {
 	f.calls++
 	f.userID = userID
-	f.sessionID = sessionID
 
 	if f.err != nil {
 		return nil, f.err

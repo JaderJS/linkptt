@@ -175,7 +175,6 @@ func TestWebSocketTicketAuthenticationConsumesTicketAndAuthenticatesJWT(
 	membership, err := domain.NewRoomMembership(
 		"room-member-002",
 		"user-123",
-		"session-123",
 		time.Now().UTC(),
 	)
 	if err != nil {
@@ -257,8 +256,7 @@ func TestWebSocketTicketAuthenticationConsumesTicketAndAuthenticatesJWT(
 			)
 		}
 
-		if membershipLister.userID != "user-123" ||
-			membershipLister.sessionID != "session-123" {
+		if membershipLister.userID != "user-123" {
 			t.Error("membership lookup used the wrong identity")
 		}
 

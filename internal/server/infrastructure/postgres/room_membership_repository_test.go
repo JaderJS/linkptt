@@ -199,10 +199,9 @@ func newRoomMembershipTestRepository(
 
 func newRoomMembershipTestRecord() domain.RoomMembership {
 	return domain.RoomMembership{
-		RoomID:    "room-001",
-		UserID:    "user-001",
-		SessionID: "session-001",
-		JoinedAt:  time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC),
+		RoomID:   "room-001",
+		UserID:   "user-001",
+		JoinedAt: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -223,13 +222,13 @@ func TestRoomMembershipRepositoryCreate(t *testing.T) {
 		t.Fatalf("Exec calls = %d, want 1", db.execCalls)
 	}
 
-	if len(db.lastArgs) != 4 {
-		t.Fatalf("SQL arguments = %d, want 4", len(db.lastArgs))
+	if len(db.lastArgs) != 3 {
+		t.Fatalf("SQL arguments = %d, want 3", len(db.lastArgs))
 	}
 
 	if db.lastArgs[0] != membership.RoomID ||
 		db.lastArgs[1] != membership.UserID ||
-		db.lastArgs[2] != membership.SessionID {
+		db.lastArgs[2] != membership.JoinedAt {
 		t.Fatalf("unexpected SQL arguments: %#v", db.lastArgs)
 	}
 
@@ -308,14 +307,13 @@ func TestRoomMembershipRepositoryCreateRejectsKickedMembership(t *testing.T) {
 	}
 }
 
-func TestRoomMembershipRepositoryFindByRoomUserSession(t *testing.T) {
+func TestRoomMembershipRepositoryFindByRoomUser(t *testing.T) {
 	membership := newRoomMembershipTestRecord()
 
 	db := &roomMembershipTestDB{
 		queryRowValues: []any{
 			membership.RoomID,
 			membership.UserID,
-			membership.SessionID,
 			membership.JoinedAt,
 			nil,
 		},
@@ -323,14 +321,13 @@ func TestRoomMembershipRepositoryFindByRoomUserSession(t *testing.T) {
 
 	repository := newRoomMembershipTestRepository(t, db)
 
-	result, found, err := repository.FindByRoomUserSession(
+	result, found, err := repository.FindByRoomUser(
 		context.Background(),
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 	)
 	if err != nil {
-		t.Fatalf("FindByRoomUserSession() error = %v", err)
+		t.Fatalf("FindByRoomUser() error = %v", err)
 	}
 
 	if !found {
@@ -338,8 +335,7 @@ func TestRoomMembershipRepositoryFindByRoomUserSession(t *testing.T) {
 	}
 
 	if result.RoomID != membership.RoomID ||
-		result.UserID != membership.UserID ||
-		result.SessionID != membership.SessionID {
+		result.UserID != membership.UserID {
 		t.Fatalf("unexpected membership: %+v", result)
 	}
 
@@ -348,18 +344,17 @@ func TestRoomMembershipRepositoryFindByRoomUserSession(t *testing.T) {
 	}
 }
 
-func TestRoomMembershipRepositoryFindByRoomUserSessionNotFound(t *testing.T) {
+func TestRoomMembershipRepositoryFindByRoomUserNotFound(t *testing.T) {
 	db := &roomMembershipTestDB{
 		queryRowErr: pgx.ErrNoRows,
 	}
 
 	repository := newRoomMembershipTestRepository(t, db)
 
-	_, found, err := repository.FindByRoomUserSession(
+	_, found, err := repository.FindByRoomUser(
 		context.Background(),
 		"room-001",
 		"user-001",
-		"session-001",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -370,7 +365,7 @@ func TestRoomMembershipRepositoryFindByRoomUserSessionNotFound(t *testing.T) {
 	}
 }
 
-func TestRoomMembershipRepositoryListActiveByUserSession(t *testing.T) {
+func TestRoomMembershipRepositoryListActiveByUser(t *testing.T) {
 	first := newRoomMembershipTestRecord()
 
 	second := first
@@ -382,14 +377,12 @@ func TestRoomMembershipRepositoryListActiveByUserSession(t *testing.T) {
 			{
 				first.RoomID,
 				first.UserID,
-				first.SessionID,
 				first.JoinedAt,
 				nil,
 			},
 			{
 				second.RoomID,
 				second.UserID,
-				second.SessionID,
 				second.JoinedAt,
 				nil,
 			},
@@ -398,13 +391,12 @@ func TestRoomMembershipRepositoryListActiveByUserSession(t *testing.T) {
 
 	repository := newRoomMembershipTestRepository(t, db)
 
-	result, err := repository.ListActiveByUserSession(
+	result, err := repository.ListActiveByUser(
 		context.Background(),
 		"user-001",
-		"session-001",
 	)
 	if err != nil {
-		t.Fatalf("ListActiveByUserSession() error = %v", err)
+		t.Fatalf("ListActiveByUser() error = %v", err)
 	}
 
 	if len(result) != 2 {
@@ -422,17 +414,16 @@ func TestRoomMembershipRepositoryListActiveByUserSession(t *testing.T) {
 	}
 }
 
-func TestRoomMembershipRepositoryListActiveByUserSessionReturnsEmptySlice(
+func TestRoomMembershipRepositoryListActiveByUserReturnsEmptySlice(
 	t *testing.T,
 ) {
 	db := &roomMembershipTestDB{}
 
 	repository := newRoomMembershipTestRepository(t, db)
 
-	result, err := repository.ListActiveByUserSession(
+	result, err := repository.ListActiveByUser(
 		context.Background(),
 		"user-001",
-		"session-001",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -457,7 +448,6 @@ func TestRoomMembershipRepositoryKick(t *testing.T) {
 		context.Background(),
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 		kickedAt,
 	)
 	if err != nil {
@@ -485,7 +475,6 @@ func TestRoomMembershipRepositoryKickIsIdempotent(t *testing.T) {
 		context.Background(),
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 		membership.JoinedAt.Add(time.Hour),
 	)
 	if err != nil {
@@ -497,7 +486,6 @@ func TestRoomMembershipRepositoryKickIsIdempotent(t *testing.T) {
 		context.Background(),
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 		membership.JoinedAt.Add(2*time.Hour),
 	); err != nil {
 		t.Fatal(err)
@@ -517,7 +505,6 @@ func TestRoomMembershipRepositoryKickReturnsNotFound(t *testing.T) {
 		context.Background(),
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 		membership.JoinedAt.Add(time.Hour),
 	)
 
@@ -545,54 +532,11 @@ func TestRoomMembershipRepositoryKickRejectsInvalidTime(t *testing.T) {
 		context.Background(),
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 		membership.JoinedAt.Add(-time.Second),
 	)
 
 	if !errors.Is(err, domain.ErrInvalidTime) {
 		t.Fatalf("error = %v, want ErrInvalidTime", err)
-	}
-}
-
-func TestRoomMembershipRepositoryDeleteByUserSession(t *testing.T) {
-	db := &roomMembershipTestDB{
-		execTag: pgconn.NewCommandTag("DELETE 2"),
-	}
-
-	repository := newRoomMembershipTestRepository(t, db)
-
-	err := repository.DeleteByUserSession(
-		context.Background(),
-		"user-001",
-		"session-001",
-	)
-	if err != nil {
-		t.Fatalf("DeleteByUserSession() error = %v", err)
-	}
-
-	if db.execCalls != 1 {
-		t.Fatalf("Exec calls = %d, want 1", db.execCalls)
-	}
-
-	if !strings.Contains(db.lastSQL, "DELETE FROM room_memberships") {
-		t.Fatalf("unexpected SQL: %s", db.lastSQL)
-	}
-}
-
-func TestRoomMembershipRepositoryDeleteByUserSessionIsIdempotent(t *testing.T) {
-	db := &roomMembershipTestDB{
-		execTag: pgconn.NewCommandTag("DELETE 0"),
-	}
-
-	repository := newRoomMembershipTestRepository(t, db)
-
-	err := repository.DeleteByUserSession(
-		context.Background(),
-		"user-001",
-		"session-001",
-	)
-	if err != nil {
-		t.Fatalf("deleting an absent session must succeed: %v", err)
 	}
 }
 

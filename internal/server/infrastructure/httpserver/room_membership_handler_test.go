@@ -104,7 +104,6 @@ func TestRoomMembershipHandlerJoin(t *testing.T) {
 			membership, err := domain.NewRoomMembership(
 				command.RoomID,
 				"user-001",
-				"session-001",
 				joinedAt,
 			)
 			if err != nil {
@@ -191,7 +190,6 @@ func TestRoomMembershipHandlerJoinAllowsEmptyBody(t *testing.T) {
 			membership, err := domain.NewRoomMembership(
 				command.RoomID,
 				"user-001",
-				"session-001",
 				time.Now().UTC(),
 			)
 			if err != nil {
@@ -271,12 +269,6 @@ func TestRoomMembershipHandlerJoinMapsErrors(t *testing.T) {
 			wantCode:   "room_not_joinable",
 		},
 		{
-			name:       "session required",
-			err:        application.ErrRoomMembershipSessionRequired,
-			wantStatus: http.StatusForbidden,
-			wantCode:   "session_required",
-		},
-		{
 			name:       "unexpected error",
 			err:        errors.New("database unavailable"),
 			wantStatus: http.StatusInternalServerError,
@@ -349,7 +341,6 @@ func TestRoomMembershipHandlerList(t *testing.T) {
 	membership, err := domain.NewRoomMembership(
 		"room-001",
 		"user-001",
-		"session-001",
 		joinedAt,
 	)
 	if err != nil {
