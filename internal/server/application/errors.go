@@ -72,7 +72,4 @@ var (
 	ErrRoomNotJoinable = errors.New(
 		"room is not joinable",
 	)
-	ErrRoomMembershipSessionRequired = errors.New(
-		"room membership requires an authenticated session",
-	)
 )

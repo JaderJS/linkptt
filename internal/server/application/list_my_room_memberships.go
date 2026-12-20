@@ -43,14 +43,9 @@ func (uc *ListMyRoomMemberships) Execute(
 		return nil, ErrMissingIdentity
 	}
 
-	if identity.SessionID == "" {
-		return nil, ErrRoomMembershipSessionRequired
-	}
-
-	memberships, err := uc.memberships.ListActiveByUserSession(
+	memberships, err := uc.memberships.ListActiveByUser(
 		ctx,
 		identity.UserID,
-		identity.SessionID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -59,13 +54,10 @@ func (uc *ListMyRoomMemberships) Execute(
 		)
 	}
 
-	// Defesa adicional: nunca devolver vínculos pertencentes
-	// a outro usuário, outra sessão ou já expulsos.
 	result := make([]domain.RoomMembership, 0, len(memberships))
 
 	for _, membership := range memberships {
 		if membership.UserID != identity.UserID ||
-			membership.SessionID != identity.SessionID ||
 			!membership.IsActive() {
 			continue
 		}

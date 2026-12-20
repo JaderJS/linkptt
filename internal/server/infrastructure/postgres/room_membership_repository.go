@@ -37,19 +37,15 @@ func NewRoomMembershipRepository(
 		return nil, ErrNilDatabase
 	}
 
-	return &RoomMembershipRepository{
-		db: db,
-	}, nil
+	return &RoomMembershipRepository{db: db}, nil
 }
 
 func validateMembershipIdentity(
 	roomID string,
 	userID string,
-	sessionID string,
 ) error {
 	if strings.TrimSpace(roomID) == "" ||
-		strings.TrimSpace(userID) == "" ||
-		strings.TrimSpace(sessionID) == "" {
+		strings.TrimSpace(userID) == "" {
 		return domain.ErrInvalidRoomMembership
 	}
 
@@ -63,7 +59,6 @@ func normalizeMembership(
 	restored, err := domain.RestoreRoomMembership(
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 		membership.JoinedAt,
 		membership.KickedAt,
 	)
@@ -92,10 +87,8 @@ func roomMembershipWriteError(err error) error {
 			domain.ErrRoomMembershipAlreadyExists,
 			pgErr.ConstraintName,
 		)
-
 	case "23503":
 		return ErrRoomNotFound
-
 	default:
 		return err
 	}
@@ -118,11 +111,7 @@ func (r *RoomMembershipRepository) Create(
 		return err
 	}
 
-	// FOR SHARE impede que uma sala seja arquivada enquanto
-	// sua associação estiver sendo criada.
-	//
-	// A chave primária impede uma segunda associação na mesma
-	// combinação sala/usuário/sessão, inclusive após expulsão.
+	// A chave primária garante uma única associação por sala e conta.
 	tag, err := r.db.Exec(
 		ctx,
 		`
@@ -136,19 +125,16 @@ func (r *RoomMembershipRepository) Create(
 		INSERT INTO room_memberships (
 			room_id,
 			user_id,
-			session_id,
 			joined_at
 		)
 		SELECT
 			id,
 			$2,
-			$3,
-			$4
+			$3
 		FROM active_room
 		`,
 		membership.RoomID,
 		membership.UserID,
-		membership.SessionID,
 		membership.JoinedAt,
 	)
 	if err != nil {
@@ -173,17 +159,15 @@ func scanRoomMembership(
 	row pgx.Row,
 ) (domain.RoomMembership, bool, error) {
 	var (
-		roomID    string
-		userID    string
-		sessionID string
-		joinedAt  time.Time
-		kickedAt  sql.NullTime
+		roomID   string
+		userID   string
+		joinedAt time.Time
+		kickedAt sql.NullTime
 	)
 
 	err := row.Scan(
 		&roomID,
 		&userID,
-		&sessionID,
 		&joinedAt,
 		&kickedAt,
 	)
@@ -208,7 +192,6 @@ func scanRoomMembership(
 	membership, err := domain.RestoreRoomMembership(
 		roomID,
 		userID,
-		sessionID,
 		joinedAt,
 		kickedAtValue,
 	)
@@ -223,11 +206,10 @@ func scanRoomMembership(
 	return membership, true, nil
 }
 
-func (r *RoomMembershipRepository) FindByRoomUserSession(
+func (r *RoomMembershipRepository) FindByRoomUser(
 	ctx context.Context,
 	roomID string,
 	userID string,
-	sessionID string,
 ) (domain.RoomMembership, bool, error) {
 	if r == nil || r.db == nil {
 		return domain.RoomMembership{}, false, ErrNilDatabase
@@ -237,7 +219,7 @@ func (r *RoomMembershipRepository) FindByRoomUserSession(
 		return domain.RoomMembership{}, false, err
 	}
 
-	if err := validateMembershipIdentity(roomID, userID, sessionID); err != nil {
+	if err := validateMembershipIdentity(roomID, userID); err != nil {
 		return domain.RoomMembership{}, false, err
 	}
 
@@ -248,25 +230,21 @@ func (r *RoomMembershipRepository) FindByRoomUserSession(
 			SELECT
 				room_id,
 				user_id,
-				session_id,
 				joined_at,
 				kicked_at
 			FROM room_memberships
 			WHERE room_id = $1
 			  AND user_id = $2
-			  AND session_id = $3
 			`,
 			strings.TrimSpace(roomID),
 			strings.TrimSpace(userID),
-			strings.TrimSpace(sessionID),
 		),
 	)
 }
 
-func (r *RoomMembershipRepository) ListActiveByUserSession(
+func (r *RoomMembershipRepository) ListActiveByUser(
 	ctx context.Context,
 	userID string,
-	sessionID string,
 ) ([]domain.RoomMembership, error) {
 	if r == nil || r.db == nil {
 		return nil, ErrNilDatabase
@@ -276,8 +254,8 @@ func (r *RoomMembershipRepository) ListActiveByUserSession(
 		return nil, err
 	}
 
-	if strings.TrimSpace(userID) == "" ||
-		strings.TrimSpace(sessionID) == "" {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
 		return nil, domain.ErrInvalidRoomMembership
 	}
 
@@ -287,20 +265,17 @@ func (r *RoomMembershipRepository) ListActiveByUserSession(
 		SELECT
 			m.room_id,
 			m.user_id,
-			m.session_id,
 			m.joined_at,
 			m.kicked_at
 		FROM room_memberships m
 		INNER JOIN rooms r
 			ON r.id = m.room_id
 		WHERE m.user_id = $1
-		  AND m.session_id = $2
 		  AND m.kicked_at IS NULL
 		  AND r.archived_at IS NULL
 		ORDER BY m.joined_at, m.room_id
 		`,
-		strings.TrimSpace(userID),
-		strings.TrimSpace(sessionID),
+		userID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -343,7 +318,6 @@ func (r *RoomMembershipRepository) Kick(
 	ctx context.Context,
 	roomID string,
 	userID string,
-	sessionID string,
 	at time.Time,
 ) error {
 	if r == nil || r.db == nil {
@@ -354,7 +328,7 @@ func (r *RoomMembershipRepository) Kick(
 		return err
 	}
 
-	if err := validateMembershipIdentity(roomID, userID, sessionID); err != nil {
+	if err := validateMembershipIdentity(roomID, userID); err != nil {
 		return err
 	}
 
@@ -364,24 +338,20 @@ func (r *RoomMembershipRepository) Kick(
 
 	roomID = strings.TrimSpace(roomID)
 	userID = strings.TrimSpace(userID)
-	sessionID = strings.TrimSpace(sessionID)
 	at = at.UTC()
 
-	// COALESCE preserva o primeiro registro de expulsão.
-	// A operação é idempotente.
+	// Expulsão idempotente da conta inteira naquela sala.
 	tag, err := r.db.Exec(
 		ctx,
 		`
 		UPDATE room_memberships
-		SET kicked_at = COALESCE(kicked_at, $4)
+		SET kicked_at = COALESCE(kicked_at, $3)
 		WHERE room_id = $1
 		  AND user_id = $2
-		  AND session_id = $3
-		  AND joined_at <= $4
+		  AND joined_at <= $3
 		`,
 		roomID,
 		userID,
-		sessionID,
 		at,
 	)
 	if err != nil {
@@ -395,8 +365,6 @@ func (r *RoomMembershipRepository) Kick(
 		return nil
 	}
 
-	// Diferencia associação inexistente de horário anterior
-	// à entrada na sala.
 	var joinedAt time.Time
 
 	err = r.db.QueryRow(
@@ -406,11 +374,9 @@ func (r *RoomMembershipRepository) Kick(
 		FROM room_memberships
 		WHERE room_id = $1
 		  AND user_id = $2
-		  AND session_id = $3
 		`,
 		roomID,
 		userID,
-		sessionID,
 	).Scan(&joinedAt)
 
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -429,46 +395,4 @@ func (r *RoomMembershipRepository) Kick(
 	}
 
 	return ErrRoomMembershipStateConflict
-}
-
-func (r *RoomMembershipRepository) DeleteByUserSession(
-	ctx context.Context,
-	userID string,
-	sessionID string,
-) error {
-	if r == nil || r.db == nil {
-		return ErrNilDatabase
-	}
-
-	if err := validateRoomRepositoryContext(ctx); err != nil {
-		return err
-	}
-
-	userID = strings.TrimSpace(userID)
-	sessionID = strings.TrimSpace(sessionID)
-
-	if userID == "" || sessionID == "" {
-		return domain.ErrInvalidRoomMembership
-	}
-
-	// Remove registros ativos e expulsos daquela sessão.
-	// A operação é idempotente.
-	_, err := r.db.Exec(
-		ctx,
-		`
-		DELETE FROM room_memberships
-		WHERE user_id = $1
-		  AND session_id = $2
-		`,
-		userID,
-		sessionID,
-	)
-	if err != nil {
-		return fmt.Errorf(
-			"postgres: delete room memberships for session: %w",
-			err,
-		)
-	}
-
-	return nil
 }

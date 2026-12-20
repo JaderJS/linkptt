@@ -6,24 +6,21 @@ import (
 )
 
 type RoomMembership struct {
-	RoomID    string
-	UserID    string
-	SessionID string
-	JoinedAt  time.Time
-	KickedAt  *time.Time
+	RoomID   string
+	UserID   string
+	JoinedAt time.Time
+	KickedAt *time.Time
 }
 
 func NewRoomMembership(
 	roomID string,
 	userID string,
-	sessionID string,
 	joinedAt time.Time,
 ) (RoomMembership, error) {
 	roomID = strings.TrimSpace(roomID)
 	userID = strings.TrimSpace(userID)
-	sessionID = strings.TrimSpace(sessionID)
 
-	if roomID == "" || userID == "" || sessionID == "" {
+	if roomID == "" || userID == "" {
 		return RoomMembership{}, ErrInvalidRoomMembership
 	}
 
@@ -32,25 +29,21 @@ func NewRoomMembership(
 	}
 
 	return RoomMembership{
-		RoomID:    roomID,
-		UserID:    userID,
-		SessionID: sessionID,
-		JoinedAt:  joinedAt.UTC(),
+		RoomID:   roomID,
+		UserID:   userID,
+		JoinedAt: joinedAt.UTC(),
 	}, nil
 }
 
-// RestoreRoomMembership reconstrói uma associação persistida.
 func RestoreRoomMembership(
 	roomID string,
 	userID string,
-	sessionID string,
 	joinedAt time.Time,
 	kickedAt *time.Time,
 ) (RoomMembership, error) {
 	membership, err := NewRoomMembership(
 		roomID,
 		userID,
-		sessionID,
 		joinedAt,
 	)
 	if err != nil {
@@ -73,10 +66,9 @@ func (m RoomMembership) IsActive() bool {
 	return m.KickedAt == nil
 }
 
-// Kick revoga a associação de forma idempotente.
+// Kick revoga a associação da conta inteira naquela sala.
 func (m *RoomMembership) Kick(now time.Time) error {
-	if m == nil || m.RoomID == "" ||
-		m.UserID == "" || m.SessionID == "" {
+	if m == nil || m.RoomID == "" || m.UserID == "" {
 		return ErrInvalidRoomMembership
 	}
 

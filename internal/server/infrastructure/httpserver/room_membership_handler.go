@@ -218,9 +218,6 @@ func writeRoomMembershipError(w http.ResponseWriter, err error) {
 	case errors.Is(err, application.ErrRoomMembershipKicked):
 		writeAPIError(w, http.StatusForbidden, "room_membership_kicked")
 
-	case errors.Is(err, application.ErrRoomMembershipSessionRequired):
-		writeAPIError(w, http.StatusForbidden, "session_required")
-
 	case errors.Is(err, application.ErrRoomNotJoinable):
 		writeAPIError(w, http.StatusConflict, "room_not_joinable")
 

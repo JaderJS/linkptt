@@ -14,10 +14,9 @@ import (
 )
 
 type ActiveRoomMembershipLister interface {
-	ListActiveByUserSession(
+	ListActiveByUser(
 		ctx context.Context,
 		userID string,
-		sessionID string,
 	) ([]domain.RoomMembership, error)
 }
 
@@ -531,7 +530,6 @@ func mergeMembershipRoomIDs(
 ) []string {
 	roomIDs := make(map[string]struct{})
 
-	// Preserva as salas já autorizadas pelos Access Tokens.
 	for _, roomID := range identity.AllowedRoomIDs {
 		roomID = strings.TrimSpace(roomID)
 		if roomID != "" {
@@ -539,11 +537,9 @@ func mergeMembershipRoomIDs(
 		}
 	}
 
-	// Acrescenta somente vínculos ativos da sessão autenticada.
 	for _, membership := range memberships {
 		if !membership.IsActive() ||
-			membership.UserID != identity.UserID ||
-			membership.SessionID != identity.SessionID {
+			membership.UserID != identity.UserID {
 			continue
 		}
 

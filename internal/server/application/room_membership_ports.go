@@ -29,38 +29,27 @@ type RoomCredentialRepository interface {
 	) (string, error)
 }
 
-// RoomMembershipRepository gerencia as autorizações de usuários
-// vinculadas à sessão do Identity.
 type RoomMembershipRepository interface {
 	Create(
 		ctx context.Context,
 		membership domain.RoomMembership,
 	) error
 
-	FindByRoomUserSession(
+	FindByRoomUser(
 		ctx context.Context,
 		roomID string,
 		userID string,
-		sessionID string,
 	) (domain.RoomMembership, bool, error)
 
-	ListActiveByUserSession(
+	ListActiveByUser(
 		ctx context.Context,
 		userID string,
-		sessionID string,
 	) ([]domain.RoomMembership, error)
 
 	Kick(
 		ctx context.Context,
 		roomID string,
 		userID string,
-		sessionID string,
 		at time.Time,
-	) error
-
-	DeleteByUserSession(
-		ctx context.Context,
-		userID string,
-		sessionID string,
 	) error
 }

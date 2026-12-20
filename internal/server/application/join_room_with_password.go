@@ -84,11 +84,6 @@ func (uc *JoinRoomWithPassword) Execute(
 		return JoinRoomWithPasswordResult{}, ErrMissingIdentity
 	}
 
-	if identity.SessionID == "" {
-		return JoinRoomWithPasswordResult{},
-			ErrRoomMembershipSessionRequired
-	}
-
 	room, err := findRoom(ctx, uc.rooms, roomID)
 	if err != nil {
 		return JoinRoomWithPasswordResult{}, err
@@ -105,7 +100,6 @@ func (uc *JoinRoomWithPassword) Execute(
 		ctx,
 		roomID,
 		identity.UserID,
-		identity.SessionID,
 	)
 	if err != nil {
 		return JoinRoomWithPasswordResult{}, err
@@ -165,7 +159,6 @@ func (uc *JoinRoomWithPassword) Execute(
 	membership, err := domain.NewRoomMembership(
 		roomID,
 		identity.UserID,
-		identity.SessionID,
 		now,
 	)
 	if err != nil {
@@ -211,13 +204,11 @@ func (uc *JoinRoomWithPassword) findExistingMembership(
 	ctx context.Context,
 	roomID string,
 	userID string,
-	sessionID string,
 ) (domain.RoomMembership, bool, error) {
-	membership, found, err := uc.memberships.FindByRoomUserSession(
+	membership, found, err := uc.memberships.FindByRoomUser(
 		ctx,
 		roomID,
 		userID,
-		sessionID,
 	)
 	if err != nil {
 		return domain.RoomMembership{}, false, fmt.Errorf(
