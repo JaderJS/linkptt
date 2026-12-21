@@ -10,7 +10,10 @@ import {
   randomPKCECodeVerifier,
   randomState,
   refreshTokenGrant,
+  ResponseBodyError,
 } from "openid-client";
+
+import { createRefreshTokenCoordinator } from "./refresh-token-coordinator";
 
 import { getIronSession } from "iron-session";
 
@@ -165,18 +168,49 @@ async function getTerminalSession() {
   );
 }
 
+type RefreshedTerminalTokens = {
+  accessToken: string;
+  refreshToken?: string;
+  expiresIn: number;
+};
+
+const refreshTerminalTokens =
+  createRefreshTokenCoordinator<RefreshedTerminalTokens>(
+    async (refreshToken) => {
+      const identity = getIdentityConfig();
+      const configuration = await getOIDCConfig();
+
+      const tokens = await refreshTokenGrant(configuration, refreshToken, {
+        resource: identity.resource,
+      });
+
+      if (
+        typeof tokens.access_token !== "string" ||
+        !tokens.access_token ||
+        typeof tokens.expires_in !== "number" ||
+        !Number.isFinite(tokens.expires_in) ||
+        tokens.expires_in <= 0
+      ) {
+        throw new Error("Identity returned an invalid refresh response.");
+      }
+
+      return {
+        accessToken: tokens.access_token,
+        ...(tokens.refresh_token ? { refreshToken: tokens.refresh_token } : {}),
+        expiresIn: tokens.expires_in,
+      };
+    },
+    30_000,
+  );
+
 /**
  * Retorna apenas os dados públicos do usuário.
  * Os tokens nunca são enviados ao navegador.
  */
 export async function getTerminalUser(): Promise<TerminalUser | null> {
-  const session = await getTerminalSession();
+  const auth = await getTerminalAuthContext();
 
-  if (!session.user?.sub) {
-    return null;
-  }
-
-  return session.user;
+  return auth?.user ?? null;
 }
 
 /**
@@ -311,45 +345,60 @@ export async function getTerminalAuthContext(): Promise<{
 } | null> {
   const session = await getTerminalSession();
 
+  if (!session.user?.sub) {
+    return null;
+  }
+
+  // Uma sessão incompleta não pode ser utilizada.
   if (
-    !session.user?.sub ||
     !session.accessToken ||
     !session.refreshToken ||
-    !session.accessTokenExpiresAt
+    typeof session.accessTokenExpiresAt !== "number" ||
+    !Number.isFinite(session.accessTokenExpiresAt)
   ) {
+    await session.destroy();
     return null;
   }
 
   const expiresSoon =
-    session.accessTokenExpiresAt <= Date.now() + ACCESS_TOKEN_REFRESH_WINDOW_MS;
+    session?.accessTokenExpiresAt <=
+    Date.now() + ACCESS_TOKEN_REFRESH_WINDOW_MS;
 
   if (expiresSoon) {
-    const identity = getIdentityConfig();
-    const configuration = await getOIDCConfig();
+    let refreshed: RefreshedTerminalTokens;
 
-    const refreshed = await refreshTokenGrant(
-      configuration,
-      session.refreshToken,
-      {
-        resource: identity.resource,
-      },
-    );
+    try {
+      refreshed = await refreshTerminalTokens(session.refreshToken);
+    } catch (cause) {
+      if (
+        cause instanceof ResponseBodyError &&
+        cause.error === "invalid_grant"
+      ) {
+        console.warn(
+          "[LinkPTT Auth] Refresh token rejected. Clearing terminal session.",
+          {
+            error: cause.error,
+            status: cause.status,
+          },
+        );
 
-    if (
-      !refreshed.access_token ||
-      !Number.isFinite(refreshed.expires_in) ||
-      !refreshed.expires_in
-    ) {
-      throw new Error("Identity returned an invalid refresh response.");
+        await session.destroy();
+
+        return null;
+      }
+
+      // Falhas transitórias ou problemas de configuração
+      // não devem destruir uma sessão potencialmente válida.
+      throw cause;
     }
 
-    session.accessToken = refreshed.access_token;
+    session.accessToken = refreshed.accessToken;
 
-    if (refreshed.refresh_token) {
-      session.refreshToken = refreshed.refresh_token;
-    }
+    // Alguns provedores podem não devolver um novo Refresh Token.
+    // Nesse caso, preservamos o anterior.
+    session.refreshToken = refreshed.refreshToken ?? session.refreshToken;
 
-    session.accessTokenExpiresAt = Date.now() + refreshed.expires_in * 1000;
+    session.accessTokenExpiresAt = Date.now() + refreshed.expiresIn * 1000;
 
     await session.save();
   }
