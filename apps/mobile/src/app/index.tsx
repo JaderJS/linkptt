@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -9,7 +10,16 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Linking from "expo-linking";
 
-import { validateLinkPTTAccess, type LinkPTTRoom } from "@/lib/linkptt.api";
+import {
+  getMyRooms,
+  validateLinkPTTAccess,
+  type LinkPTTRoom,
+} from "@/lib/linkptt.api";
+
+import {
+  createMobileLinkPTTRuntime,
+  type MobileLinkPTTRuntime,
+} from "@/lib/mobile-linkptt-runtime";
 
 import {
   getStoredSession,
@@ -17,6 +27,7 @@ import {
   requestDeviceAuthorization,
   type DeviceAuthorizationRequest,
 } from "@/lib/device-auth";
+import { ConnectionSupervisorStatus, RoomSessionSnapshot } from "@linkptt/sdk";
 
 type AppStatus =
   | "checking"
@@ -36,8 +47,22 @@ export default function HomeScreen() {
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("idle");
 
   const [rooms, setRooms] = useState<LinkPTTRoom[]>([]);
-  const [ticketExpiresAt, setTicketExpiresAt] = useState<string | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
+
+  const runtimeRef = useRef<MobileLinkPTTRuntime | null>(null);
+
+  const runtimeUnsubscribersRef = useRef<Array<() => void>>([]);
+
+  const [connectionStatus, setConnectionStatus] =
+    useState<ConnectionSupervisorStatus>("idle");
+
+  const [roomSessions, setRoomSessions] = useState<
+    readonly RoomSessionSnapshot[]
+  >([]);
+
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+
+  const [runtimeEvents, setRuntimeEvents] = useState<string[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -68,26 +93,92 @@ export default function HomeScreen() {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      for (const unsubscribe of runtimeUnsubscribersRef.current) {
+        unsubscribe();
+      }
+
+      runtimeUnsubscribersRef.current = [];
+
+      const runtime = runtimeRef.current;
+      runtimeRef.current = null;
+
+      if (runtime) {
+        void runtime.dispose();
+      }
+    };
+  }, []);
+  <ScrollView
+    contentContainerStyle={styles.container}
+    keyboardShouldPersistTaps="handled"
+  ></ScrollView>;
+
+  function describeError(cause: unknown, fallback: string): string {
+    return cause instanceof Error && cause.message ? cause.message : fallback;
+  }
+
+  function connectionStatusLabel(status: ConnectionSupervisorStatus): string {
+    switch (status) {
+      case "idle":
+        return "Aguardando conexão";
+      case "connecting":
+        return "Conectando ao servidor...";
+      case "connected":
+        return "Conectado ao servidor";
+      case "reconnecting":
+        return "Conexão perdida. Tentando novamente...";
+      case "stopped":
+        return "Conexão encerrada";
+    }
+  }
+
+  function roomStatusLabel(
+    session: RoomSessionSnapshot | undefined,
+    connection: ConnectionSupervisorStatus,
+  ): string {
+    if (!session) {
+      return connection === "connected"
+        ? "Registrando sala..."
+        : "Aguardando conexão";
+    }
+
+    switch (session.status) {
+      case "desired":
+        return "Aguardando entrada";
+      case "joining":
+        return "Entrando na sala...";
+      case "joined":
+        return "Participando da sala";
+      case "leaving":
+        return "Saindo da sala...";
+      case "failed":
+        return "Falha ao entrar na sala";
+    }
+  }
+
   async function validateBackend() {
-    if (backendStatus === "checking") return;
+    if (backendStatus === "checking" || backendStatus === "ready") {
+      return;
+    }
 
     setBackendStatus("checking");
     setBackendError(null);
+    setRuntimeError(null);
     setRooms([]);
-    setTicketExpiresAt(null);
 
     try {
-      const result = await validateLinkPTTAccess();
+      const authorizedRooms = await getMyRooms();
 
-      setRooms(result.rooms);
-      setTicketExpiresAt(result.ticketExpiresAt);
+      setRooms(authorizedRooms);
       setBackendStatus("ready");
+
+      startMobileRuntime(authorizedRooms);
     } catch (cause) {
       setBackendError(
-        cause instanceof Error
-          ? cause.message
-          : "Falha ao validar acesso ao LinkPTT.",
+        describeError(cause, "Falha ao validar acesso ao LinkPTT."),
       );
+
       setBackendStatus("idle");
     }
   }
@@ -147,6 +238,84 @@ export default function HomeScreen() {
     }
   }
 
+  function appendRuntimeEvent(message: string) {
+    setRuntimeEvents((current) => [message, ...current].slice(0, 8));
+  }
+
+  function startMobileRuntime(authorizedRooms: readonly LinkPTTRoom[]) {
+    if (runtimeRef.current) return;
+
+    setRuntimeError(null);
+    setRuntimeEvents([]);
+    setRoomSessions([]);
+
+    const runtime = createMobileLinkPTTRuntime({
+      onFatalError: (cause) => {
+        setRuntimeError(
+          describeError(cause, "Falha inesperada no runtime mobile."),
+        );
+      },
+    });
+
+    runtimeRef.current = runtime;
+
+    const syncRooms = () => {
+      setRoomSessions([...runtime.sessions.getRooms()]);
+    };
+
+    runtimeUnsubscribersRef.current = [
+      runtime.supervisor.on("state", (snapshot) => {
+        setConnectionStatus(snapshot.status);
+
+        if (snapshot.status === "connected") {
+          setRuntimeError(null);
+          appendRuntimeEvent("Conexão com o servidor estabelecida.");
+        }
+
+        if (snapshot.status === "reconnecting") {
+          appendRuntimeEvent("Conexão perdida. Iniciando reconexão.");
+
+          setRuntimeError(
+            describeError(
+              snapshot.lastError,
+              "Não foi possível manter a conexão.",
+            ),
+          );
+        }
+      }),
+
+      runtime.sessions.on("room.state", syncRooms),
+
+      runtime.sessions.on("room.joined", (session) => {
+        appendRuntimeEvent(`Entrada confirmada na sala ${session.roomId}.`);
+      }),
+
+      runtime.sessions.on("room.error", (event) => {
+        appendRuntimeEvent(
+          `Falha na operação ${event.operation}: ${event.roomId}.`,
+        );
+
+        setRuntimeError(describeError(event.error, "Falha ao entrar na sala."));
+      }),
+
+      runtime.sessions.on("room.participant.joined", (event) => {
+        appendRuntimeEvent(
+          `${event.displayName || event.participantId} entrou em ${event.roomId}.`,
+        );
+      }),
+
+      runtime.sessions.on("room.participant.left", (event) => {
+        appendRuntimeEvent(
+          `${event.displayName || event.participantId} saiu de ${event.roomId}.`,
+        );
+      }),
+    ];
+
+    setConnectionStatus(runtime.supervisor.state.status);
+
+    runtime.start(authorizedRooms.map((room) => room.id));
+  }
+
   function cancelAuthorization() {
     setDeviceRequest(null);
     setError(null);
@@ -158,7 +327,10 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <View style={styles.container}>
+      <ScrollView
+        contentContainerStyle={styles.container}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.logo}>
           <Text style={styles.logoText}>L</Text>
         </View>
@@ -274,6 +446,12 @@ export default function HomeScreen() {
                 </Text>
               </View>
 
+              <Text style={styles.buttonText}>
+                {backendStatus === "ready"
+                  ? "Acesso validado"
+                  : "Validar acesso ao LinkPTT"}
+              </Text>
+
               <Pressable
                 style={({ pressed }) => [
                   styles.button,
@@ -281,7 +459,7 @@ export default function HomeScreen() {
                   backendStatus === "checking" && styles.buttonDisabled,
                 ]}
                 onPress={validateBackend}
-                disabled={backendStatus === "checking"}
+                disabled={backendStatus === "idle"}
               >
                 {backendStatus === "checking" ? (
                   <ActivityIndicator color="#FFFFFF" />
@@ -299,43 +477,108 @@ export default function HomeScreen() {
               )}
 
               {backendStatus === "ready" && (
-                <View style={styles.backendResult}>
-                  <Text style={styles.backendSuccess}>
-                    API autenticada e ticket emitido.
-                  </Text>
-
-                  <Text style={styles.roomListTitle}>
-                    Suas salas ({rooms.length})
-                  </Text>
-
-                  {rooms.length === 0 ? (
-                    <Text style={styles.description}>
-                      Nenhuma sala possui membership ativa para esta conta.
+                <>
+                  <View style={styles.connectionPanel}>
+                    <Text style={styles.roomListTitle}>
+                      Conexão com o servidor
                     </Text>
-                  ) : (
-                    rooms.map((room) => (
-                      <View key={room.id} style={styles.roomItem}>
-                        <Text style={styles.roomName}>{room.name}</Text>
 
-                        <Text style={styles.roomDescription}>
-                          {room.description || "Sem descrição"}
+                    <View style={styles.connectionRow}>
+                      <View
+                        style={[
+                          styles.connectionIndicator,
+                          connectionStatus === "connected" &&
+                            styles.connectionIndicatorConnected,
+                          connectionStatus === "reconnecting" &&
+                            styles.connectionIndicatorReconnecting,
+                        ]}
+                      />
+
+                      <Text style={styles.connectionText}>
+                        {connectionStatusLabel(connectionStatus)}
+                      </Text>
+                    </View>
+
+                    {runtimeError && (
+                      <Text style={styles.error} accessibilityRole="alert">
+                        {runtimeError}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={styles.backendResult}>
+                    <Text style={styles.backendSuccess}>
+                      API autenticada e ticket emitido.
+                    </Text>
+
+                    <Text style={styles.roomListTitle}>
+                      Suas salas ({rooms.length})
+                    </Text>
+
+                    {runtimeEvents.length > 0 && (
+                      <View style={styles.eventPanel}>
+                        <Text style={styles.roomListTitle}>
+                          Atividade recente
                         </Text>
 
-                        <Text style={styles.roomMeta}>
-                          {room.participants.length} participante(s) ·{" "}
-                          {room.status}
-                        </Text>
+                        {runtimeEvents.map((event, index) => (
+                          <Text
+                            key={`${index}-${event}`}
+                            style={styles.runtimeEvent}
+                          >
+                            {event}
+                          </Text>
+                        ))}
                       </View>
-                    ))
-                  )}
+                    )}
 
-                  {ticketExpiresAt && (
-                    <Text style={styles.ticketInfo}>
-                      Ticket emitido. Expira às{" "}
-                      {new Date(ticketExpiresAt).toLocaleTimeString("pt-BR")}.
-                    </Text>
-                  )}
-                </View>
+                    {rooms.map((room) => {
+                      const session = roomSessions.find(
+                        (item) => item.roomId === room.id,
+                      );
+
+                      return (
+                        <View key={room.id} style={styles.roomItem}>
+                          <Text style={styles.roomName}>{room.name}</Text>
+
+                          <Text style={styles.roomDescription}>
+                            {room.description || "Sem descrição"}
+                          </Text>
+
+                          <Text style={styles.roomMeta}>
+                            {session?.participants?.length ??
+                              room.participants.length}{" "}
+                            participante(s)
+                          </Text>
+
+                          <Text style={styles.roomSessionStatus}>
+                            {roomStatusLabel(session, connectionStatus)}
+                          </Text>
+                        </View>
+                      );
+                    })}
+
+                    {rooms.length === 0 ? (
+                      <Text style={styles.description}>
+                        Nenhuma sala possui membership ativa para esta conta.
+                      </Text>
+                    ) : (
+                      rooms.map((room) => (
+                        <View key={room.id} style={styles.roomItem}>
+                          <Text style={styles.roomName}>{room.name}</Text>
+
+                          <Text style={styles.roomDescription}>
+                            {room.description || "Sem descrição"}
+                          </Text>
+
+                          <Text style={styles.roomMeta}>
+                            {room.participants.length} participante(s) ·{" "}
+                            {room.status}
+                          </Text>
+                        </View>
+                      ))
+                    )}
+                  </View>
+                </>
               )}
             </>
           )}
@@ -348,12 +591,57 @@ export default function HomeScreen() {
         </View>
 
         <Text style={styles.footer}>Comunicação sem limites.</Text>
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  connectionPanel: {
+    marginTop: 22,
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: "#0B1220",
+    borderWidth: 1,
+    borderColor: "#334155",
+    gap: 10,
+  },
+  connectionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  connectionIndicator: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: "#64748B",
+  },
+  connectionIndicatorConnected: {
+    backgroundColor: "#22C55E",
+  },
+  connectionIndicatorReconnecting: {
+    backgroundColor: "#F59E0B",
+  },
+  connectionText: {
+    color: "#E2E8F0",
+    fontSize: 13,
+  },
+  roomSessionStatus: {
+    marginTop: 8,
+    color: "#60A5FA",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  eventPanel: {
+    marginTop: 22,
+    gap: 10,
+  },
+  runtimeEvent: {
+    color: "#94A3B8",
+    fontSize: 12,
+    lineHeight: 18,
+  },
   backendResult: {
     marginTop: 22,
     gap: 12,
