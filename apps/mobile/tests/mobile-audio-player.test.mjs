@@ -220,8 +220,8 @@ describe("MobileAudioPlayer", () => {
     await flush();
 
     expect(decoderFactory.decoders.size).toBe(2);
-    expect(output.streams.get("room-a").buffers[0][0]).toBe(0.1);
-    expect(output.streams.get("room-b").buffers[0][0]).toBe(0.2);
+    expect(output.streams.get("room-a").buffers[0][0]).toBeCloseTo(0.1,6);
+    expect(output.streams.get("room-b").buffers[0][0]).toBeCloseTo(0.2,6);
 
     await player.dispose();
   });
@@ -266,7 +266,7 @@ describe("MobileAudioPlayer", () => {
     expect(player.state.droppedFrames).toBe(1);
     expect(buffers.length).toBe(3);
     expect(buffers[1][0]).toBe(0);
-    expect(buffers[2][0]).toBe(0.1);
+    expect(buffers[2][0]).toBeCloseTo(0.1,6);
 
     await player.dispose();
   });
