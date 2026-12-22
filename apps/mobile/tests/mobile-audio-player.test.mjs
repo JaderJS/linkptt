@@ -194,6 +194,74 @@ function createPlayer(options = {}) {
   };
 }
 
+function createDeferred() {
+  let resolve;
+
+  const promise = new Promise((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+
+  return {
+    promise,
+    resolve,
+  };
+}
+
+function createBlockedPlayer() {
+  const transmission = new FakeTransmission();
+  const sessions = new FakeSessions();
+  const output = new FakeOutput();
+
+  const decodeStarted = createDeferred();
+  const finishDecode = createDeferred();
+
+  const decoder = {
+    resetCount: 0,
+    disposeCount: 0,
+
+    async decodeFrame() {
+      // Informa ao teste que a decodificação começou.
+      decodeStarted.resolve();
+
+      // Mantém o decode pendente até o teste liberá-lo.
+      return finishDecode.promise;
+    },
+
+    reset() {
+      decoder.resetCount++;
+    },
+
+    dispose() {
+      decoder.disposeCount++;
+    },
+  };
+
+  const decoderFactory = {
+    async create() {
+      return decoder;
+    },
+  };
+
+  const player = new MobileAudioPlayer({
+    transmission,
+    sessions,
+    decoderFactory,
+    output,
+    prebufferFrames: 1,
+    capacityFrames: 25,
+  });
+
+  return {
+    player,
+    transmission,
+    sessions,
+    output,
+    decoder,
+    decodeStarted,
+    finishDecode,
+  };
+}
+
 describe("MobileAudioPlayer", () => {
   it("mantém decoders independentes por sala", async () => {
     const {
