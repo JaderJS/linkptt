@@ -7,8 +7,9 @@ export const Route = createFileRoute("/auth/logout")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const expectedOrigin = new URL(env.LINKPTT_IDENTITY_REDIRECT_URI)
-          .origin;
+        const expectedOrigin = new URL(
+          env.LINKPTT_TERMINAL_IDENTITY_REDIRECT_URI,
+        ).origin;
 
         const requestOrigin = request.headers.get("origin");
 

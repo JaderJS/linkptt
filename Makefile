@@ -50,5 +50,5 @@ load-env:
 
 git-pull:
 	git add .
-	git commit -m "test/auth with identity"
-	git push -u origin feat/identity-authentication
+	git commit -m "test/ios init tests"
+	git push -u origin feat/ios-mobile-ptt
