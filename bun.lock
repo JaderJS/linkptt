@@ -50,6 +50,8 @@
       "version": "1.0.0",
       "dependencies": {
         "@expo/ui": "~58.2.0",
+        "@linkptt/protocol": "workspace:*",
+        "@linkptt/sdk": "workspace:*",
         "expo": "~58.1.4",
         "expo-constants": "~58.0.16",
         "expo-crypto": "~58.0.9",
