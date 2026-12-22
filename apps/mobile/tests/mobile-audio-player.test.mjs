@@ -317,3 +317,113 @@ describe("MobileAudioPlayer", () => {
     await player.dispose();
   });
 });
+
+it("aguarda decodeFrame antes de resetar o decoder no stop", async () => {
+  const {
+    player,
+    transmission,
+    sessions,
+    output,
+    decoder,
+    decodeStarted,
+    finishDecode,
+  } = createBlockedPlayer();
+
+  sessions.setJoined("room-a");
+
+  await player.start();
+
+  transmission.emit(makeFrame("room-a", 1, 0, 1));
+
+  await decodeStarted.promise;
+
+  const stopping = player.stop();
+
+  await flush();
+
+  // O decoder ainda está ocupado.
+  expect(decoder.resetCount).toBe(0);
+  expect(decoder.disposeCount).toBe(0);
+
+  finishDecode.resolve(new Float32Array(960).fill(0.3));
+
+  await stopping;
+
+  expect(decoder.resetCount).toBe(1);
+  expect(player.state.status).toBe("stopped");
+
+  // O PCM concluído depois do stop não pode ser reproduzido.
+  expect(output.streams.size).toBe(0);
+
+  await player.dispose();
+});
+
+it("aguarda decodeFrame antes de destruir uma sala", async () => {
+  const {
+    player,
+    transmission,
+    sessions,
+    decoder,
+    decodeStarted,
+    finishDecode,
+  } = createBlockedPlayer();
+
+  sessions.setJoined("room-a");
+
+  await player.start();
+
+  transmission.emit(makeFrame("room-a", 1, 0, 1));
+
+  await decodeStarted.promise;
+
+  sessions.setLeft("room-a");
+
+  await flush();
+
+  // A sala foi invalidada, mas o decoder ainda está ocupado.
+  expect(player.state.activeRooms).toBe(0);
+  expect(decoder.disposeCount).toBe(0);
+
+  finishDecode.resolve(new Float32Array(960).fill(0.3));
+
+  await flush();
+
+  expect(decoder.disposeCount).toBe(1);
+
+  await player.dispose();
+});
+
+it("aguarda os decoders antes de destruir o player", async () => {
+  const {
+    player,
+    transmission,
+    sessions,
+    output,
+    decoder,
+    decodeStarted,
+    finishDecode,
+  } = createBlockedPlayer();
+
+  sessions.setJoined("room-a");
+
+  await player.start();
+
+  transmission.emit(makeFrame("room-a", 1, 0, 1));
+
+  await decodeStarted.promise;
+
+  const disposing = player.dispose();
+
+  await flush();
+
+  expect(decoder.disposeCount).toBe(0);
+  expect(output.disposed).toBe(false);
+
+  finishDecode.resolve(new Float32Array(960).fill(0.3));
+
+  await disposing;
+
+  expect(decoder.disposeCount).toBe(1);
+  expect(output.disposed).toBe(true);
+  expect(player.state.status).toBe("disposed");
+});

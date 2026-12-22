@@ -74,7 +74,7 @@ interface RoomStream {
   decoder?: MobileOpusDecoder;
   output?: MobileAudioOutputStream;
 
-  processing: boolean;
+  processingPromise?: Promise<void>;
   primed: boolean;
 
   lastSequence: number;
@@ -111,6 +111,9 @@ export class MobileAudioPlayer {
 
   private status: MobileAudioPlayerStatus = "locked";
   private disposed = false;
+
+  private lifecycle: Promise<void> = Promise.resolve();
+  private disposePromise: Promise<void> | undefined;
 
   private receivedFrames = 0;
   private playedFrames = 0;
@@ -174,64 +177,88 @@ export class MobileAudioPlayer {
    * Deve ser chamado por uma ação explícita do usuário.
    * Exemplo: botão "Ativar áudio".
    */
-  async start(): Promise<void> {
+  start(): Promise<void> {
     this.assertActive();
 
-    if (this.status === "playing") return;
+    return this.enqueueLifecycle(async () => {
+      if (this.disposed || this.status === "playing") return;
 
-    await this.output.start();
+      await this.output.start();
 
-    this.status = "playing";
+      if (this.disposed) return;
 
-    for (const stream of this.streams.values()) {
-      if (stream.queue.length >= this.prebufferFrames) {
-        stream.primed = true;
+      this.status = "playing";
+
+      for (const stream of this.streams.values()) {
+        if (stream.queue.length >= this.prebufferFrames) {
+          stream.primed = true;
+        }
+
+        if (stream.primed) {
+          void this.drain(stream);
+        }
       }
 
-      if (stream.primed) {
-        void this.drain(stream);
-      }
-    }
-
-    this.publishState();
+      this.publishState();
+    });
   }
 
-  async stop(): Promise<void> {
-    if (this.disposed || this.status === "stopped") return;
+  stop(): Promise<void> {
+    return this.enqueueLifecycle(async () => {
+      if (this.disposed || this.status === "stopped") return;
 
-    this.status = "stopped";
+      this.status = "stopped";
 
-    const resets: Promise<void>[] = [];
+      const streams = [...this.streams.values()];
 
-    for (const stream of this.streams.values()) {
-      stream.queue.length = 0;
-      stream.primed = false;
+      for (const stream of streams) {
+        stream.queue.length = 0;
+        stream.primed = false;
 
-      stream.hasLastSequence = false;
-      stream.hasLastTimestamp = false;
+        stream.hasLastSequence = false;
+        stream.hasLastTimestamp = false;
 
-      stream.output?.clear();
+        stream.output?.clear();
+      }
 
-      if (stream.decoder) {
-        resets.push(
-          Promise.resolve(stream.decoder.reset()).catch((error: unknown) => {
+      this.publishState();
+
+      // Aguarda todas as decodificações em andamento.
+      await Promise.all(
+        streams.map((stream) => stream.processingPromise ?? Promise.resolve()),
+      );
+
+      if (this.disposed) return;
+
+      // Nenhum decoder será resetado durante decodeFrame().
+      await Promise.all(
+        streams.map(async (stream) => {
+          if (!stream.decoder) return;
+
+          try {
+            await stream.decoder.reset();
+            stream.playedAtLeastOneFrame = false;
+          } catch (error) {
             this.events.emit("error", {
               roomId: stream.roomId,
               error,
             });
-          }),
-        );
-      }
-    }
+          }
+        }),
+      );
 
-    await this.output.stop();
-    await Promise.all(resets);
+      if (this.disposed) return;
 
-    this.publishState();
+      await this.output.stop();
+
+      this.publishState();
+    });
   }
 
-  async dispose(): Promise<void> {
-    if (this.disposed) return;
+  dispose(): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise;
+    }
 
     this.disposed = true;
     this.status = "disposed";
@@ -239,26 +266,40 @@ export class MobileAudioPlayer {
     this.unsubscribeAudio();
     this.unsubscribeSessions();
 
-    const disposals: Promise<void>[] = [];
-
-    for (const stream of this.streams.values()) {
-      stream.queue.length = 0;
-      stream.output?.dispose();
-
-      if (stream.decoder) {
-        disposals.push(
-          Promise.resolve(stream.decoder.dispose()).catch(() => {}),
-        );
-      }
-    }
+    const streams = [...this.streams.values()];
 
     this.streams.clear();
 
-    await Promise.all(disposals);
-    await this.output.dispose();
+    for (const stream of streams) {
+      stream.queue.length = 0;
+      stream.primed = false;
+      stream.output?.clear();
+    }
 
-    this.events.emit("state", this.state);
-    this.events.removeAllListeners();
+    this.disposePromise = this.enqueueLifecycle(async () => {
+      // Espera qualquer processamento pendente antes de destruir os decoders.
+      await Promise.all(
+        streams.map((stream) => stream.processingPromise ?? Promise.resolve()),
+      );
+
+      for (const stream of streams) {
+        try {
+          await stream.decoder?.dispose();
+        } catch (error) {
+          this.events.emit("error", {
+            roomId: stream.roomId,
+            error,
+          });
+        }
+      }
+
+      await this.output.dispose();
+
+      this.events.emit("state", this.state);
+      this.events.removeAllListeners();
+    });
+
+    return this.disposePromise;
   }
 
   private handleFrame(frame: OpusAudioFrame): void {
@@ -384,18 +425,47 @@ export class MobileAudioPlayer {
     return true;
   }
 
-  private async drain(stream: RoomStream): Promise<void> {
+  private drain(stream: RoomStream): Promise<void> {
     if (
       this.disposed ||
       this.status !== "playing" ||
-      stream.processing ||
-      !stream.primed
+      !stream.primed ||
+      !this.isCurrentStream(stream)
     ) {
-      return;
+      return Promise.resolve();
     }
 
-    stream.processing = true;
+    // Uma sala nunca pode processar dois frames em paralelo.
+    if (stream.processingPromise) {
+      return stream.processingPromise;
+    }
 
+    let tracked: Promise<void>;
+
+    tracked = this.processQueue(stream).finally(() => {
+      if (stream.processingPromise === tracked) {
+        stream.processingPromise = undefined;
+      }
+
+      this.publishState();
+
+      // Continua caso tenham chegado novos pacotes durante o processamento.
+      if (
+        this.status === "playing" &&
+        this.isCurrentStream(stream) &&
+        stream.primed &&
+        stream.queue.length > 0
+      ) {
+        void this.drain(stream);
+      }
+    });
+
+    stream.processingPromise = tracked;
+
+    return tracked;
+  }
+
+  private async processQueue(stream: RoomStream): Promise<void> {
     try {
       while (
         this.status === "playing" &&
@@ -413,7 +483,13 @@ export class MobileAudioPlayer {
 
         const decoder = await this.getDecoder(stream);
 
-        if (!decoder || !this.isCurrentStream(stream)) break;
+        if (
+          !decoder ||
+          this.status !== "playing" ||
+          !this.isCurrentStream(stream)
+        ) {
+          break;
+        }
 
         const isNewTalkspurt =
           (item.flags & OPUS_AUDIO_FLAG_TALKSPURT_START) !== 0;
@@ -432,11 +508,14 @@ export class MobileAudioPlayer {
           throw new Error("O decoder retornou um bloco PCM inválido.");
         }
 
+        // O canal pode ter sido removido ou a reprodução interrompida
+        // enquanto o decoder processava o pacote.
         if (this.status !== "playing" || !this.isCurrentStream(stream)) {
           break;
         }
 
         this.enqueuePcm(stream, pcm);
+
         this.playedFrames++;
         stream.playedAtLeastOneFrame = true;
 
@@ -448,26 +527,15 @@ export class MobileAudioPlayer {
         }
       }
     } catch (error) {
-      this.droppedFrames += stream.queue.length + 1;
-      stream.queue.length = 0;
-      stream.primed = false;
+      if (this.isCurrentStream(stream)) {
+        this.droppedFrames += stream.queue.length + 1;
+        stream.queue.length = 0;
+        stream.primed = false;
 
-      this.events.emit("error", {
-        roomId: stream.roomId,
-        error,
-      });
-    } finally {
-      stream.processing = false;
-      this.publishState();
-
-      // Se chegaram novos frames enquanto o decoder estava ocupado,
-      // continua o processamento sem criar uma segunda execução paralela.
-      if (
-        this.status === "playing" &&
-        stream.primed &&
-        stream.queue.length > 0
-      ) {
-        void this.drain(stream);
+        this.events.emit("error", {
+          roomId: stream.roomId,
+          error,
+        });
       }
     }
   }
@@ -504,7 +572,6 @@ export class MobileAudioPlayer {
     const stream: RoomStream = {
       roomId,
       queue: [],
-      processing: false,
       primed: false,
       lastSequence: 0,
       hasLastSequence: false,
@@ -536,17 +603,46 @@ export class MobileAudioPlayer {
 
     if (!stream) return;
 
+    // Invalida imediatamente o stream.
+    // Um decodeFrame pendente não poderá publicar PCM depois disso.
     this.streams.delete(roomId);
-    stream.queue.length = 0;
-    stream.output?.dispose();
 
-    if (stream.decoder) {
-      void Promise.resolve(stream.decoder.dispose()).catch((error: unknown) => {
-        this.events.emit("error", { roomId, error });
-      });
-    }
+    stream.queue.length = 0;
+    stream.primed = false;
+
+    stream.output?.clear();
 
     this.publishState();
+
+    // A destruição é serializada com start(), stop() e dispose().
+    void this.enqueueLifecycle(async () => {
+      await stream.processingPromise;
+
+      stream.queue.length = 0;
+
+      stream.output?.dispose();
+
+      await stream.decoder?.dispose();
+    }).catch((error: unknown) => {
+      if (!this.disposed) {
+        this.events.emit("error", {
+          roomId,
+          error,
+        });
+      }
+    });
+  }
+
+  private enqueueLifecycle<T>(operation: () => Promise<T> | T): Promise<T> {
+    const next = this.lifecycle.then(operation);
+
+    // Uma falha em uma operação não deve bloquear as próximas.
+    this.lifecycle = next.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    return next;
   }
 
   private publishState(): void {
