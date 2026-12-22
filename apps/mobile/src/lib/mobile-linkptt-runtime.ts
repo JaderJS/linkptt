@@ -2,6 +2,7 @@ import * as Crypto from "expo-crypto";
 
 import {
   ConnectionSupervisor,
+  FloorControlService,
   LinkPTTClient,
   SessionManager,
 } from "@linkptt/sdk";
@@ -13,6 +14,7 @@ import { ReactNativeWebSocketTransport } from "@/lib/react-native-websocket-tran
 export interface MobileLinkPTTRuntime {
   readonly supervisor: ConnectionSupervisor;
   readonly sessions: SessionManager;
+  readonly floorControl: FloorControlService;
 
   start(roomIds: readonly string[]): void;
   dispose(): Promise<void>;
@@ -46,7 +48,7 @@ export function createMobileLinkPTTRuntime(options?: {
 
   const supervisor = new ConnectionSupervisor({
     createClient: async () => {
-      // Cada tentativa, inclusive uma reconexão, recebe um ticket novo.
+      // Cada tentativa, inclusive reconexões, recebe um ticket novo.
       const ticket = await requestWebSocketTicket();
 
       const transport = new ReactNativeWebSocketTransport({
@@ -61,7 +63,16 @@ export function createMobileLinkPTTRuntime(options?: {
     },
   });
 
-  const sessions = new SessionManager({ supervisor });
+  const sessions = new SessionManager({
+    supervisor,
+  });
+
+  // O FloorControlService acompanha o supervisor e as sessões.
+  // Ele também gerencia renovação automática do lease.
+  const floorControl = new FloorControlService({
+    supervisor,
+    sessions,
+  });
 
   function start(roomIds: readonly string[]): void {
     if (disposed) {
@@ -76,26 +87,24 @@ export function createMobileLinkPTTRuntime(options?: {
       ...new Set(roomIds.map((roomId) => roomId.trim()).filter(Boolean)),
     ];
 
-    // Só podemos registrar as salas depois que o client estiver conectado.
-    // Depois disso, o SessionManager mantém as salas desejadas e as restaura
-    // automaticamente quando o ConnectionSupervisor reconectar.
-    const joinRooms = (status: typeof supervisor.state) => {
-      if (status.status !== "connected") return;
+    // Registra as salas desejadas assim que houver conexão.
+    // O SessionManager também restaura essas salas nas reconexões futuras.
+    const joinRooms = (snapshot: typeof supervisor.state) => {
+      if (snapshot.status !== "connected") return;
 
       unsubscribeOnConnected?.();
       unsubscribeOnConnected = undefined;
 
       for (const roomId of desiredRoomIds) {
         void sessions.joinRoom(roomId).catch(() => {
-          // O SessionManager publica room.error e room.state.
-          // A interface poderá apresentar a falha sem gerar rejeição solta.
+          // A falha é publicada pelo próprio SessionManager.
         });
       }
     };
 
     unsubscribeOnConnected = supervisor.on("state", joinRooms);
 
-    // Protege contra o caso de o supervisor já estar conectado.
+    // Evita perder uma conexão já estabelecida antes do listener.
     joinRooms(supervisor.state);
 
     void supervisor.start().catch((error: unknown) => {
@@ -111,8 +120,12 @@ export function createMobileLinkPTTRuntime(options?: {
     unsubscribeOnConnected?.();
     unsubscribeOnConnected = undefined;
 
-    // Primeiro removemos os listeners da camada de salas; depois encerramos
-    // o supervisor e sua conexão WebSocket.
+    // Ordem importante:
+    // 1. tenta liberar o lease enquanto a conexão está disponível;
+    // 2. encerra o gerenciamento de salas;
+    // 3. encerra o WebSocket e o supervisor.
+    await floorControl.dispose();
+
     sessions.dispose();
 
     await supervisor.stop();
@@ -121,6 +134,7 @@ export function createMobileLinkPTTRuntime(options?: {
   return {
     supervisor,
     sessions,
+    floorControl,
     start,
     dispose,
   };
