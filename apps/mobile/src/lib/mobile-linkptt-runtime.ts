@@ -10,6 +10,9 @@ import {
 
 import { env } from "@/env";
 import { requestWebSocketTicket } from "@/lib/linkptt.api";
+import { MobileAudioPlayer } from "@/lib/mobile-audio-player";
+import { opuslibDecoderFactory } from "@/lib/opuslib-decoder";
+import { ReactNativeAudioOutput } from "@/lib/react-native-audio-output";
 import { ReactNativeWebSocketTransport } from "@/lib/react-native-websocket-transport";
 
 export interface MobileLinkPTTRuntime {
@@ -17,6 +20,7 @@ export interface MobileLinkPTTRuntime {
   readonly sessions: SessionManager;
   readonly floorControl: FloorControlService;
   readonly audioTransmission: AudioTransmissionService;
+  readonly audioPlayer: MobileAudioPlayer;
 
   start(roomIds: readonly string[]): void;
   dispose(): Promise<void>;
@@ -74,12 +78,18 @@ export function createMobileLinkPTTRuntime(options?: {
     sessions,
   });
 
-  // O serviço acompanha o transporte de áudio da conexão atual.
-  // Também distribui os frames recebidos por seus consumidores.
   const audioTransmission = new AudioTransmissionService({
     supervisor,
     floorControl,
     sessions,
+  });
+
+  // Um único player acompanha os frames de todas as salas autorizadas.
+  const audioPlayer = new MobileAudioPlayer({
+    transmission: audioTransmission,
+    sessions,
+    decoderFactory: opuslibDecoderFactory,
+    output: new ReactNativeAudioOutput(),
   });
 
   function start(roomIds: readonly string[]): void {
@@ -127,10 +137,13 @@ export function createMobileLinkPTTRuntime(options?: {
     unsubscribeOnConnected = undefined;
 
     // A ordem de encerramento é importante:
-    // 1. encerra a assinatura do transporte de áudio;
-    // 2. tenta liberar o piso enquanto a conexão está ativa;
-    // 3. encerra o gerenciamento de salas;
-    // 4. encerra o WebSocket.
+    // 1. encerra o player e aguarda decodificações pendentes;
+    // 2. encerra a distribuição dos frames de áudio;
+    // 3. libera o piso enquanto a conexão ainda está ativa;
+    // 4. encerra o gerenciamento das salas;
+    // 5. encerra o WebSocket.
+    await audioPlayer.dispose();
+
     audioTransmission.dispose();
 
     await floorControl.dispose();
@@ -145,6 +158,7 @@ export function createMobileLinkPTTRuntime(options?: {
     sessions,
     floorControl,
     audioTransmission,
+    audioPlayer,
     start,
     dispose,
   };
