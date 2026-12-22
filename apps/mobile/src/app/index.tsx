@@ -107,6 +107,10 @@ export default function HomeScreen() {
     runtimeEvents,
     connectRuntime,
     retryRoomsLoading,
+    audioPlayerState,
+    audioError,
+    startAudio,
+    stopAudio,
   } = useMobileRuntime();
 
   const [status, setStatus] = useState<AppStatus>("checking");
@@ -115,6 +119,8 @@ export default function HomeScreen() {
     useState<DeviceAuthorizationRequest | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+  const [audioActionBusy, setAudioActionBusy] = useState(false);
+  const [audioActionError, setAudioActionError] = useState<string | null>(null);
 
   // ---------------------------------------------------------------------------
   // Restore authentication session
@@ -226,6 +232,27 @@ export default function HomeScreen() {
     setDeviceRequest(null);
     setError(null);
     setStatus("signed-out");
+  }
+
+  async function toggleAudioPlayback() {
+    if (audioActionBusy) return;
+
+    setAudioActionBusy(true);
+    setAudioActionError(null);
+
+    try {
+      if (audioPlayerState.status === "playing") {
+        await stopAudio();
+      } else {
+        await startAudio();
+      }
+    } catch (cause) {
+      setAudioActionError(
+        describeError(cause, "Não foi possível alterar a recepção de áudio."),
+      );
+    } finally {
+      setAudioActionBusy(false);
+    }
   }
 
   const busy =
@@ -444,6 +471,54 @@ export default function HomeScreen() {
                         {runtimeError}
                       </Text>
                     )}
+
+                    <View style={styles.audioControl}>
+                      <Text style={styles.roomListTitle}>
+                        Recepção de áudio
+                      </Text>
+
+                      <Text style={styles.connectionDescription}>
+                        {audioPlayerState.status === "playing"
+                          ? "Recebendo áudio dos seus canais autorizados."
+                          : audioPlayerState.status === "stopped"
+                            ? "Recepção pausada."
+                            : audioPlayerState.status === "disposed"
+                              ? "Reprodutor de áudio encerrado."
+                              : "Ative para ouvir todos os canais autorizados."}
+                      </Text>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={
+                          audioActionBusy ||
+                          audioPlayerState.status === "disposed"
+                        }
+                        onPress={toggleAudioPlayback}
+                        style={({ pressed }) => [
+                          styles.audioButton,
+                          audioPlayerState.status === "playing" &&
+                            styles.audioButtonActive,
+                          (audioActionBusy ||
+                            audioPlayerState.status === "disposed") &&
+                            styles.buttonDisabled,
+                          pressed && styles.buttonPressed,
+                        ]}
+                      >
+                        <Text style={styles.audioButtonText}>
+                          {audioActionBusy
+                            ? "AGUARDE..."
+                            : audioPlayerState.status === "playing"
+                              ? "SILENCIAR RECEPÇÃO"
+                              : "ATIVAR RECEPÇÃO"}
+                        </Text>
+                      </Pressable>
+
+                      {(audioActionError || audioError) && (
+                        <Text style={styles.error} accessibilityRole="alert">
+                          {audioActionError || audioError}
+                        </Text>
+                      )}
+                    </View>
                   </View>
 
                   {/* Rooms */}
@@ -550,6 +625,33 @@ export default function HomeScreen() {
 // -----------------------------------------------------------------------------
 
 const styles = StyleSheet.create({
+  audioControl: {
+    marginTop: 12,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: "#23344D",
+    gap: 8,
+  },
+
+  audioButton: {
+    marginTop: 4,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    alignItems: "center",
+    borderRadius: 10,
+    backgroundColor: "#2563EB",
+  },
+
+  audioButtonActive: {
+    backgroundColor: "#334155",
+  },
+
+  audioButtonText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+    letterSpacing: 0.5,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: "#0B1220",
