@@ -9,6 +9,8 @@ import {
   type PropsWithChildren,
 } from "react";
 
+import type { MobileAudioPlayerSnapshot } from "@/lib/mobile-audio-player";
+
 import type {
   ConnectionSupervisorStatus,
   FloorControlSnapshot,
@@ -27,6 +29,12 @@ type RuntimeEvent = {
 };
 
 interface MobileRuntimeContextValue {
+  audioPlayerState: MobileAudioPlayerSnapshot;
+  audioError: string | null;
+
+  startAudio(): Promise<void>;
+  stopAudio(): Promise<void>;
+
   rooms: readonly LinkPTTRoom[];
   backendStatus: BackendStatus;
   backendError: string | null;
@@ -53,6 +61,18 @@ function describeError(cause: unknown, fallback: string): string {
 }
 
 export function MobileRuntimeProvider({ children }: PropsWithChildren) {
+  const [audioPlayerState, setAudioPlayerState] =
+    useState<MobileAudioPlayerSnapshot>({
+      status: "locked",
+      receivedFrames: 0,
+      playedFrames: 0,
+      droppedFrames: 0,
+      activeRooms: 0,
+      bufferedFrames: 0,
+    });
+
+  const [audioError, setAudioError] = useState<string | null>(null);
+
   const [rooms, setRooms] = useState<LinkPTTRoom[]>([]);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("idle");
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -120,6 +140,8 @@ export function MobileRuntimeProvider({ children }: PropsWithChildren) {
           },
         });
 
+        setAudioPlayerState(runtime.audioPlayer.state);
+
         runtimeRef.current = runtime;
 
         const syncRooms = () => {
@@ -127,6 +149,25 @@ export function MobileRuntimeProvider({ children }: PropsWithChildren) {
         };
 
         unsubscribeRef.current = [
+          runtime.audioPlayer.on("state", (snapshot) => {
+            setAudioPlayerState(snapshot);
+          }),
+
+          runtime.audioPlayer.on("error", (event) => {
+            const message = describeError(
+              event.error,
+              "Falha na reprodução de áudio.",
+            );
+
+            setAudioError(message);
+
+            appendEvent(
+              event.roomId
+                ? `Falha na reprodução de áudio em ${event.roomId}.`
+                : message,
+            );
+          }),
+
           runtime.supervisor.on("state", (snapshot) => {
             setConnectionStatus(snapshot.status);
 
@@ -292,6 +333,28 @@ export function MobileRuntimeProvider({ children }: PropsWithChildren) {
     return runtime.floorControl.releaseFloor(roomId);
   }, []);
 
+  const startAudio = useCallback(async (): Promise<void> => {
+    const runtime = runtimeRef.current;
+
+    if (!runtime) {
+      throw new Error("O runtime do LinkPTT ainda não está conectado.");
+    }
+
+    setAudioError(null);
+
+    await runtime.audioPlayer.start();
+  }, []);
+
+  const stopAudio = useCallback(async (): Promise<void> => {
+    const runtime = runtimeRef.current;
+
+    if (!runtime) {
+      throw new Error("O runtime do LinkPTT ainda não está conectado.");
+    }
+
+    await runtime.audioPlayer.stop();
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
 
@@ -340,6 +403,10 @@ export function MobileRuntimeProvider({ children }: PropsWithChildren) {
       retryRoomsLoading: connectRuntime,
       requestFloor,
       releaseFloor,
+      audioPlayerState,
+      audioError,
+      startAudio,
+      stopAudio,
     }),
     [
       rooms,
@@ -353,6 +420,10 @@ export function MobileRuntimeProvider({ children }: PropsWithChildren) {
       connectRuntime,
       requestFloor,
       releaseFloor,
+      audioPlayerState,
+      audioError,
+      startAudio,
+      stopAudio,
     ],
   );
 
