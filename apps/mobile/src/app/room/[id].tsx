@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { Link, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useMobileRuntime } from "@/lib/mobile-runtime-provider";
+
+type RoomTab = "participants" | "information";
 
 function describeError(cause: unknown): string {
   return cause instanceof Error
@@ -18,8 +20,44 @@ function describeError(cause: unknown): string {
     : "Ocorreu uma falha no controle do PTT.";
 }
 
+function connectionLabel(status: string): string {
+  switch (status) {
+    case "connected":
+      return "Conectado";
+
+    case "connecting":
+      return "Conectando...";
+
+    case "reconnecting":
+      return "Reconectando...";
+
+    default:
+      return "Desconectado";
+  }
+}
+
+function sessionLabel(status: string | undefined): string {
+  switch (status) {
+    case "joined":
+      return "Participando do canal";
+
+    case "joining":
+      return "Entrando no canal...";
+
+    case "leaving":
+      return "Saindo do canal...";
+
+    case "failed":
+      return "Falha ao entrar no canal";
+
+    default:
+      return "Aguardando entrada no canal";
+  }
+}
+
 export default function RoomScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { width, height } = useWindowDimensions();
 
   const {
     rooms,
@@ -33,11 +71,25 @@ export default function RoomScreen() {
     releaseFloor,
   } = useMobileRuntime();
 
+  const [activeTab, setActiveTab] = useState<RoomTab>("participants");
+
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const pressingRef = useRef(false);
 
   const room = rooms.find((item) => item.id === id);
 
   const session = roomSessions.find((item) => item.roomId === id);
+
+  // ---------------------------------------------------------------------------
+  // Responsive PTT size
+  // ---------------------------------------------------------------------------
+
+  const pttSize = Math.max(148, Math.min(212, width - 104, height * 0.24));
+
+  // ---------------------------------------------------------------------------
+  // Floor control state
+  // ---------------------------------------------------------------------------
 
   const floorOperationActive =
     floorState.status === "requesting" ||
@@ -65,7 +117,7 @@ export default function RoomScreen() {
 
   const floorLabel = useMemo(() => {
     if (floorBusyInAnotherRoom) {
-      return "O direito de fala está em uso em outra sala.";
+      return "O direito de fala está em uso em outro canal.";
     }
 
     if (floorState.roomId === id) {
@@ -106,81 +158,6 @@ export default function RoomScreen() {
     return "Segure o botão para solicitar o piso.";
   }, [floorBusyInAnotherRoom, floorState, id, session]);
 
-  const participantNames = useMemo(() => {
-    if (session?.participantDetails?.length) {
-      return session.participantDetails.map(
-        (participant) => participant.displayName || participant.participantId,
-      );
-    }
-
-    return session?.participants ?? room?.participants ?? [];
-  }, [session, room]);
-
-  useEffect(() => {
-    if (hasLocalFloor) {
-      setActionError(null);
-    }
-  }, [hasLocalFloor]);
-
-  function handlePressIn() {
-    if (!canRequestFloor) return;
-
-    setActionError(null);
-
-    void requestFloor(id).catch((cause) => {
-      setActionError(describeError(cause));
-    });
-  }
-
-  function handlePressOut() {
-    void releaseFloor(id).catch((cause) => {
-      setActionError(describeError(cause));
-    });
-  }
-
-  if (backendStatus === "checking") {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.center}>
-          <ActivityIndicator color="#60A5FA" />
-          <Text style={styles.description}>Carregando canal...</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (backendError) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.container}>
-          <Text style={styles.error}>{backendError}</Text>
-
-          <Link href="/" style={styles.backLink}>
-            <Text>Voltar</Text>
-          </Link>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (!room) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.container}>
-          <Text style={styles.title}>Canal não encontrado</Text>
-
-          <Text style={styles.description}>
-            Este canal não está disponível na lista de salas autorizadas.
-          </Text>
-
-          <Link href="/" style={styles.backLink}>
-            <Text>Voltar aos canais</Text>
-          </Link>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   const pttText = floorBusyInAnotherRoom
     ? "OUTRO CANAL EM USO"
     : isRequesting
@@ -191,101 +168,324 @@ export default function RoomScreen() {
           ? "PISO CONCEDIDO"
           : "PRESSIONE PARA FALAR";
 
+  // ---------------------------------------------------------------------------
+  // Participants
+  // ---------------------------------------------------------------------------
+
+  const participants = useMemo(() => {
+    if (session?.participantDetails?.length) {
+      return session.participantDetails.map((participant) => ({
+        id: participant.participantId,
+        name: participant.displayName || participant.participantId,
+      }));
+    }
+
+    return (session?.participants ?? room?.participants ?? []).map(
+      (participantId) => ({
+        id: participantId,
+        name: participantId,
+      }),
+    );
+  }, [session, room]);
+
+  // ---------------------------------------------------------------------------
+  // PTT handlers
+  // ---------------------------------------------------------------------------
+
+  useEffect(() => {
+    if (hasLocalFloor) {
+      setActionError(null);
+    }
+  }, [hasLocalFloor]);
+
+  function handlePressIn() {
+    if (!canRequestFloor || pressingRef.current) {
+      return;
+    }
+
+    pressingRef.current = true;
+    setActionError(null);
+
+    void requestFloor(id).catch((cause) => {
+      setActionError(describeError(cause));
+    });
+  }
+
+  function handlePressOut() {
+    if (!pressingRef.current) {
+      return;
+    }
+
+    pressingRef.current = false;
+
+    void releaseFloor(id).catch((cause) => {
+      setActionError(describeError(cause));
+    });
+  }
+
+  // Garante a liberação caso a tela seja desmontada durante a pressão.
+  useEffect(() => {
+    return () => {
+      if (pressingRef.current) {
+        pressingRef.current = false;
+        void releaseFloor(id).catch(() => {});
+      }
+    };
+  }, [id, releaseFloor]);
+
+  // ---------------------------------------------------------------------------
+  // Loading and error states
+  // ---------------------------------------------------------------------------
+
+  if (backendStatus === "checking") {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.center}>
+          <ActivityIndicator color="#60A5FA" />
+          <Text style={styles.secondaryText}>Carregando canal...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (backendError) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.center}>
+          <Text style={styles.error}>{backendError}</Text>
+
+          <Link href="/" style={styles.backLink}>
+            <Text>Voltar aos canais</Text>
+          </Link>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!room) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.center}>
+          <Text style={styles.title}>Canal não encontrado</Text>
+
+          <Text style={styles.secondaryText}>
+            Este canal não está disponível na sua lista de salas.
+          </Text>
+
+          <Link href="/" style={styles.backLink}>
+            <Text>Voltar aos canais</Text>
+          </Link>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main screen
+  // ---------------------------------------------------------------------------
+
   return (
     <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.container}>
-        <Link href="/" style={styles.backLink}>
-          <Text>← Todos os canais</Text>
-        </Link>
+      <View style={styles.screen}>
+        {/* Header */}
 
-        <Text style={styles.eyebrow}>CANAL LINKPTT</Text>
+        <View style={styles.header}>
+          <Link href="/" style={styles.backButton}>
+            <Text style={styles.backButtonText}>‹</Text>
+          </Link>
 
-        <Text style={styles.title}>{room.name}</Text>
+          <View style={styles.headerContent}>
+            <Text style={styles.roomTitle} numberOfLines={1}>
+              {room.name}
+            </Text>
 
-        <Text style={styles.description}>
-          {room.description || "Sem descrição"}
-        </Text>
+            <View style={styles.connectionRow}>
+              <View
+                style={[
+                  styles.connectionIndicator,
+                  connectionStatus === "connected" &&
+                    styles.connectionConnected,
+                  connectionStatus === "reconnecting" &&
+                    styles.connectionReconnecting,
+                ]}
+              />
 
-        <View style={styles.connectionPanel}>
-          <View
-            style={[
-              styles.connectionIndicator,
-              connectionStatus === "connected" && styles.connectionConnected,
-            ]}
-          />
+              <Text style={styles.connectionText}>
+                {connectionLabel(connectionStatus)}
+              </Text>
 
-          <Text style={styles.connectionText}>
-            {connectionStatus === "connected"
-              ? "Conectado"
-              : connectionStatus === "reconnecting"
-                ? "Reconectando..."
-                : "Desconectado"}
-          </Text>
+              <Text style={styles.headerSeparator}>·</Text>
 
-          <Text style={styles.sessionText}>
-            {session?.status === "joined"
-              ? "Participando do canal"
-              : "Aguardando entrada no canal"}
-          </Text>
+              <Text style={styles.sessionText}>
+                {sessionLabel(session?.status)}
+              </Text>
+            </View>
+          </View>
         </View>
 
-        <View style={styles.pttSection}>
-          <Text style={styles.sectionTitle}>Push-to-Talk</Text>
+        {/* Main PTT area */}
+
+        <View style={styles.pttArea}>
+          <Text style={styles.pttEyebrow}>PUSH-TO-TALK</Text>
 
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Segure para falar no canal ${room.name}`}
-            accessibilityHint="Solte para liberar o direito de fala."
+            accessibilityHint={"Solte para liberar o direito de fala."}
             disabled={!canRequestFloor}
             onPressIn={handlePressIn}
             onPressOut={handlePressOut}
             style={({ pressed }) => [
               styles.pttButton,
+              {
+                width: pttSize,
+                height: pttSize,
+                borderRadius: pttSize / 2,
+              },
               hasLocalFloor && styles.pttButtonGranted,
-              (floorBusyInAnotherRoom || !canRequestFloor) &&
+              (!canRequestFloor || floorBusyInAnotherRoom) &&
                 styles.pttButtonDisabled,
               pressed && canRequestFloor && styles.pttButtonPressed,
             ]}
           >
-            <Text style={styles.pttMainText}>PTT</Text>
+            <Text style={[styles.pttMainText, { fontSize: pttSize * 0.22 }]}>
+              PTT
+            </Text>
+
             <Text style={styles.pttButtonText}>{pttText}</Text>
           </Pressable>
 
-          <Text style={styles.floorStatus}>{floorLabel}</Text>
-
-          {actionError && <Text style={styles.error}>{actionError}</Text>}
-
-          {runtimeError && <Text style={styles.error}>{runtimeError}</Text>}
-        </View>
-
-        <View style={styles.participantsPanel}>
-          <Text style={styles.sectionTitle}>
-            Participantes ({participantNames.length})
+          <Text style={styles.floorStatus} numberOfLines={2}>
+            {floorLabel}
           </Text>
 
-          {participantNames.length === 0 ? (
-            <Text style={styles.description}>
-              Nenhum participante encontrado.
+          {actionError && (
+            <Text
+              style={styles.error}
+              numberOfLines={2}
+              accessibilityRole="alert"
+            >
+              {actionError}
             </Text>
-          ) : (
-            participantNames.map((participant, index) => (
-              <View
-                key={`${participant}-${
-                  // biome-ignore lint/suspicious/noArrayIndexKey: <explanation>
-                  index
-                }`}
-                style={styles.participant}
-              >
-                <View style={styles.participantIndicator} />
-                <Text style={styles.participantName}>{participant}</Text>
-              </View>
-            ))
           )}
         </View>
-      </ScrollView>
+
+        {/* Bottom tabs */}
+
+        <View style={styles.infoSection}>
+          <View style={styles.tabBar}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{
+                selected: activeTab === "participants",
+              }}
+              onPress={() => setActiveTab("participants")}
+              style={[
+                styles.tab,
+                activeTab === "participants" && styles.tabActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "participants" && styles.tabTextActive,
+                ]}
+              >
+                Participantes ({participants.length})
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{
+                selected: activeTab === "information",
+              }}
+              onPress={() => setActiveTab("information")}
+              style={[
+                styles.tab,
+                activeTab === "information" && styles.tabActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === "information" && styles.tabTextActive,
+                ]}
+              >
+                Informações
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.tabContent}>
+            {/* Participants tab */}
+
+            {activeTab === "participants" &&
+              (participants.length === 0 ? (
+                <Text style={styles.emptyText}>
+                  Nenhum participante encontrado.
+                </Text>
+              ) : (
+                <>
+                  {participants.slice(0, 4).map((participant) => (
+                    <View key={participant.id} style={styles.participant}>
+                      <View style={styles.participantIndicator} />
+
+                      <Text style={styles.participantName} numberOfLines={1}>
+                        {participant.name}
+                      </Text>
+                    </View>
+                  ))}
+
+                  {participants.length > 4 && (
+                    <Text style={styles.moreParticipants}>
+                      + {participants.length - 4} outros participantes
+                    </Text>
+                  )}
+                </>
+              ))}
+
+            {/* Information tab */}
+
+            {activeTab === "information" && (
+              <View style={styles.informationContent}>
+                <Text style={styles.informationDescription} numberOfLines={2}>
+                  {room.description || "Sem descrição para este canal."}
+                </Text>
+
+                <View style={styles.informationRow}>
+                  <Text style={styles.informationLabel}>Conexão</Text>
+
+                  <Text style={styles.informationValue}>
+                    {connectionLabel(connectionStatus)}
+                  </Text>
+                </View>
+
+                <View style={styles.informationRow}>
+                  <Text style={styles.informationLabel}>Sessão</Text>
+
+                  <Text style={styles.informationValue}>
+                    {sessionLabel(session?.status)}
+                  </Text>
+                </View>
+
+                {runtimeError && (
+                  <Text style={styles.error} numberOfLines={2}>
+                    {runtimeError}
+                  </Text>
+                )}
+              </View>
+            )}
+          </View>
+        </View>
+      </View>
     </SafeAreaView>
   );
 }
+
+// -----------------------------------------------------------------------------
+// Styles
+// -----------------------------------------------------------------------------
 
 const styles = StyleSheet.create({
   safeArea: {
@@ -293,63 +493,66 @@ const styles = StyleSheet.create({
     backgroundColor: "#0B1220",
   },
 
-  container: {
-    flexGrow: 1,
-    padding: 24,
+  screen: {
+    flex: 1,
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
 
   center: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    padding: 24,
+    gap: 14,
+  },
+
+  header: {
+    minHeight: 52,
+    flexDirection: "row",
+    alignItems: "center",
     gap: 12,
   },
 
-  backLink: {
+  backButton: {
+    width: 38,
+    height: 42,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 10,
+    backgroundColor: "#111C2E",
+  },
+
+  backButtonText: {
     color: "#60A5FA",
-    fontSize: 14,
-    fontWeight: "600",
-    marginBottom: 26,
+    fontSize: 34,
+    lineHeight: 38,
+    fontWeight: "400",
   },
 
-  eyebrow: {
-    color: "#64748B",
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 2,
+  headerContent: {
+    flex: 1,
+    minWidth: 0,
+    gap: 5,
   },
 
-  title: {
-    marginTop: 8,
+  roomTitle: {
     color: "#F8FAFC",
-    fontSize: 30,
+    fontSize: 19,
     fontWeight: "700",
   },
 
-  description: {
-    marginTop: 8,
-    color: "#94A3B8",
-    fontSize: 14,
-    lineHeight: 21,
-  },
-
-  connectionPanel: {
+  connectionRow: {
     flexDirection: "row",
     alignItems: "center",
-    flexWrap: "wrap",
-    marginTop: 24,
-    padding: 14,
-    borderRadius: 12,
-    backgroundColor: "#111C2E",
-    borderWidth: 1,
-    borderColor: "#23344D",
-    gap: 10,
+    gap: 6,
   },
 
   connectionIndicator: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
     backgroundColor: "#64748B",
   },
 
@@ -357,40 +560,42 @@ const styles = StyleSheet.create({
     backgroundColor: "#22C55E",
   },
 
-  connectionText: {
-    color: "#E2E8F0",
-    fontSize: 13,
-    fontWeight: "600",
+  connectionReconnecting: {
+    backgroundColor: "#F59E0B",
   },
 
-  sessionText: {
-    width: "100%",
+  connectionText: {
     color: "#94A3B8",
+    fontSize: 10,
+  },
+
+  headerSeparator: {
+    color: "#475569",
     fontSize: 12,
   },
 
-  pttSection: {
-    alignItems: "center",
-    marginTop: 38,
-    padding: 20,
-    borderRadius: 18,
-    backgroundColor: "#111C2E",
-    borderWidth: 1,
-    borderColor: "#23344D",
+  sessionText: {
+    flexShrink: 1,
+    color: "#64748B",
+    fontSize: 10,
   },
 
-  sectionTitle: {
-    alignSelf: "flex-start",
-    color: "#F8FAFC",
-    fontSize: 17,
-    fontWeight: "700",
+  pttArea: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 0,
+  },
+
+  pttEyebrow: {
+    marginBottom: 14,
+    color: "#64748B",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 2,
   },
 
   pttButton: {
-    width: 220,
-    height: 220,
-    marginTop: 28,
-    borderRadius: 110,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#1D4ED8",
@@ -415,58 +620,152 @@ const styles = StyleSheet.create({
 
   pttMainText: {
     color: "#FFFFFF",
-    fontSize: 48,
     fontWeight: "900",
   },
 
   pttButtonText: {
-    marginTop: 6,
+    marginTop: 5,
+    paddingHorizontal: 8,
     color: "#FFFFFF",
-    fontSize: 11,
+    fontSize: 9,
     fontWeight: "800",
     textAlign: "center",
   },
 
   floorStatus: {
-    marginTop: 22,
+    maxWidth: "90%",
+    marginTop: 14,
     color: "#94A3B8",
-    fontSize: 13,
-    lineHeight: 20,
+    fontSize: 12,
+    lineHeight: 17,
     textAlign: "center",
   },
 
-  participantsPanel: {
-    marginTop: 28,
-    padding: 18,
-    borderRadius: 14,
-    backgroundColor: "#111C2E",
-    borderWidth: 1,
-    borderColor: "#23344D",
-    gap: 14,
+  infoSection: {
+    height: 186,
+    flexShrink: 0,
+  },
+
+  tabBar: {
+    height: 42,
+    flexDirection: "row",
+    borderBottomWidth: 1,
+    borderBottomColor: "#23344D",
+    gap: 8,
+  },
+
+  tab: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    borderBottomWidth: 2,
+    borderBottomColor: "transparent",
+  },
+
+  tabActive: {
+    borderBottomColor: "#3B82F6",
+  },
+
+  tabText: {
+    color: "#64748B",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+
+  tabTextActive: {
+    color: "#60A5FA",
+  },
+
+  tabContent: {
+    flex: 1,
+    paddingHorizontal: 10,
+    paddingTop: 10,
+    justifyContent: "flex-start",
+    gap: 7,
   },
 
   participant: {
+    minHeight: 20,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 9,
   },
 
   participantIndicator: {
-    width: 8,
-    height: 8,
+    width: 7,
+    height: 7,
     borderRadius: 4,
     backgroundColor: "#22C55E",
   },
 
   participantName: {
+    flex: 1,
     color: "#CBD5E1",
+    fontSize: 12,
+  },
+
+  moreParticipants: {
+    color: "#64748B",
+    fontSize: 10,
+  },
+
+  emptyText: {
+    marginTop: 8,
+    color: "#64748B",
+    fontSize: 12,
+  },
+
+  informationContent: {
+    gap: 7,
+  },
+
+  informationDescription: {
+    color: "#94A3B8",
+    fontSize: 11,
+    lineHeight: 16,
+    marginBottom: 2,
+  },
+
+  informationRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+
+  informationLabel: {
+    color: "#64748B",
+    fontSize: 11,
+  },
+
+  informationValue: {
+    color: "#CBD5E1",
+    fontSize: 11,
+  },
+
+  secondaryText: {
+    color: "#94A3B8",
     fontSize: 13,
+    textAlign: "center",
+  },
+
+  backLink: {
+    marginTop: 10,
+    color: "#60A5FA",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+
+  title: {
+    color: "#F8FAFC",
+    fontSize: 22,
+    fontWeight: "700",
   },
 
   error: {
-    marginTop: 16,
+    marginTop: 5,
     color: "#FCA5A5",
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 11,
+    lineHeight: 15,
+    textAlign: "center",
   },
 });

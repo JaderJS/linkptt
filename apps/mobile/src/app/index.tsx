@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -7,7 +7,6 @@ import {
   Text,
   View,
 } from "react-native";
-import { useMobileRuntime } from "@/lib/mobile-runtime-provider";
 import { Link } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Linking from "expo-linking";
@@ -17,12 +16,7 @@ import type {
   RoomSessionSnapshot,
 } from "@linkptt/sdk";
 
-import { getMyRooms, type LinkPTTRoom } from "@/lib/linkptt.api";
-
-import {
-  createMobileLinkPTTRuntime,
-  type MobileLinkPTTRuntime,
-} from "@/lib/mobile-linkptt-runtime";
+import { useMobileRuntime } from "@/lib/mobile-runtime-provider";
 
 import {
   getStoredSession,
@@ -42,13 +36,6 @@ type AppStatus =
   | "awaiting-approval"
   | "polling"
   | "authenticated";
-
-type BackendStatus = "idle" | "checking" | "ready";
-
-type RuntimeEvent = {
-  id: number;
-  message: string;
-};
 
 // -----------------------------------------------------------------------------
 // Helpers
@@ -83,7 +70,7 @@ function roomStatusLabel(
 ): string {
   if (!session) {
     return connection === "connected"
-      ? "Registrando sala..."
+      ? "Registrando canal..."
       : "Aguardando conexão";
   }
 
@@ -92,16 +79,16 @@ function roomStatusLabel(
       return "Aguardando entrada";
 
     case "joining":
-      return "Entrando na sala...";
+      return "Entrando no canal...";
 
     case "joined":
-      return "Participando da sala";
+      return "Participando do canal";
 
     case "leaving":
-      return "Saindo da sala...";
+      return "Saindo do canal...";
 
     case "failed":
-      return "Falha ao entrar na sala";
+      return "Falha ao entrar no canal";
   }
 }
 
@@ -110,8 +97,6 @@ function roomStatusLabel(
 // -----------------------------------------------------------------------------
 
 export default function HomeScreen() {
-  // Authentication
-
   const {
     rooms,
     backendStatus,
@@ -130,8 +115,6 @@ export default function HomeScreen() {
     useState<DeviceAuthorizationRequest | null>(null);
 
   const [error, setError] = useState<string | null>(null);
-
-  const [roomsRetry, setRoomsRetry] = useState(0);
 
   // ---------------------------------------------------------------------------
   // Restore authentication session
@@ -154,7 +137,9 @@ export default function HomeScreen() {
           return;
         }
 
-        setError(describeError(cause, "Não foi possível recuperar a sessão."));
+        setError(
+          describeError(cause, "Não foi possível recuperar sua sessão."),
+        );
 
         setStatus("signed-out");
       }
@@ -168,35 +153,14 @@ export default function HomeScreen() {
   }, []);
 
   // ---------------------------------------------------------------------------
-  // Automatically load authorized rooms after authentication
+  // Start global runtime after authentication
   // ---------------------------------------------------------------------------
+
   useEffect(() => {
     if (status === "authenticated") {
       void connectRuntime();
     }
   }, [status, connectRuntime]);
-
-  // ---------------------------------------------------------------------------
-  // Cleanup runtime when the screen is unmounted
-  // ---------------------------------------------------------------------------
-
-  useEffect(() => {
-    return () => {
-      for (const unsubscribe of runtimeUnsubscribersRef.current) {
-        unsubscribe();
-      }
-
-      runtimeUnsubscribersRef.current = [];
-
-      const runtime = runtimeRef.current;
-
-      runtimeRef.current = null;
-
-      if (runtime) {
-        void runtime.dispose();
-      }
-    };
-  }, []);
 
   // ---------------------------------------------------------------------------
   // Device authorization
@@ -208,7 +172,7 @@ export default function HomeScreen() {
     } catch {
       setError(
         "Não foi possível abrir o navegador. " +
-          "Você ainda pode acessar a página manualmente.",
+          "Você ainda pode acessar a página de autorização manualmente.",
       );
     }
   }
@@ -246,7 +210,7 @@ export default function HomeScreen() {
 
       setDeviceRequest(null);
 
-      // The automatic room-loading effect will run after this change.
+      // O efeito de autenticação iniciará o runtime global.
       setStatus("authenticated");
     } catch (cause) {
       setError(
@@ -307,7 +271,7 @@ export default function HomeScreen() {
           {status === "signed-out" && (
             <>
               <Text style={styles.description}>
-                Entre com sua conta Fieldlink para acessar suas salas de
+                Entre com sua conta Fieldlink para acessar seus canais de
                 comunicação.
               </Text>
 
@@ -418,7 +382,7 @@ export default function HomeScreen() {
                   <ActivityIndicator color="#60A5FA" />
 
                   <Text style={styles.description}>
-                    Carregando suas salas e conectando ao servidor...
+                    Carregando seus canais e conectando ao servidor...
                   </Text>
                 </View>
               )}
@@ -447,7 +411,7 @@ export default function HomeScreen() {
 
               {backendStatus === "ready" && (
                 <>
-                  {/* Connection */}
+                  {/* Global connection */}
 
                   <View style={styles.connectionPanel}>
                     <Text style={styles.roomListTitle}>
@@ -470,6 +434,11 @@ export default function HomeScreen() {
                       </Text>
                     </View>
 
+                    <Text style={styles.connectionDescription}>
+                      A conexão e o registro dos canais são mantidos pelo
+                      runtime global durante a navegação pelo aplicativo.
+                    </Text>
+
                     {runtimeError && (
                       <Text style={styles.error} accessibilityRole="alert">
                         {runtimeError}
@@ -485,12 +454,12 @@ export default function HomeScreen() {
                     </Text>
 
                     <Text style={styles.roomListTitle}>
-                      Suas salas ({rooms.length})
+                      Seus canais ({rooms.length})
                     </Text>
 
                     {rooms.length === 0 ? (
                       <Text style={styles.description}>
-                        Nenhuma sala possui membership ativa para esta conta.
+                        Nenhum canal possui membership ativa para esta conta.
                       </Text>
                     ) : (
                       rooms.map((room) => {
@@ -581,16 +550,6 @@ export default function HomeScreen() {
 // -----------------------------------------------------------------------------
 
 const styles = StyleSheet.create({
-  roomItemPressed: {
-    opacity: 0.7,
-  },
-
-  openRoomText: {
-    marginTop: 12,
-    color: "#60A5FA",
-    fontSize: 13,
-    fontWeight: "700",
-  },
   safeArea: {
     flex: 1,
     backgroundColor: "#0B1220",
@@ -791,6 +750,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
 
+  connectionDescription: {
+    color: "#64748B",
+    fontSize: 11,
+    lineHeight: 17,
+  },
+
   backendResult: {
     marginTop: 22,
     gap: 12,
@@ -817,6 +782,10 @@ const styles = StyleSheet.create({
     borderColor: "#334155",
   },
 
+  roomItemPressed: {
+    opacity: 0.7,
+  },
+
   roomName: {
     color: "#F8FAFC",
     fontSize: 15,
@@ -840,6 +809,13 @@ const styles = StyleSheet.create({
     color: "#60A5FA",
     fontSize: 12,
     fontWeight: "600",
+  },
+
+  openRoomText: {
+    marginTop: 12,
+    color: "#60A5FA",
+    fontSize: 13,
+    fontWeight: "700",
   },
 
   eventPanel: {

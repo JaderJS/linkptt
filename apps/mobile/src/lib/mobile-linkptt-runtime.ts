@@ -1,13 +1,11 @@
 import * as Crypto from "expo-crypto";
 
 import {
+  AudioTransmissionService,
   ConnectionSupervisor,
   FloorControlService,
   LinkPTTClient,
   SessionManager,
-  ConnectionSupervisorStatus,
-  FloorControlSnapshot,
-  RoomSessionSnapshot,
 } from "@linkptt/sdk";
 
 import { env } from "@/env";
@@ -18,6 +16,7 @@ export interface MobileLinkPTTRuntime {
   readonly supervisor: ConnectionSupervisor;
   readonly sessions: SessionManager;
   readonly floorControl: FloorControlService;
+  readonly audioTransmission: AudioTransmissionService;
 
   start(roomIds: readonly string[]): void;
   dispose(): Promise<void>;
@@ -70,10 +69,16 @@ export function createMobileLinkPTTRuntime(options?: {
     supervisor,
   });
 
-  // O FloorControlService acompanha o supervisor e as sessões.
-  // Ele também gerencia renovação automática do lease.
   const floorControl = new FloorControlService({
     supervisor,
+    sessions,
+  });
+
+  // O serviço acompanha o transporte de áudio da conexão atual.
+  // Também distribui os frames recebidos por seus consumidores.
+  const audioTransmission = new AudioTransmissionService({
+    supervisor,
+    floorControl,
     sessions,
   });
 
@@ -90,8 +95,6 @@ export function createMobileLinkPTTRuntime(options?: {
       ...new Set(roomIds.map((roomId) => roomId.trim()).filter(Boolean)),
     ];
 
-    // Registra as salas desejadas assim que houver conexão.
-    // O SessionManager também restaura essas salas nas reconexões futuras.
     const joinRooms = (snapshot: typeof supervisor.state) => {
       if (snapshot.status !== "connected") return;
 
@@ -123,10 +126,13 @@ export function createMobileLinkPTTRuntime(options?: {
     unsubscribeOnConnected?.();
     unsubscribeOnConnected = undefined;
 
-    // Ordem importante:
-    // 1. tenta liberar o lease enquanto a conexão está disponível;
-    // 2. encerra o gerenciamento de salas;
-    // 3. encerra o WebSocket e o supervisor.
+    // A ordem de encerramento é importante:
+    // 1. encerra a assinatura do transporte de áudio;
+    // 2. tenta liberar o piso enquanto a conexão está ativa;
+    // 3. encerra o gerenciamento de salas;
+    // 4. encerra o WebSocket.
+    audioTransmission.dispose();
+
     await floorControl.dispose();
 
     sessions.dispose();
@@ -138,6 +144,7 @@ export function createMobileLinkPTTRuntime(options?: {
     supervisor,
     sessions,
     floorControl,
+    audioTransmission,
     start,
     dispose,
   };
