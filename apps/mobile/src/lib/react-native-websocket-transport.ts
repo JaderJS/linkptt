@@ -51,17 +51,17 @@ export interface ReactNativeWebSocketTransportOptions {
 }
 
 function getWebSocketConstructor(): NativeSocketConstructor {
-  const constructor = (
+  const WebSocketConstructor = (
     globalThis as typeof globalThis & {
       WebSocket?: NativeSocketConstructor;
     }
   ).WebSocket;
 
-  if (!constructor) {
+  if (!WebSocketConstructor) {
     throw new Error("WebSocket não está disponível neste dispositivo.");
   }
 
-  return constructor;
+  return WebSocketConstructor;
 }
 
 function errorMessage(event: unknown): string {
