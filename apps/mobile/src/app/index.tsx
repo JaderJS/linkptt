@@ -7,6 +7,8 @@ import {
   Text,
   View,
 } from "react-native";
+import { useMobileRuntime } from "@/lib/mobile-runtime-provider";
+import { Link } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Linking from "expo-linking";
 
@@ -109,6 +111,19 @@ function roomStatusLabel(
 
 export default function HomeScreen() {
   // Authentication
+
+  const {
+    rooms,
+    backendStatus,
+    backendError,
+    connectionStatus,
+    roomSessions,
+    runtimeError,
+    runtimeEvents,
+    connectRuntime,
+    retryRoomsLoading,
+  } = useMobileRuntime();
+
   const [status, setStatus] = useState<AppStatus>("checking");
 
   const [deviceRequest, setDeviceRequest] =
@@ -116,142 +131,7 @@ export default function HomeScreen() {
 
   const [error, setError] = useState<string | null>(null);
 
-  // Backend
-  const [backendStatus, setBackendStatus] = useState<BackendStatus>("idle");
-
-  const [rooms, setRooms] = useState<LinkPTTRoom[]>([]);
-
-  const [backendError, setBackendError] = useState<string | null>(null);
-
   const [roomsRetry, setRoomsRetry] = useState(0);
-
-  // Runtime
-  const [connectionStatus, setConnectionStatus] =
-    useState<ConnectionSupervisorStatus>("idle");
-
-  const [roomSessions, setRoomSessions] = useState<
-    readonly RoomSessionSnapshot[]
-  >([]);
-
-  const [runtimeError, setRuntimeError] = useState<string | null>(null);
-
-  const [runtimeEvents, setRuntimeEvents] = useState<RuntimeEvent[]>([]);
-
-  // References
-  const runtimeRef = useRef<MobileLinkPTTRuntime | null>(null);
-
-  const runtimeUnsubscribersRef = useRef<Array<() => void>>([]);
-
-  const runtimeEventIdRef = useRef(0);
-
-  const roomsLoadGenerationRef = useRef(0);
-
-  // ---------------------------------------------------------------------------
-  // Runtime events
-  // ---------------------------------------------------------------------------
-
-  const appendRuntimeEvent = useCallback((message: string) => {
-    const event: RuntimeEvent = {
-      id: ++runtimeEventIdRef.current,
-      message,
-    };
-
-    setRuntimeEvents((current) => [event, ...current].slice(0, 8));
-  }, []);
-
-  // ---------------------------------------------------------------------------
-  // Create and start the mobile runtime
-  // ---------------------------------------------------------------------------
-
-  const startMobileRuntime = useCallback(
-    (authorizedRooms: readonly LinkPTTRoom[]) => {
-      if (runtimeRef.current) {
-        return;
-      }
-
-      setRuntimeError(null);
-      setRuntimeEvents([]);
-      setRoomSessions([]);
-
-      const runtime = createMobileLinkPTTRuntime({
-        onFatalError: (cause) => {
-          setRuntimeError(
-            describeError(cause, "Falha inesperada no runtime mobile."),
-          );
-        },
-      });
-
-      runtimeRef.current = runtime;
-
-      const syncRooms = () => {
-        setRoomSessions([...runtime.sessions.getRooms()]);
-      };
-
-      runtimeUnsubscribersRef.current = [
-        // Connection state
-        runtime.supervisor.on("state", (snapshot) => {
-          setConnectionStatus(snapshot.status);
-
-          if (snapshot.status === "connected") {
-            setRuntimeError(null);
-
-            appendRuntimeEvent("Conexão com o servidor estabelecida.");
-          }
-
-          if (snapshot.status === "reconnecting") {
-            appendRuntimeEvent("Conexão perdida. Iniciando reconexão.");
-
-            setRuntimeError(
-              describeError(
-                snapshot.lastError,
-                "Não foi possível manter a conexão.",
-              ),
-            );
-          }
-        }),
-
-        // Room state
-        runtime.sessions.on("room.state", syncRooms),
-
-        // Successful room join
-        runtime.sessions.on("room.joined", (session) => {
-          appendRuntimeEvent(`Entrada confirmada na sala ${session.roomId}.`);
-        }),
-
-        // Room errors
-        runtime.sessions.on("room.error", (event) => {
-          appendRuntimeEvent(
-            `Falha na operação ${event.operation}: ${event.roomId}.`,
-          );
-
-          setRuntimeError(
-            describeError(event.error, "Falha ao entrar na sala."),
-          );
-        }),
-
-        // Participant joined
-        runtime.sessions.on("room.participant.joined", (event) => {
-          appendRuntimeEvent(
-            `${event.displayName || event.participantId} entrou em ${event.roomId}.`,
-          );
-        }),
-
-        // Participant left
-        runtime.sessions.on("room.participant.left", (event) => {
-          appendRuntimeEvent(
-            `${event.displayName || event.participantId} saiu de ${event.roomId}.`,
-          );
-        }),
-      ];
-
-      setConnectionStatus(runtime.supervisor.state.status);
-
-      // The runtime requests a fresh WebSocket ticket and joins
-      // all authorized rooms after the connection is established.
-      runtime.start(authorizedRooms.map((room) => room.id));
-    },
-    [appendRuntimeEvent],
-  );
 
   // ---------------------------------------------------------------------------
   // Restore authentication session
@@ -290,59 +170,11 @@ export default function HomeScreen() {
   // ---------------------------------------------------------------------------
   // Automatically load authorized rooms after authentication
   // ---------------------------------------------------------------------------
-
   useEffect(() => {
-    if (status !== "authenticated") {
-      return;
+    if (status === "authenticated") {
+      void connectRuntime();
     }
-
-    let active = true;
-
-    const generation = ++roomsLoadGenerationRef.current;
-
-    setBackendStatus("checking");
-    setBackendError(null);
-    setRuntimeError(null);
-    setRooms([]);
-
-    async function loadAuthorizedRooms() {
-      try {
-        // getMyRooms retrieves the authenticated user's active memberships.
-        const authorizedRooms = await getMyRooms();
-
-        // Ignore obsolete responses.
-        if (!active || generation !== roomsLoadGenerationRef.current) {
-          return;
-        }
-
-        setRooms(authorizedRooms);
-        setBackendStatus("ready");
-
-        // Start the WebSocket runtime automatically.
-        startMobileRuntime(authorizedRooms);
-      } catch (cause) {
-        if (!active || generation !== roomsLoadGenerationRef.current) {
-          return;
-        }
-
-        setBackendError(
-          describeError(cause, "Falha ao carregar suas salas do LinkPTT."),
-        );
-
-        setBackendStatus("idle");
-      }
-    }
-
-    void loadAuthorizedRooms();
-
-    return () => {
-      active = false;
-
-      if (roomsLoadGenerationRef.current === generation) {
-        roomsLoadGenerationRef.current += 1;
-      }
-    };
-  }, [status, roomsRetry, startMobileRuntime]);
+  }, [status, connectRuntime]);
 
   // ---------------------------------------------------------------------------
   // Cleanup runtime when the screen is unmounted
@@ -430,11 +262,6 @@ export default function HomeScreen() {
     setDeviceRequest(null);
     setError(null);
     setStatus("signed-out");
-  }
-
-  function retryRoomsLoading() {
-    setBackendError(null);
-    setRoomsRetry((current) => current + 1);
   }
 
   const busy =
@@ -676,21 +503,39 @@ export default function HomeScreen() {
                           room.participants.length;
 
                         return (
-                          <View key={room.id} style={styles.roomItem}>
-                            <Text style={styles.roomName}>{room.name}</Text>
+                          <Link
+                            key={room.id}
+                            href={{
+                              pathname: "/room/[id]",
+                              params: { id: room.id },
+                            }}
+                            asChild
+                          >
+                            <Pressable
+                              style={({ pressed }) => [
+                                styles.roomItem,
+                                pressed && styles.roomItemPressed,
+                              ]}
+                            >
+                              <Text style={styles.roomName}>{room.name}</Text>
 
-                            <Text style={styles.roomDescription}>
-                              {room.description || "Sem descrição"}
-                            </Text>
+                              <Text style={styles.roomDescription}>
+                                {room.description || "Sem descrição"}
+                              </Text>
 
-                            <Text style={styles.roomMeta}>
-                              {participantCount} participante(s)
-                            </Text>
+                              <Text style={styles.roomMeta}>
+                                {participantCount} participante(s)
+                              </Text>
 
-                            <Text style={styles.roomSessionStatus}>
-                              {roomStatusLabel(session, connectionStatus)}
-                            </Text>
-                          </View>
+                              <Text style={styles.roomSessionStatus}>
+                                {roomStatusLabel(session, connectionStatus)}
+                              </Text>
+
+                              <Text style={styles.openRoomText}>
+                                Abrir canal →
+                              </Text>
+                            </Pressable>
+                          </Link>
                         );
                       })
                     )}
@@ -736,6 +581,16 @@ export default function HomeScreen() {
 // -----------------------------------------------------------------------------
 
 const styles = StyleSheet.create({
+  roomItemPressed: {
+    opacity: 0.7,
+  },
+
+  openRoomText: {
+    marginTop: 12,
+    color: "#60A5FA",
+    fontSize: 13,
+    fontWeight: "700",
+  },
   safeArea: {
     flex: 1,
     backgroundColor: "#0B1220",
