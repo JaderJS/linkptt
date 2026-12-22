@@ -1,0 +1,912 @@
+diff --git a/android/src/main/cpp/opus_jni_wrapper.cpp b/android/src/main/cpp/opus_jni_wrapper.cpp
+index b677a104dc936c2c6f0c3d96f6f82b7ea624b2d4..07419506e56a2dad3989d8b9d95a5462a616d657 100644
+--- a/android/src/main/cpp/opus_jni_wrapper.cpp
++++ b/android/src/main/cpp/opus_jni_wrapper.cpp
+@@ -2,11 +2,21 @@
+ #include <android/log.h>
+ #include <opus.h>
+ #include <cstring>
++#include <cstdio>
+ 
+ #define LOG_TAG "OpusJNI"
+ #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+ #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+ 
++static void throwIllegalState(JNIEnv *env, const char *message) {
++  jclass exceptionClass = env->FindClass("java/lang/IllegalStateException");
++
++  if (exceptionClass != nullptr) {
++    env->ThrowNew(exceptionClass, message);
++    env->DeleteLocalRef(exceptionClass);
++  }
++}
++
+ extern "C" {
+ 
+ /**
+@@ -196,6 +206,139 @@ Java_expo_modules_opuslib_OpusEncoder_nativeDestroy(
+     opus_encoder_destroy(encoder);
+     LOGI("Opus encoder destroyed");
+   }
++
++
++JNIEXPORT jlong JNICALL
++Java_expo_modules_opuslib_OpusPacketDecoder_nativeCreateDecoder(
++    JNIEnv *env,
++    jobject thiz,
++    jint sample_rate,
++    jint channels
++) {
++  if (sample_rate != 48000 || channels != 1) {
++    throwIllegalState(env, "Opus decoder supports only 48000 Hz mono audio");
++    return 0;
++  }
++
++  int error = 0;
++
++  OpusDecoder *decoder = opus_decoder_create(
++    sample_rate,
++    channels,
++    &error
++  );
++
++  if (error != OPUS_OK || decoder == nullptr) {
++    char message[128];
++    std::snprintf(
++      message,
++      sizeof(message),
++      "Failed to create Opus decoder (error %d)",
++      error
++    );
++    throwIllegalState(env, message);
++    return 0;
++  }
++
++  return reinterpret_cast<jlong>(decoder);
++}
++
++JNIEXPORT jfloatArray JNICALL
++Java_expo_modules_opuslib_OpusPacketDecoder_nativeDecodeFrame(
++    JNIEnv *env,
++    jobject thiz,
++    jlong decoder_ptr,
++    jbyteArray packet
++) {
++  OpusDecoder *decoder = reinterpret_cast<OpusDecoder *>(decoder_ptr);
++
++  if (decoder == nullptr || packet == nullptr) {
++    throwIllegalState(env, "Invalid Opus decode arguments");
++    return nullptr;
++  }
++
++  const jsize packet_length = env->GetArrayLength(packet);
++
++  if (packet_length <= 0) {
++    throwIllegalState(env, "Opus packet cannot be empty");
++    return nullptr;
++  }
++
++  jbyte *packet_bytes = env->GetByteArrayElements(packet, nullptr);
++
++  if (packet_bytes == nullptr) {
++    return nullptr;
++  }
++
++  // 120 ms * 48000 Hz = 5760 samples (maximum Opus frame).
++  float pcm[5760] = {};
++
++  const int decoded_samples = opus_decode_float(
++    decoder,
++    reinterpret_cast<const unsigned char *>(packet_bytes),
++    packet_length,
++    pcm,
++    5760,
++    0
++  );
++
++  env->ReleaseByteArrayElements(packet, packet_bytes, JNI_ABORT);
++
++  if (decoded_samples <= 0) {
++    char message[128];
++    std::snprintf(
++      message,
++      sizeof(message),
++      "Opus decoding failed (error %d)",
++      decoded_samples
++    );
++    throwIllegalState(env, message);
++    return nullptr;
++  }
++
++  jfloatArray result = env->NewFloatArray(decoded_samples);
++
++  if (result == nullptr) {
++    return nullptr;
++  }
++
++  env->SetFloatArrayRegion(
++    result,
++    0,
++    decoded_samples,
++    pcm
++  );
++
++  return result;
++}
++
++JNIEXPORT jint JNICALL
++Java_expo_modules_opuslib_OpusPacketDecoder_nativeResetDecoder(
++    JNIEnv *env,
++    jobject thiz,
++    jlong decoder_ptr
++) {
++  OpusDecoder *decoder = reinterpret_cast<OpusDecoder *>(decoder_ptr);
++
++  if (decoder == nullptr) {
++    throwIllegalState(env, "Invalid Opus decoder");
++    return OPUS_BAD_ARG;
++  }
++
++  return opus_decoder_ctl(decoder, OPUS_RESET_STATE);
++}
++
++JNIEXPORT void JNICALL
++Java_expo_modules_opuslib_OpusPacketDecoder_nativeDestroyDecoder(
++    JNIEnv *env,
++    jobject thiz,
++    jlong decoder_ptr
++) {
++  OpusDecoder *decoder = reinterpret_cast<OpusDecoder *>(decoder_ptr);
++
++  if (decoder != nullptr) {
++    opus_decoder_destroy(decoder);
++  }
+ }
+ 
+ } // extern "C"
+diff --git a/android/src/main/java/expo/modules/opuslib/OpusPacketDecoder.kt b/android/src/main/java/expo/modules/opuslib/OpusPacketDecoder.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..b056563a801606411e3738b76a55685818378680
+--- /dev/null
++++ b/android/src/main/java/expo/modules/opuslib/OpusPacketDecoder.kt
+@@ -0,0 +1,106 @@
++package expo.modules.opuslib
++
++class OpusPacketDecoder(
++  private val sampleRate: Int = 48000,
++  private val channels: Int = 1
++) {
++  companion object {
++    init {
++      System.loadLibrary("opuslib-jni")
++    }
++  }
++
++  private var decoderPtr: Long = 0L
++
++  init {
++    if (sampleRate != 48000 || channels != 1) {
++      throw AudioStreamException(
++        "INVALID_DECODER_CONFIG",
++        "The mobile decoder currently supports only 48000 Hz mono audio."
++      )
++    }
++
++    decoderPtr = nativeCreateDecoder(sampleRate, channels)
++
++    if (decoderPtr == 0L) {
++      throw AudioStreamException(
++        "OPUS_DECODER_ERROR",
++        "Failed to create Opus decoder."
++      )
++    }
++  }
++
++  @Synchronized
++  fun decodeFrame(packet: ByteArray): FloatArray {
++    val pointer = requireDecoder()
++
++    if (packet.isEmpty()) {
++      throw AudioStreamException(
++        "OPUS_DECODER_ERROR",
++        "Cannot decode an empty Opus packet."
++      )
++    }
++
++    val pcm = nativeDecodeFrame(pointer, packet)
++
++    if (pcm.isEmpty()) {
++      throw AudioStreamException(
++        "OPUS_DECODER_ERROR",
++        "Opus decoder returned an empty PCM frame."
++      )
++    }
++
++    return pcm
++  }
++
++  @Synchronized
++  fun reset() {
++    val result = nativeResetDecoder(requireDecoder())
++
++    if (result != 0) {
++      throw AudioStreamException(
++        "OPUS_DECODER_ERROR",
++        "Failed to reset Opus decoder. Error: $result."
++      )
++    }
++  }
++
++  @Synchronized
++  fun destroy() {
++    val pointer = decoderPtr
++
++    if (pointer == 0L) return
++
++    decoderPtr = 0L
++    nativeDestroyDecoder(pointer)
++  }
++
++  private fun requireDecoder(): Long {
++    if (decoderPtr == 0L) {
++      throw AudioStreamException(
++        "OPUS_DECODER_ERROR",
++        "Opus decoder is not initialized."
++      )
++    }
++
++    return decoderPtr
++  }
++
++  private external fun nativeCreateDecoder(
++    sampleRate: Int,
++    channels: Int
++  ): Long
++
++  private external fun nativeDecodeFrame(
++    decoderPtr: Long,
++    packet: ByteArray
++  ): FloatArray
++
++  private external fun nativeResetDecoder(
++    decoderPtr: Long
++  ): Int
++
++  private external fun nativeDestroyDecoder(
++    decoderPtr: Long
++  )
++}
+diff --git a/android/src/main/java/expo/modules/opuslib/OpuslibModule.kt b/android/src/main/java/expo/modules/opuslib/OpuslibModule.kt
+index 9289e5ea41e8230c803610354da36cff7e9018a1..b5794f9b2ffe8c70c4597a20f53bd707972df48d 100644
+--- a/android/src/main/java/expo/modules/opuslib/OpuslibModule.kt
++++ b/android/src/main/java/expo/modules/opuslib/OpuslibModule.kt
+@@ -19,6 +19,10 @@ class OpuslibModule : Module() {
+   private var audioRecordManager: AudioRecordManager? = null
+   private var isStreaming = false
+ 
++  // Decoders independentes por sala.
++  private val decoderLock = Any()
++  private val decoders = mutableMapOf<String, OpusPacketDecoder>()
++
+   override fun definition() = ModuleDefinition {
+     Name("Opuslib")
+ 
+@@ -44,6 +48,97 @@ class OpuslibModule : Module() {
+     Function("resumeStreaming") {
+       resumeStreaming()
+     }
++
++    // Decoder Opus: uma instância independente por sala.
++    AsyncFunction("createDecoder") { roomId: String, sampleRate: Int, channels: Int ->
++      createDecoder(roomId, sampleRate, channels)
++    }
++
++    AsyncFunction("decodeFrame") { roomId: String, packet: ByteArray ->
++      decodeFrame(roomId, packet)
++    }
++
++    AsyncFunction("resetDecoder") { roomId: String ->
++      resetDecoder(roomId)
++    }
++
++    AsyncFunction("destroyDecoder") { roomId: String ->
++      destroyDecoder(roomId)
++    }
++
++    OnDestroy {
++      stopStreaming()
++      destroyAllDecoders()
++    }
++  }
++
++  private fun validateDecoderRoomId(roomId: String): String {
++    if (roomId.isBlank() || roomId != roomId.trim()) {
++      throw AudioStreamException(
++        "INVALID_ROOM_ID",
++        "A valid room ID is required for the Opus decoder."
++      )
++    }
++
++    return roomId
++  }
++
++  private fun createDecoder(
++    roomId: String,
++    sampleRate: Int,
++    channels: Int
++  ) {
++    val id = validateDecoderRoomId(roomId)
++
++    synchronized(decoderLock) {
++      if (decoders.containsKey(id)) {
++        throw AudioStreamException(
++          "DECODER_ALREADY_EXISTS",
++          "An Opus decoder already exists for room $id."
++        )
++      }
++
++      decoders[id] = OpusPacketDecoder(sampleRate, channels)
++    }
++  }
++
++  private fun decoderFor(roomId: String): OpusPacketDecoder {
++    val id = validateDecoderRoomId(roomId)
++
++    return synchronized(decoderLock) {
++      decoders[id]
++    } ?: throw AudioStreamException(
++      "DECODER_NOT_FOUND",
++      "No Opus decoder exists for room $id."
++    )
++  }
++
++  private fun decodeFrame(roomId: String, packet: ByteArray): FloatArray {
++    return decoderFor(roomId).decodeFrame(packet)
++  }
++
++  private fun resetDecoder(roomId: String) {
++    decoderFor(roomId).reset()
++  }
++
++  private fun destroyDecoder(roomId: String) {
++    val id = validateDecoderRoomId(roomId)
++
++    val decoder = synchronized(decoderLock) {
++      decoders.remove(id)
++    }
++
++    decoder?.destroy()
++  }
++
++  private fun destroyAllDecoders() {
++    val current = synchronized(decoderLock) {
++      decoders.values.toList().also {
++        decoders.clear()
++      }
++    }
++
++    current.forEach { it.destroy() }
+   }
+ 
+   // MARK: - Public Methods
+diff --git a/build/OpuslibModule.d.ts b/build/OpuslibModule.d.ts
+index bb4ce4fd35d929fa619dfea5714aea7a321b48a9..eeeaa28b03d6f44d4e8a41885a0e7927dfa817f7 100644
+--- a/build/OpuslibModule.d.ts
++++ b/build/OpuslibModule.d.ts
+@@ -35,6 +35,10 @@ declare const _default: {
+      * Resume audio streaming
+      */
+     resumeStreaming: () => void;
++    createDecoder: (roomId: string, sampleRate?: number, channels?: number) => Promise<void>;
++    decodeFrame: (roomId: string, packet: Uint8Array) => Promise<Float32Array>;
++    resetDecoder: (roomId: string) => Promise<void>;
++    destroyDecoder: (roomId: string) => Promise<void>;
+     /**
+      * Listen for events (audioChunk, amplitude, or error)
+      *
+diff --git a/build/OpuslibModule.d.ts.map b/build/OpuslibModule.d.ts.map
+index 6b44f1828fdc5185cf62767ff106e2226b35753b..42afffecc6118d02fe3232e53ed473fb6fdc802d 100644
+--- a/build/OpuslibModule.d.ts.map
++++ b/build/OpuslibModule.d.ts.map
+@@ -1 +1 @@
+-{"version":3,"file":"OpuslibModule.d.ts","sourceRoot":"","sources":["../src/OpuslibModule.ts"],"names":[],"mappings":"AAEA,OAAO,KAAK,EACV,WAAW,EACX,eAAe,EACf,cAAc,EACd,iBAAiB,EACjB,aAAa,EACb,UAAU,EACV,YAAY,EACb,MAAM,iBAAiB,CAAA;AAoCxB;;;;;GAKG;;IAED;;;;;;;;;;;;;;;OAeG;6BACsB,WAAW;IAEpC;;OAEG;;IAGH;;OAEG;;IAGH;;OAEG;;IAGH;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;OA+BG;iBAgBsE;QACvE,CACE,SAAS,EAAE,YAAY,EACvB,QAAQ,EAAE,CAAC,KAAK,EAAE,eAAe,KAAK,IAAI,GACzC,YAAY,CAAA;QACf,CACE,SAAS,EAAE,WAAW,EACtB,QAAQ,EAAE,CAAC,KAAK,EAAE,cAAc,KAAK,IAAI,GACxC,YAAY,CAAA;QACf,CACE,SAAS,EAAE,cAAc,EACzB,QAAQ,EAAE,CAAC,KAAK,EAAE,iBAAiB,KAAK,IAAI,GAC3C,YAAY,CAAA;QACf,CACE,SAAS,EAAE,UAAU,EACrB,QAAQ,EAAE,CAAC,KAAK,EAAE,aAAa,KAAK,IAAI,GACvC,YAAY,CAAA;QACf,CAAC,SAAS,EAAE,OAAO,EAAE,QAAQ,EAAE,CAAC,KAAK,EAAE,UAAU,KAAK,IAAI,GAAG,YAAY,CAAA;KAC1E;IAED;;;;;OAKG;qCAES,CAAC,KAAK,EAAE,cAAc,KAAK,IAAI,KACxC,YAAY;IAEf;;;;;;;OAOG;wCAES,CAAC,KAAK,EAAE,iBAAiB,KAAK,IAAI,KAC3C,YAAY;IAEf;;;;;;OAMG;oCAES,CAAC,KAAK,EAAE,aAAa,KAAK,IAAI,KACvC,YAAY;IAEf;;;;;OAKG;iCAC0B,CAAC,KAAK,EAAE,UAAU,KAAK,IAAI,KAAG,YAAY;;AA5IzE,wBA8IC"}
+\ No newline at end of file
++{"version":3,"file":"OpuslibModule.d.ts","sourceRoot":"","sources":["../src/OpuslibModule.ts"],"names":[],"mappings":"AAEA,OAAO,KAAK,EACV,WAAW,EACX,eAAe,EACf,cAAc,EACd,iBAAiB,EACjB,aAAa,EACb,UAAU,EACV,YAAY,EACb,MAAM,iBAAiB,CAAA;AAgDxB;;;;;GAKG;;IAED;;;;;;;;;;;;;;;OAeG;6BACsB,WAAW;IAEpC;;OAEG;;IAGH;;OAEG;;IAGH;;OAEG;;4BAIO,MAAM,6CAGb,OAAO,CAAC,IAAI,CAAC;0BAIN,MAAM,UACN,UAAU,KACjB,OAAO,CAAC,YAAY,CAAC;2BAKD,MAAM,KAAG,OAAO,CAAC,IAAI,CAAC;6BAGpB,MAAM,KAAG,OAAO,CAAC,IAAI,CAAC;IAG/C;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;OA+BG;iBAgBsE;QACvE,CACE,SAAS,EAAE,YAAY,EACvB,QAAQ,EAAE,CAAC,KAAK,EAAE,eAAe,KAAK,IAAI,GACzC,YAAY,CAAA;QACf,CACE,SAAS,EAAE,WAAW,EACtB,QAAQ,EAAE,CAAC,KAAK,EAAE,cAAc,KAAK,IAAI,GACxC,YAAY,CAAA;QACf,CACE,SAAS,EAAE,cAAc,EACzB,QAAQ,EAAE,CAAC,KAAK,EAAE,iBAAiB,KAAK,IAAI,GAC3C,YAAY,CAAA;QACf,CACE,SAAS,EAAE,UAAU,EACrB,QAAQ,EAAE,CAAC,KAAK,EAAE,aAAa,KAAK,IAAI,GACvC,YAAY,CAAA;QACf,CAAC,SAAS,EAAE,OAAO,EAAE,QAAQ,EAAE,CAAC,KAAK,EAAE,UAAU,KAAK,IAAI,GAAG,YAAY,CAAA;KAC1E;IAED;;;;;OAKG;qCAES,CAAC,KAAK,EAAE,cAAc,KAAK,IAAI,KACxC,YAAY;IAEf;;;;;;;OAOG;wCAES,CAAC,KAAK,EAAE,iBAAiB,KAAK,IAAI,KAC3C,YAAY;IAEf;;;;;;OAMG;oCAES,CAAC,KAAK,EAAE,aAAa,KAAK,IAAI,KACvC,YAAY;IAEf;;;;;OAKG;iCAC0B,CAAC,KAAK,EAAE,UAAU,KAAK,IAAI,KAAG,YAAY;;AAjKzE,wBAmKC"}
+\ No newline at end of file
+diff --git a/build/OpuslibModule.js b/build/OpuslibModule.js
+index ab9d222bd60d0368df668c2e92b9223fbf63f967..ae5a4668087090070c46f01c1e4f8d14d54c1086 100644
+--- a/build/OpuslibModule.js
++++ b/build/OpuslibModule.js
+@@ -39,6 +39,13 @@ export default {
+      * Resume audio streaming
+      */
+     resumeStreaming: () => OpuslibModule.resumeStreaming(),
++    createDecoder: (roomId, sampleRate = 48000, channels = 1) => OpuslibModule.createDecoder(roomId, sampleRate, channels),
++    decodeFrame: async (roomId, packet) => {
++        const samples = await OpuslibModule.decodeFrame(roomId, packet);
++        return new Float32Array(samples);
++    },
++    resetDecoder: (roomId) => OpuslibModule.resetDecoder(roomId),
++    destroyDecoder: (roomId) => OpuslibModule.destroyDecoder(roomId),
+     /**
+      * Listen for events (audioChunk, amplitude, or error)
+      *
+diff --git a/build/OpuslibModule.js.map b/build/OpuslibModule.js.map
+index 101040e181c94de7052aab6141194d4f9ee3095e..f4b9b4ff5deceb1b0d2ca3deee5cc9289c2caf81 100644
+--- a/build/OpuslibModule.js.map
++++ b/build/OpuslibModule.js.map
+@@ -1 +1 @@
+-{"version":3,"file":"OpuslibModule.js","sourceRoot":"","sources":["../src/OpuslibModule.ts"],"names":[],"mappings":"AAAA,OAAO,EAAgB,mBAAmB,EAAE,YAAY,EAAE,MAAM,MAAM,CAAA;AAwCtE,kCAAkC;AAClC,MAAM,aAAa,GAAG,mBAAmB,CAAoB,SAAS,CAAC,CAAA;AAEvE,+CAA+C;AAC/C,MAAM,OAAO,GAAG,IAAI,YAAY,CAAC,aAAoB,CAAC,CAAA;AAEtD;;;;;GAKG;AACH,eAAe;IACb;;;;;;;;;;;;;;;OAeG;IACH,cAAc,EAAE,CAAC,MAAmB,EAAE,EAAE,CAAC,aAAa,CAAC,cAAc,CAAC,MAAM,CAAC;IAE7E;;OAEG;IACH,aAAa,EAAE,GAAG,EAAE,CAAC,aAAa,CAAC,aAAa,EAAE;IAElD;;OAEG;IACH,cAAc,EAAE,GAAG,EAAE,CAAC,aAAa,CAAC,cAAc,EAAE;IAEpD;;OAEG;IACH,eAAe,EAAE,GAAG,EAAE,CAAC,aAAa,CAAC,eAAe,EAAE;IAEtD;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;OA+BG;IACH,WAAW,EAAE,CAAC,CACZ,SAKW,EACX,QAOS,EACK,EAAE,CAAE,OAAe,CAAC,WAAW,CAAC,SAAS,EAAE,QAAQ,CAAC,CAkBnE;IAED;;;;;OAKG;IACH,oBAAoB,EAAE,CACpB,QAAyC,EAC3B,EAAE,CAAE,OAAe,CAAC,WAAW,CAAC,WAAW,EAAE,QAAQ,CAAC;IAEtE;;;;;;;OAOG;IACH,uBAAuB,EAAE,CACvB,QAA4C,EAC9B,EAAE,CAAE,OAAe,CAAC,WAAW,CAAC,cAAc,EAAE,QAAQ,CAAC;IAEzE;;;;;;OAMG;IACH,mBAAmB,EAAE,CACnB,QAAwC,EAC1B,EAAE,CAAE,OAAe,CAAC,WAAW,CAAC,UAAU,EAAE,QAAQ,CAAC;IAErE;;;;;OAKG;IACH,gBAAgB,EAAE,CAAC,QAAqC,EAAgB,EAAE,CACvE,OAAe,CAAC,WAAW,CAAC,OAAO,EAAE,QAAQ,CAAC;CAClD,CAAA","sourcesContent":["import { NativeModule, requireNativeModule, EventEmitter } from 'expo'\n\nimport type {\n  AudioConfig,\n  AudioChunkEvent,\n  AmplitudeEvent,\n  AudioStartedEvent,\n  AudioEndEvent,\n  ErrorEvent,\n  Subscription,\n} from './Opuslib.types'\n\n/**\n * Opuslib Native Module Interface\n *\n * Provides native audio capture and Opus 1.6.1 encoding with DRED support\n */\ndeclare class OpuslibModuleType extends NativeModule {\n  /**\n   * Start audio streaming with Opus encoding\n   * @param config Audio configuration\n   */\n  startStreaming(config: AudioConfig): Promise<void>\n\n  /**\n   * Stop audio streaming\n   */\n  stopStreaming(): Promise<void>\n\n  /**\n   * Pause audio streaming (keeps resources allocated)\n   */\n  pauseStreaming(): void\n\n  /**\n   * Resume audio streaming\n   */\n  resumeStreaming(): void\n}\n\n// Load the native module from JSI\nconst OpuslibModule = requireNativeModule<OpuslibModuleType>('Opuslib')\n\n// Create event emitter for listening to events\nconst emitter = new EventEmitter(OpuslibModule as any)\n\n/**\n * Opuslib - Opus 1.6.1 Audio Encoding with DRED Support\n *\n * This module provides real-time audio capture and Opus 1.6.1 encoding\n * with Deep Redundancy (DRED) for improved quality on lossy networks.\n */\nexport default {\n  /**\n   * Start audio streaming with Opus encoding\n   *\n   * @param config Audio configuration\n   * @example\n   * ```ts\n   * await Opuslib.startStreaming({\n   *   sampleRate: 16000,\n   *   channels: 1,\n   *   bitrate: 24000,\n   *   frameSize: 20,\n   *   packetDuration: 20,\n   *   dredDuration: 100, // Enable 100ms DRED recovery\n   * })\n   * ```\n   */\n  startStreaming: (config: AudioConfig) => OpuslibModule.startStreaming(config),\n\n  /**\n   * Stop audio streaming and release resources\n   */\n  stopStreaming: () => OpuslibModule.stopStreaming(),\n\n  /**\n   * Pause audio streaming (keeps resources allocated)\n   */\n  pauseStreaming: () => OpuslibModule.pauseStreaming(),\n\n  /**\n   * Resume audio streaming\n   */\n  resumeStreaming: () => OpuslibModule.resumeStreaming(),\n\n  /**\n   * Listen for events (audioChunk, amplitude, or error)\n   *\n   * @param eventName Event type to listen for\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   * @example\n   * ```ts\n   * // Listen for audio chunks\n   * const subscription = Opuslib.addListener('audioChunk', (event) => {\n   *   console.log('Received Opus packet:', event.data.byteLength, 'bytes')\n   *   websocket.send(event.data)\n   * })\n   *\n   * // Listen for session lifecycle\n   * Opuslib.addListener('audioStarted', (event) => {\n   *   console.log('Started; decoder pre-skip:', event.preSkip)\n   * })\n   * Opuslib.addListener('audioEnd', (event) => {\n   *   console.log(`Ended: ${event.totalPackets} packets in ${event.totalDuration}ms`)\n   * })\n   *\n   * // Listen for errors\n   * const errorSub = Opuslib.addListener('error', (event) => {\n   *   console.error('Error:', event.message)\n   * })\n   *\n   * // Later: unsubscribe\n   * subscription.remove()\n   * errorSub.remove()\n   * ```\n   */\n  addListener: ((\n    eventName:\n      | 'audioChunk'\n      | 'amplitude'\n      | 'audioStarted'\n      | 'audioEnd'\n      | 'error',\n    listener: (\n      event:\n        | AudioChunkEvent\n        | AmplitudeEvent\n        | AudioStartedEvent\n        | AudioEndEvent\n        | ErrorEvent,\n    ) => void,\n  ): Subscription => (emitter as any).addListener(eventName, listener)) as {\n    (\n      eventName: 'audioChunk',\n      listener: (event: AudioChunkEvent) => void,\n    ): Subscription\n    (\n      eventName: 'amplitude',\n      listener: (event: AmplitudeEvent) => void,\n    ): Subscription\n    (\n      eventName: 'audioStarted',\n      listener: (event: AudioStartedEvent) => void,\n    ): Subscription\n    (\n      eventName: 'audioEnd',\n      listener: (event: AudioEndEvent) => void,\n    ): Subscription\n    (eventName: 'error', listener: (event: ErrorEvent) => void): Subscription\n  },\n\n  /**\n   * Listen for amplitude events (for waveform visualization)\n   *\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   */\n  addAmplitudeListener: (\n    listener: (event: AmplitudeEvent) => void,\n  ): Subscription => (emitter as any).addListener('amplitude', listener),\n\n  /**\n   * Listen for the `audioStarted` event, emitted once when streaming begins.\n   * Carries the active config and the Opus encoder `preSkip` (lookahead) so a\n   * decoder knows how many samples to skip at the start of the stream.\n   *\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   */\n  addAudioStartedListener: (\n    listener: (event: AudioStartedEvent) => void,\n  ): Subscription => (emitter as any).addListener('audioStarted', listener),\n\n  /**\n   * Listen for the `audioEnd` event, emitted once when streaming stops (after\n   * the final buffered audio has been flushed). Carries the session summary.\n   *\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   */\n  addAudioEndListener: (\n    listener: (event: AudioEndEvent) => void,\n  ): Subscription => (emitter as any).addListener('audioEnd', listener),\n\n  /**\n   * Listen for error events\n   *\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   */\n  addErrorListener: (listener: (event: ErrorEvent) => void): Subscription =>\n    (emitter as any).addListener('error', listener),\n}\n"]}
+\ No newline at end of file
++{"version":3,"file":"OpuslibModule.js","sourceRoot":"","sources":["../src/OpuslibModule.ts"],"names":[],"mappings":"AAAA,OAAO,EAAgB,mBAAmB,EAAE,YAAY,EAAE,MAAM,MAAM,CAAA;AAoDtE,kCAAkC;AAClC,MAAM,aAAa,GAAG,mBAAmB,CAAoB,SAAS,CAAC,CAAA;AAEvE,+CAA+C;AAC/C,MAAM,OAAO,GAAG,IAAI,YAAY,CAAC,aAAoB,CAAC,CAAA;AAEtD;;;;;GAKG;AACH,eAAe;IACb;;;;;;;;;;;;;;;OAeG;IACH,cAAc,EAAE,CAAC,MAAmB,EAAE,EAAE,CAAC,aAAa,CAAC,cAAc,CAAC,MAAM,CAAC;IAE7E;;OAEG;IACH,aAAa,EAAE,GAAG,EAAE,CAAC,aAAa,CAAC,aAAa,EAAE;IAElD;;OAEG;IACH,cAAc,EAAE,GAAG,EAAE,CAAC,aAAa,CAAC,cAAc,EAAE;IAEpD;;OAEG;IACH,eAAe,EAAE,GAAG,EAAE,CAAC,aAAa,CAAC,eAAe,EAAE;IAEtD,aAAa,EAAE,CACb,MAAc,EACd,UAAU,GAAG,KAAK,EAClB,QAAQ,GAAG,CAAC,EACG,EAAE,CACjB,aAAa,CAAC,aAAa,CAAC,MAAM,EAAE,UAAU,EAAE,QAAQ,CAAC;IAE3D,WAAW,EAAE,KAAK,EAChB,MAAc,EACd,MAAkB,EACK,EAAE;QACzB,MAAM,OAAO,GAAG,MAAM,aAAa,CAAC,WAAW,CAAC,MAAM,EAAE,MAAM,CAAC,CAAA;QAC/D,OAAO,IAAI,YAAY,CAAC,OAAO,CAAC,CAAA;IAClC,CAAC;IAED,YAAY,EAAE,CAAC,MAAc,EAAiB,EAAE,CAC9C,aAAa,CAAC,YAAY,CAAC,MAAM,CAAC;IAEpC,cAAc,EAAE,CAAC,MAAc,EAAiB,EAAE,CAChD,aAAa,CAAC,cAAc,CAAC,MAAM,CAAC;IAEtC;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;OA+BG;IACH,WAAW,EAAE,CAAC,CACZ,SAKW,EACX,QAOS,EACK,EAAE,CAAE,OAAe,CAAC,WAAW,CAAC,SAAS,EAAE,QAAQ,CAAC,CAkBnE;IAED;;;;;OAKG;IACH,oBAAoB,EAAE,CACpB,QAAyC,EAC3B,EAAE,CAAE,OAAe,CAAC,WAAW,CAAC,WAAW,EAAE,QAAQ,CAAC;IAEtE;;;;;;;OAOG;IACH,uBAAuB,EAAE,CACvB,QAA4C,EAC9B,EAAE,CAAE,OAAe,CAAC,WAAW,CAAC,cAAc,EAAE,QAAQ,CAAC;IAEzE;;;;;;OAMG;IACH,mBAAmB,EAAE,CACnB,QAAwC,EAC1B,EAAE,CAAE,OAAe,CAAC,WAAW,CAAC,UAAU,EAAE,QAAQ,CAAC;IAErE;;;;;OAKG;IACH,gBAAgB,EAAE,CAAC,QAAqC,EAAgB,EAAE,CACvE,OAAe,CAAC,WAAW,CAAC,OAAO,EAAE,QAAQ,CAAC;CAClD,CAAA","sourcesContent":["import { NativeModule, requireNativeModule, EventEmitter } from 'expo'\n\nimport type {\n  AudioConfig,\n  AudioChunkEvent,\n  AmplitudeEvent,\n  AudioStartedEvent,\n  AudioEndEvent,\n  ErrorEvent,\n  Subscription,\n} from './Opuslib.types'\n\n/**\n * Opuslib Native Module Interface\n *\n * Provides native audio capture and Opus 1.6.1 encoding with DRED support\n */\ndeclare class OpuslibModuleType extends NativeModule {\n  /**\n   * Start audio streaming with Opus encoding\n   * @param config Audio configuration\n   */\n  startStreaming(config: AudioConfig): Promise<void>\n\n  /**\n   * Stop audio streaming\n   */\n  stopStreaming(): Promise<void>\n\n  /**\n   * Pause audio streaming (keeps resources allocated)\n   */\n  pauseStreaming(): void\n\n  /**\n   * Resume audio streaming\n   */\n  resumeStreaming(): void\n\n  createDecoder(\n    roomId: string,\n    sampleRate: number,\n    channels: number,\n  ): Promise<void>\n\n  decodeFrame(roomId: string, packet: Uint8Array): Promise<number[]>\n\n  resetDecoder(roomId: string): Promise<void>\n\n  destroyDecoder(roomId: string): Promise<void>\n}\n\n// Load the native module from JSI\nconst OpuslibModule = requireNativeModule<OpuslibModuleType>('Opuslib')\n\n// Create event emitter for listening to events\nconst emitter = new EventEmitter(OpuslibModule as any)\n\n/**\n * Opuslib - Opus 1.6.1 Audio Encoding with DRED Support\n *\n * This module provides real-time audio capture and Opus 1.6.1 encoding\n * with Deep Redundancy (DRED) for improved quality on lossy networks.\n */\nexport default {\n  /**\n   * Start audio streaming with Opus encoding\n   *\n   * @param config Audio configuration\n   * @example\n   * ```ts\n   * await Opuslib.startStreaming({\n   *   sampleRate: 16000,\n   *   channels: 1,\n   *   bitrate: 24000,\n   *   frameSize: 20,\n   *   packetDuration: 20,\n   *   dredDuration: 100, // Enable 100ms DRED recovery\n   * })\n   * ```\n   */\n  startStreaming: (config: AudioConfig) => OpuslibModule.startStreaming(config),\n\n  /**\n   * Stop audio streaming and release resources\n   */\n  stopStreaming: () => OpuslibModule.stopStreaming(),\n\n  /**\n   * Pause audio streaming (keeps resources allocated)\n   */\n  pauseStreaming: () => OpuslibModule.pauseStreaming(),\n\n  /**\n   * Resume audio streaming\n   */\n  resumeStreaming: () => OpuslibModule.resumeStreaming(),\n\n  createDecoder: (\n    roomId: string,\n    sampleRate = 48000,\n    channels = 1,\n  ): Promise<void> =>\n    OpuslibModule.createDecoder(roomId, sampleRate, channels),\n\n  decodeFrame: async (\n    roomId: string,\n    packet: Uint8Array,\n  ): Promise<Float32Array> => {\n    const samples = await OpuslibModule.decodeFrame(roomId, packet)\n    return new Float32Array(samples)\n  },\n\n  resetDecoder: (roomId: string): Promise<void> =>\n    OpuslibModule.resetDecoder(roomId),\n\n  destroyDecoder: (roomId: string): Promise<void> =>\n    OpuslibModule.destroyDecoder(roomId),\n\n  /**\n   * Listen for events (audioChunk, amplitude, or error)\n   *\n   * @param eventName Event type to listen for\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   * @example\n   * ```ts\n   * // Listen for audio chunks\n   * const subscription = Opuslib.addListener('audioChunk', (event) => {\n   *   console.log('Received Opus packet:', event.data.byteLength, 'bytes')\n   *   websocket.send(event.data)\n   * })\n   *\n   * // Listen for session lifecycle\n   * Opuslib.addListener('audioStarted', (event) => {\n   *   console.log('Started; decoder pre-skip:', event.preSkip)\n   * })\n   * Opuslib.addListener('audioEnd', (event) => {\n   *   console.log(`Ended: ${event.totalPackets} packets in ${event.totalDuration}ms`)\n   * })\n   *\n   * // Listen for errors\n   * const errorSub = Opuslib.addListener('error', (event) => {\n   *   console.error('Error:', event.message)\n   * })\n   *\n   * // Later: unsubscribe\n   * subscription.remove()\n   * errorSub.remove()\n   * ```\n   */\n  addListener: ((\n    eventName:\n      | 'audioChunk'\n      | 'amplitude'\n      | 'audioStarted'\n      | 'audioEnd'\n      | 'error',\n    listener: (\n      event:\n        | AudioChunkEvent\n        | AmplitudeEvent\n        | AudioStartedEvent\n        | AudioEndEvent\n        | ErrorEvent,\n    ) => void,\n  ): Subscription => (emitter as any).addListener(eventName, listener)) as {\n    (\n      eventName: 'audioChunk',\n      listener: (event: AudioChunkEvent) => void,\n    ): Subscription\n    (\n      eventName: 'amplitude',\n      listener: (event: AmplitudeEvent) => void,\n    ): Subscription\n    (\n      eventName: 'audioStarted',\n      listener: (event: AudioStartedEvent) => void,\n    ): Subscription\n    (\n      eventName: 'audioEnd',\n      listener: (event: AudioEndEvent) => void,\n    ): Subscription\n    (eventName: 'error', listener: (event: ErrorEvent) => void): Subscription\n  },\n\n  /**\n   * Listen for amplitude events (for waveform visualization)\n   *\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   */\n  addAmplitudeListener: (\n    listener: (event: AmplitudeEvent) => void,\n  ): Subscription => (emitter as any).addListener('amplitude', listener),\n\n  /**\n   * Listen for the `audioStarted` event, emitted once when streaming begins.\n   * Carries the active config and the Opus encoder `preSkip` (lookahead) so a\n   * decoder knows how many samples to skip at the start of the stream.\n   *\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   */\n  addAudioStartedListener: (\n    listener: (event: AudioStartedEvent) => void,\n  ): Subscription => (emitter as any).addListener('audioStarted', listener),\n\n  /**\n   * Listen for the `audioEnd` event, emitted once when streaming stops (after\n   * the final buffered audio has been flushed). Carries the session summary.\n   *\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   */\n  addAudioEndListener: (\n    listener: (event: AudioEndEvent) => void,\n  ): Subscription => (emitter as any).addListener('audioEnd', listener),\n\n  /**\n   * Listen for error events\n   *\n   * @param listener Event listener callback\n   * @returns Subscription object with remove() method\n   */\n  addErrorListener: (listener: (event: ErrorEvent) => void): Subscription =>\n    (emitter as any).addListener('error', listener),\n}\n"]}
+\ No newline at end of file
+diff --git a/build/OpuslibModule.web.d.ts b/build/OpuslibModule.web.d.ts
+index c7f50624f8edda8db9a0bd8c0e7073ea2e5ff55a..66f1e71b06bd7d367a621bbc47a10486ec8f9673 100644
+--- a/build/OpuslibModule.web.d.ts
++++ b/build/OpuslibModule.web.d.ts
+@@ -10,6 +10,10 @@ declare const _default: {
+     stopStreaming: () => Promise<void>;
+     pauseStreaming: () => void;
+     resumeStreaming: () => void;
++    createDecoder: (_roomId: string, _sampleRate?: number, _channels?: number) => Promise<void>;
++    decodeFrame: (_roomId: string, _packet: Uint8Array) => Promise<Float32Array>;
++    resetDecoder: (_roomId: string) => Promise<void>;
++    destroyDecoder: (_roomId: string) => Promise<void>;
+     addListener: () => {
+         remove: () => void;
+     };
+diff --git a/build/OpuslibModule.web.d.ts.map b/build/OpuslibModule.web.d.ts.map
+index 7d3baddbdd6154164fa07c3963264722b593cd1c..8b330c9aa26a031a823b83500235906020bdd4f5 100644
+--- a/build/OpuslibModule.web.d.ts.map
++++ b/build/OpuslibModule.web.d.ts.map
+@@ -1 +1 @@
+-{"version":3,"file":"OpuslibModule.web.d.ts","sourceRoot":"","sources":["../src/OpuslibModule.web.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAAE,WAAW,EAAE,MAAM,iBAAiB,CAAA;AAElD;;;;;GAKG;;6BAE8B,WAAW,KAAG,OAAO,CAAC,IAAI,CAAC;yBAMjC,OAAO,CAAC,IAAI,CAAC;0BAMlB,IAAI;2BAMH,IAAI;;;;;;;;;;;;;;;;;AAnB3B,wBA4CC"}
+\ No newline at end of file
++{"version":3,"file":"OpuslibModule.web.d.ts","sourceRoot":"","sources":["../src/OpuslibModule.web.ts"],"names":[],"mappings":"AAAA,OAAO,KAAK,EAAE,WAAW,EAAE,MAAM,iBAAiB,CAAA;AAElD;;;;;GAKG;;6BAE8B,WAAW,KAAG,OAAO,CAAC,IAAI,CAAC;yBAMjC,OAAO,CAAC,IAAI,CAAC;0BAMlB,IAAI;2BAMH,IAAI;6BAOd,MAAM,+CAGd,OAAO,CAAC,IAAI,CAAC;2BAOL,MAAM,WACN,UAAU,KAClB,OAAO,CAAC,YAAY,CAAC;4BAMM,MAAM,KAAG,OAAO,CAAC,IAAI,CAAC;8BAMpB,MAAM,KAAG,OAAO,CAAC,IAAI,CAAC;;;;;;;;;;;;;;;;;AAlDxD,wBA2EC"}
+\ No newline at end of file
+diff --git a/build/OpuslibModule.web.js b/build/OpuslibModule.web.js
+index 8617b3034c6431c82dbbf1e5f9c7f5503d331e27..6c9d55d3c0da1cee46fabf2bb484f2455c91c220 100644
+--- a/build/OpuslibModule.web.js
++++ b/build/OpuslibModule.web.js
+@@ -17,6 +17,18 @@ export default {
+     resumeStreaming: () => {
+         throw new Error('Opuslib is not supported on web platform. Use iOS or Android.');
+     },
++    createDecoder: async (_roomId, _sampleRate = 48000, _channels = 1) => {
++        throw new Error('Opuslib is not supported on web platform. Use iOS or Android.');
++    },
++    decodeFrame: async (_roomId, _packet) => {
++        throw new Error('Opuslib is not supported on web platform. Use iOS or Android.');
++    },
++    resetDecoder: async (_roomId) => {
++        throw new Error('Opuslib is not supported on web platform. Use iOS or Android.');
++    },
++    destroyDecoder: async (_roomId) => {
++        throw new Error('Opuslib is not supported on web platform. Use iOS or Android.');
++    },
+     addListener: () => ({
+         remove: () => { },
+     }),
+diff --git a/build/OpuslibModule.web.js.map b/build/OpuslibModule.web.js.map
+index b43f748a87bdc29a02d86e31f1490348b9cce203..28f5256b913b26f59f5ce43a5738a935a68f7251 100644
+--- a/build/OpuslibModule.web.js.map
++++ b/build/OpuslibModule.web.js.map
+@@ -1 +1 @@
+-{"version":3,"file":"OpuslibModule.web.js","sourceRoot":"","sources":["../src/OpuslibModule.web.ts"],"names":[],"mappings":"AAEA;;;;;GAKG;AACH,eAAe;IACb,cAAc,EAAE,KAAK,EAAE,MAAmB,EAAiB,EAAE;QAC3D,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,aAAa,EAAE,KAAK,IAAmB,EAAE;QACvC,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,cAAc,EAAE,GAAS,EAAE;QACzB,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,eAAe,EAAE,GAAS,EAAE;QAC1B,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,WAAW,EAAE,GAAG,EAAE,CAAC,CAAC;QAClB,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;IAEF,oBAAoB,EAAE,GAAG,EAAE,CAAC,CAAC;QAC3B,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;IAEF,uBAAuB,EAAE,GAAG,EAAE,CAAC,CAAC;QAC9B,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;IAEF,mBAAmB,EAAE,GAAG,EAAE,CAAC,CAAC;QAC1B,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;IAEF,gBAAgB,EAAE,GAAG,EAAE,CAAC,CAAC;QACvB,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;CACH,CAAA","sourcesContent":["import type { AudioConfig } from './Opuslib.types'\n\n/**\n * Web implementation of Opuslib (placeholder)\n *\n * Note: Web implementation requires WebRTC or WebAssembly Opus encoder\n * This is a stub for now - native platforms only\n */\nexport default {\n  startStreaming: async (config: AudioConfig): Promise<void> => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  stopStreaming: async (): Promise<void> => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  pauseStreaming: (): void => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  resumeStreaming: (): void => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  addListener: () => ({\n    remove: () => {},\n  }),\n\n  addAmplitudeListener: () => ({\n    remove: () => {},\n  }),\n\n  addAudioStartedListener: () => ({\n    remove: () => {},\n  }),\n\n  addAudioEndListener: () => ({\n    remove: () => {},\n  }),\n\n  addErrorListener: () => ({\n    remove: () => {},\n  }),\n}\n"]}
+\ No newline at end of file
++{"version":3,"file":"OpuslibModule.web.js","sourceRoot":"","sources":["../src/OpuslibModule.web.ts"],"names":[],"mappings":"AAEA;;;;;GAKG;AACH,eAAe;IACb,cAAc,EAAE,KAAK,EAAE,MAAmB,EAAiB,EAAE;QAC3D,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,aAAa,EAAE,KAAK,IAAmB,EAAE;QACvC,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,cAAc,EAAE,GAAS,EAAE;QACzB,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,eAAe,EAAE,GAAS,EAAE;QAC1B,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,aAAa,EAAE,KAAK,EAClB,OAAe,EACf,WAAW,GAAG,KAAK,EACnB,SAAS,GAAG,CAAC,EACE,EAAE;QACjB,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,WAAW,EAAE,KAAK,EAChB,OAAe,EACf,OAAmB,EACI,EAAE;QACzB,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,YAAY,EAAE,KAAK,EAAE,OAAe,EAAiB,EAAE;QACrD,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,cAAc,EAAE,KAAK,EAAE,OAAe,EAAiB,EAAE;QACvD,MAAM,IAAI,KAAK,CACb,+DAA+D,CAChE,CAAA;IACH,CAAC;IAED,WAAW,EAAE,GAAG,EAAE,CAAC,CAAC;QAClB,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;IAEF,oBAAoB,EAAE,GAAG,EAAE,CAAC,CAAC;QAC3B,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;IAEF,uBAAuB,EAAE,GAAG,EAAE,CAAC,CAAC;QAC9B,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;IAEF,mBAAmB,EAAE,GAAG,EAAE,CAAC,CAAC;QAC1B,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;IAEF,gBAAgB,EAAE,GAAG,EAAE,CAAC,CAAC;QACvB,MAAM,EAAE,GAAG,EAAE,GAAE,CAAC;KACjB,CAAC;CACH,CAAA","sourcesContent":["import type { AudioConfig } from './Opuslib.types'\n\n/**\n * Web implementation of Opuslib (placeholder)\n *\n * Note: Web implementation requires WebRTC or WebAssembly Opus encoder\n * This is a stub for now - native platforms only\n */\nexport default {\n  startStreaming: async (config: AudioConfig): Promise<void> => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  stopStreaming: async (): Promise<void> => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  pauseStreaming: (): void => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  resumeStreaming: (): void => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  createDecoder: async (\n    _roomId: string,\n    _sampleRate = 48000,\n    _channels = 1,\n  ): Promise<void> => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  decodeFrame: async (\n    _roomId: string,\n    _packet: Uint8Array,\n  ): Promise<Float32Array> => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  resetDecoder: async (_roomId: string): Promise<void> => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  destroyDecoder: async (_roomId: string): Promise<void> => {\n    throw new Error(\n      'Opuslib is not supported on web platform. Use iOS or Android.',\n    )\n  },\n\n  addListener: () => ({\n    remove: () => {},\n  }),\n\n  addAmplitudeListener: () => ({\n    remove: () => {},\n  }),\n\n  addAudioStartedListener: () => ({\n    remove: () => {},\n  }),\n\n  addAudioEndListener: () => ({\n    remove: () => {},\n  }),\n\n  addErrorListener: () => ({\n    remove: () => {},\n  }),\n}\n"]}
+\ No newline at end of file
+diff --git a/ios/OpusPacketDecoder.swift b/ios/OpusPacketDecoder.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..104e3f6abfc581534d9c53f0bbe309d187dc76af
+--- /dev/null
++++ b/ios/OpusPacketDecoder.swift
+@@ -0,0 +1,127 @@
++import Foundation
++
++final class OpusPacketDecoder {
++  private let lock = NSLock()
++  private let sampleRate: Int
++  private let channels: Int
++  private let maxFrameSamples = 5760
++
++  private var decoder: OpaquePointer?
++
++  init(
++    sampleRate: Int = 48000,
++    channels: Int = 1
++  ) throws {
++    guard sampleRate == 48000 && channels == 1 else {
++      throw AudioStreamError.opusDecoderError(
++        "Only 48000 Hz mono decoding is supported."
++      )
++    }
++
++    self.sampleRate = sampleRate
++    self.channels = channels
++
++    var error: Int32 = 0
++
++    guard let created = opus_decoder_create(
++      Int32(sampleRate),
++      Int32(channels),
++      &error
++    ), error == OPUS_OK else {
++      throw AudioStreamError.opusDecoderError(
++        "Failed to create Opus decoder (error \(error))."
++      )
++    }
++
++    decoder = created
++  }
++
++  func decodeFrame(packet: Data) throws -> [Float] {
++    lock.lock()
++    defer { lock.unlock() }
++
++    guard let decoder else {
++      throw AudioStreamError.opusDecoderError(
++        "Opus decoder is not initialized."
++      )
++    }
++
++    guard !packet.isEmpty, let packetLength = Int32(exactly: packet.count) else {
++      throw AudioStreamError.opusDecoderError(
++        "Invalid or empty Opus packet."
++      )
++    }
++
++    var pcm = [Float](
++      repeating: 0,
++      count: maxFrameSamples * channels
++    )
++
++    let decodedSamples = packet.withUnsafeBytes {
++      (packetBytes: UnsafeRawBufferPointer) -> Int32 in
++
++      guard let packetPointer =
++        packetBytes.bindMemory(to: UInt8.self).baseAddress else {
++        return OPUS_BAD_ARG
++      }
++
++      return pcm.withUnsafeMutableBufferPointer { pcmBuffer in
++        guard let pcmPointer = pcmBuffer.baseAddress else {
++          return OPUS_BAD_ARG
++        }
++
++        return opus_decode_float(
++          decoder,
++          packetPointer,
++          packetLength,
++          pcmPointer,
++          Int32(maxFrameSamples),
++          0
++        )
++      }
++    }
++
++    guard decodedSamples > 0 else {
++      throw AudioStreamError.opusDecoderError(
++        "Opus decoding failed (error \(decodedSamples))."
++      )
++    }
++
++    return Array(pcm.prefix(Int(decodedSamples) * channels))
++  }
++
++  func reset() throws {
++    lock.lock()
++    defer { lock.unlock() }
++
++    guard let decoder else {
++      throw AudioStreamError.opusDecoderError(
++        "Opus decoder is not initialized."
++      )
++    }
++
++    let result = opus_decoder_ctl_reset_state(decoder)
++
++    guard result == OPUS_OK else {
++      throw AudioStreamError.opusDecoderError(
++        "Failed to reset Opus decoder (error \(result))."
++      )
++    }
++  }
++
++  func destroy() {
++    lock.lock()
++    defer { lock.unlock() }
++
++    guard let current = decoder else {
++      return
++    }
++
++    decoder = nil
++    opus_decoder_destroy(current)
++  }
++
++  deinit {
++    destroy()
++  }
++}
+diff --git a/ios/Opuslib.podspec b/ios/Opuslib.podspec
+index 2cb157a91797c8e29cb47a2334981a41220a8fc2..b3deaaeadf2807853a8dbcb410717e829037b35e 100644
+--- a/ios/Opuslib.podspec
++++ b/ios/Opuslib.podspec
+@@ -64,5 +64,5 @@ Pod::Spec.new do |s|
+     'HEADER_SEARCH_PATHS' => '"$(PODS_TARGET_SRCROOT)/../opus-1.6.1/include"'
+   }
+ 
+-  s.source_files = "**/*.{h,m,mm,swift,hpp,cpp}"
++  s.source_files = "**/*.{h,m,mm,swift,hpp,cpp,c}"
+ end
+diff --git a/ios/OpuslibModule.swift b/ios/OpuslibModule.swift
+index 0bfc7e83443aa42acbe918c89b276330f184be08..cfdacc034058f675e5221e8d79e9333b085a67ce 100644
+--- a/ios/OpuslibModule.swift
++++ b/ios/OpuslibModule.swift
+@@ -1,4 +1,5 @@
+ import ExpoModulesCore
++import Foundation
+ import AVFoundation
+ 
+ /**
+@@ -11,6 +12,10 @@ public class OpuslibModule: Module {
+   private var audioEngineManager: AudioEngineManager?
+   private var isStreaming = false
+ 
++  // Uma instância Opus independente para cada sala.
++  private let decoderLock = NSLock()
++  private var decoders: [String: OpusPacketDecoder] = [:]
++
+   public func definition() -> ModuleDefinition {
+     Name("Opuslib")
+ 
+@@ -36,6 +41,115 @@ public class OpuslibModule: Module {
+     Function("resumeStreaming") {
+       self.resumeStreaming()
+     }
++
++    // Decoder Opus: uma instância independente por sala.
++    AsyncFunction("createDecoder") {
++      (roomId: String, sampleRate: Int, channels: Int) throws in
++      try self.createDecoder(
++        roomId: roomId,
++        sampleRate: sampleRate,
++        channels: channels
++      )
++    }
++
++    AsyncFunction("decodeFrame") {
++      (roomId: String, packet: Data) throws -> [Float] in
++      try self.decodeFrame(roomId: roomId, packet: packet)
++    }
++
++    AsyncFunction("resetDecoder") { (roomId: String) throws in
++      try self.resetDecoder(roomId: roomId)
++    }
++
++    AsyncFunction("destroyDecoder") { (roomId: String) throws in
++      try self.destroyDecoder(roomId: roomId)
++    }
++
++    OnDestroy {
++      // Encerra a captura de áudio antes de liberar o módulo.
++      self.audioEngineManager?.stop()
++      self.audioEngineManager = nil
++      self.isStreaming = false
++
++      // Libera todos os decoders Opus.
++      self.destroyAllDecoders()
++    }
++  }
++
++  private func validatedDecoderRoomId(_ roomId: String) throws -> String {
++    let trimmed = roomId.trimmingCharacters(in: .whitespacesAndNewlines)
++
++    guard !trimmed.isEmpty && trimmed == roomId else {
++      throw AudioStreamError.opusDecoderError("Invalid room ID.")
++    }
++
++    return roomId
++  }
++
++  private func createDecoder(
++    roomId: String,
++    sampleRate: Int,
++    channels: Int
++  ) throws {
++    let id = try validatedDecoderRoomId(roomId)
++
++    decoderLock.lock()
++    defer { decoderLock.unlock() }
++
++    guard decoders[id] == nil else {
++      throw AudioStreamError.opusDecoderError(
++        "An Opus decoder already exists for room \\(id)."
++      )
++    }
++
++    let decoder = try OpusPacketDecoder(
++      sampleRate: sampleRate,
++      channels: channels
++    )
++
++    decoders[id] = decoder
++  }
++
++  private func decoder(for roomId: String) throws -> OpusPacketDecoder {
++    let id = try validatedDecoderRoomId(roomId)
++
++    decoderLock.lock()
++    defer { decoderLock.unlock() }
++
++    guard let decoder = decoders[id] else {
++      throw AudioStreamError.opusDecoderError(
++        "No Opus decoder exists for room \\(id)."
++      )
++    }
++
++    return decoder
++  }
++
++  private func decodeFrame(roomId: String, packet: Data) throws -> [Float] {
++    try decoder(for: roomId).decodeFrame(packet: packet)
++  }
++
++  private func resetDecoder(roomId: String) throws {
++    try decoder(for: roomId).reset()
++  }
++
++  private func destroyDecoder(roomId: String) throws {
++    let id = try validatedDecoderRoomId(roomId)
++
++    decoderLock.lock()
++    let decoder = decoders.removeValue(forKey: id)
++    decoderLock.unlock()
++
++    decoder?.destroy()
++  }
++
++  private func destroyAllDecoders() {
++    decoderLock.lock()
++    let current = Array(decoders.values)
++    decoders.removeAll()
++    decoderLock.unlock()
++
++    current.forEach { $0.destroy() }
+   }
+ 
+   // MARK: - Public Methods
+@@ -234,4 +348,5 @@ enum AudioStreamError: Error {
+   case permissionDenied
+   case audioEngineError(String)
+   case opusEncodingError(String)
++  case opusDecoderError(String)
+ }
+diff --git a/ios/opus_ctl_helpers.c b/ios/opus_ctl_helpers.c
+index 71573ecba4c71a34c25d1722b8bdfa7cf660fa46..904038b93e953c84ec6e2b65ebeb76d4b4a09aa6 100644
+--- a/ios/opus_ctl_helpers.c
++++ b/ios/opus_ctl_helpers.c
+@@ -23,3 +23,12 @@ int opus_encoder_ctl_set_inband_fec(OpusEncoder *enc, opus_int32 fec) {
+ int opus_encoder_ctl_set_dtx(OpusEncoder *enc, opus_int32 dtx) {
+   return opus_encoder_ctl(enc, OPUS_SET_DTX(dtx));
+ }
++
++
++int opus_decoder_ctl_reset_state(OpusDecoder *dec) {
++  if (!dec) {
++    return OPUS_BAD_ARG;
++  }
++
++  return opus_decoder_ctl(dec, OPUS_RESET_STATE);
++}
+diff --git a/ios/opus_ctl_helpers.h b/ios/opus_ctl_helpers.h
+index 523757d60f9cce673060b560501a22741be38b04..6966a8862a40c8e4775d071a9536611b46cb2cf0 100644
+--- a/ios/opus_ctl_helpers.h
++++ b/ios/opus_ctl_helpers.h
+@@ -58,4 +58,12 @@ int opus_encoder_ctl_set_inband_fec(OpusEncoder *enc, opus_int32 fec);
+  */
+ int opus_encoder_ctl_set_dtx(OpusEncoder *enc, opus_int32 dtx);
+ 
++
++/**
++ * Reset the decoder state.
++ * @param dec Opus decoder instance
++ * @return OPUS_OK on success, error code otherwise
++ */
++int opus_decoder_ctl_reset_state(OpusDecoder *dec);
++
+ #endif // OPUS_CTL_HELPERS_H
+diff --git a/src/OpuslibModule.ts b/src/OpuslibModule.ts
+index 0f98c1260aa64e80eeac4bf5421465288be86f9b..5200e8a6702ccb652f3376be8ab0692477fdb245 100644
+--- a/src/OpuslibModule.ts
++++ b/src/OpuslibModule.ts
+@@ -36,6 +36,18 @@ declare class OpuslibModuleType extends NativeModule {
+    * Resume audio streaming
+    */
+   resumeStreaming(): void
++
++  createDecoder(
++    roomId: string,
++    sampleRate: number,
++    channels: number,
++  ): Promise<void>
++
++  decodeFrame(roomId: string, packet: Uint8Array): Promise<number[]>
++
++  resetDecoder(roomId: string): Promise<void>
++
++  destroyDecoder(roomId: string): Promise<void>
+ }
+ 
+ // Load the native module from JSI
+@@ -84,6 +96,27 @@ export default {
+    */
+   resumeStreaming: () => OpuslibModule.resumeStreaming(),
+ 
++  createDecoder: (
++    roomId: string,
++    sampleRate = 48000,
++    channels = 1,
++  ): Promise<void> =>
++    OpuslibModule.createDecoder(roomId, sampleRate, channels),
++
++  decodeFrame: async (
++    roomId: string,
++    packet: Uint8Array,
++  ): Promise<Float32Array> => {
++    const samples = await OpuslibModule.decodeFrame(roomId, packet)
++    return new Float32Array(samples)
++  },
++
++  resetDecoder: (roomId: string): Promise<void> =>
++    OpuslibModule.resetDecoder(roomId),
++
++  destroyDecoder: (roomId: string): Promise<void> =>
++    OpuslibModule.destroyDecoder(roomId),
++
+   /**
+    * Listen for events (audioChunk, amplitude, or error)
+    *
+diff --git a/src/OpuslibModule.web.ts b/src/OpuslibModule.web.ts
+index 5f5e751b3512fd7c04ca3f8521faa6f206641418..dce3ae23fe769715e9b64ac1757de9f70dfa6b40 100644
+--- a/src/OpuslibModule.web.ts
++++ b/src/OpuslibModule.web.ts
+@@ -31,6 +31,37 @@ export default {
+     )
+   },
+ 
++  createDecoder: async (
++    _roomId: string,
++    _sampleRate = 48000,
++    _channels = 1,
++  ): Promise<void> => {
++    throw new Error(
++      'Opuslib is not supported on web platform. Use iOS or Android.',
++    )
++  },
++
++  decodeFrame: async (
++    _roomId: string,
++    _packet: Uint8Array,
++  ): Promise<Float32Array> => {
++    throw new Error(
++      'Opuslib is not supported on web platform. Use iOS or Android.',
++    )
++  },
++
++  resetDecoder: async (_roomId: string): Promise<void> => {
++    throw new Error(
++      'Opuslib is not supported on web platform. Use iOS or Android.',
++    )
++  },
++
++  destroyDecoder: async (_roomId: string): Promise<void> => {
++    throw new Error(
++      'Opuslib is not supported on web platform. Use iOS or Android.',
++    )
++  },
++
+   addListener: () => ({
+     remove: () => {},
+   }),

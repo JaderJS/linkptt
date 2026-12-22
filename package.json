@@ -15,5 +15,8 @@
   "dependencies": {
     "@linkptt/protocol": "workspace:*",
     "@linkptt/sdk": "workspace:*"
+  },
+  "patchedDependencies": {
+    "opuslib@0.2.1": "patches/opuslib@0.2.1.patch"
   }
 }
