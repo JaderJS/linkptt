@@ -11,5 +11,9 @@
   "scripts": {
     "lint": "biome lint .",
     "lint:fix": "biome lint --write ."
+  },
+  "dependencies": {
+    "@linkptt/protocol": "workspace:*",
+    "@linkptt/sdk": "workspace:*"
   }
 }
