@@ -37,6 +37,11 @@ type AppStatus =
   | "polling"
   | "authenticated";
 
+type RuntimeEvent = {
+  id: number;
+  message: string;
+};
+
 export default function HomeScreen() {
   const [status, setStatus] = useState<AppStatus>("checking");
   const [deviceRequest, setDeviceRequest] =
@@ -45,24 +50,19 @@ export default function HomeScreen() {
   type BackendStatus = "idle" | "checking" | "ready";
 
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("idle");
-
   const [rooms, setRooms] = useState<LinkPTTRoom[]>([]);
   const [backendError, setBackendError] = useState<string | null>(null);
-
-  const runtimeRef = useRef<MobileLinkPTTRuntime | null>(null);
-
-  const runtimeUnsubscribersRef = useRef<Array<() => void>>([]);
-
   const [connectionStatus, setConnectionStatus] =
     useState<ConnectionSupervisorStatus>("idle");
-
   const [roomSessions, setRoomSessions] = useState<
     readonly RoomSessionSnapshot[]
   >([]);
-
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [runtimeEvents, setRuntimeEvents] = useState<RuntimeEvent[]>([]);
 
-  const [runtimeEvents, setRuntimeEvents] = useState<string[]>([]);
+  const runtimeRef = useRef<MobileLinkPTTRuntime | null>(null);
+  const runtimeUnsubscribersRef = useRef<Array<() => void>>([]);
+  const runtimeEventIdRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -239,7 +239,12 @@ export default function HomeScreen() {
   }
 
   function appendRuntimeEvent(message: string) {
-    setRuntimeEvents((current) => [message, ...current].slice(0, 8));
+    const event: RuntimeEvent = {
+      id: ++runtimeEventIdRef.current,
+      message,
+    };
+
+    setRuntimeEvents((current) => [event, ...current].slice(0, 8));
   }
 
   function startMobileRuntime(authorizedRooms: readonly LinkPTTRoom[]) {
@@ -514,23 +519,11 @@ export default function HomeScreen() {
                       Suas salas ({rooms.length})
                     </Text>
 
-                    {runtimeEvents.length > 0 && (
-                      <View style={styles.eventPanel}>
-                        <Text style={styles.roomListTitle}>
-                          Atividade recente
-                        </Text>
-
-                        {runtimeEvents.map((event, index) => (
-                          <Text
-                            key={`${index}-${event}`}
-                            style={styles.runtimeEvent}
-                          >
-                            {event}
-                          </Text>
-                        ))}
-                      </View>
-                    )}
-
+                    {runtimeEvents.map((event) => (
+                      <Text key={event.id} style={styles.runtimeEvent}>
+                        {event.message}
+                      </Text>
+                    ))}
                     {rooms.map((room) => {
                       const session = roomSessions.find(
                         (item) => item.roomId === room.id,
