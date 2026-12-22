@@ -9,6 +9,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import * as Linking from "expo-linking";
 
+import { validateLinkPTTAccess, type LinkPTTRoom } from "@/lib/linkptt.api";
+
 import {
   getStoredSession,
   pollDeviceAuthorization,
@@ -29,6 +31,13 @@ export default function HomeScreen() {
   const [deviceRequest, setDeviceRequest] =
     useState<DeviceAuthorizationRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
+  type BackendStatus = "idle" | "checking" | "ready";
+
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>("idle");
+
+  const [rooms, setRooms] = useState<LinkPTTRoom[]>([]);
+  const [ticketExpiresAt, setTicketExpiresAt] = useState<string | null>(null);
+  const [backendError, setBackendError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,6 +67,30 @@ export default function HomeScreen() {
       active = false;
     };
   }, []);
+
+  async function validateBackend() {
+    if (backendStatus === "checking") return;
+
+    setBackendStatus("checking");
+    setBackendError(null);
+    setRooms([]);
+    setTicketExpiresAt(null);
+
+    try {
+      const result = await validateLinkPTTAccess();
+
+      setRooms(result.rooms);
+      setTicketExpiresAt(result.ticketExpiresAt);
+      setBackendStatus("ready");
+    } catch (cause) {
+      setBackendError(
+        cause instanceof Error
+          ? cause.message
+          : "Falha ao validar acesso ao LinkPTT.",
+      );
+      setBackendStatus("idle");
+    }
+  }
 
   async function openVerificationPage(request: DeviceAuthorizationRequest) {
     try {
@@ -228,18 +261,83 @@ export default function HomeScreen() {
           )}
 
           {status === "authenticated" && (
-            <View style={styles.feedback}>
-              <View style={styles.successIndicator} />
+            <>
+              <View style={styles.feedback}>
+                <View style={styles.successIndicator} />
 
-              <Text style={styles.authenticatedTitle}>
-                Dispositivo autenticado
-              </Text>
+                <Text style={styles.authenticatedTitle}>
+                  Dispositivo autenticado
+                </Text>
 
-              <Text style={styles.description}>
-                Sua sessão foi armazenada com segurança. Estamos prontos para
-                conectar ao LinkPTT.
-              </Text>
-            </View>
+                <Text style={styles.description}>
+                  Sua sessão está armazenada com segurança.
+                </Text>
+              </View>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.button,
+                  pressed && styles.buttonPressed,
+                  backendStatus === "checking" && styles.buttonDisabled,
+                ]}
+                onPress={validateBackend}
+                disabled={backendStatus === "checking"}
+              >
+                {backendStatus === "checking" ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.buttonText}>
+                    Validar acesso ao LinkPTT
+                  </Text>
+                )}
+              </Pressable>
+
+              {backendError && (
+                <Text style={styles.error} accessibilityRole="alert">
+                  {backendError}
+                </Text>
+              )}
+
+              {backendStatus === "ready" && (
+                <View style={styles.backendResult}>
+                  <Text style={styles.backendSuccess}>
+                    API autenticada e ticket emitido.
+                  </Text>
+
+                  <Text style={styles.roomListTitle}>
+                    Suas salas ({rooms.length})
+                  </Text>
+
+                  {rooms.length === 0 ? (
+                    <Text style={styles.description}>
+                      Nenhuma sala possui membership ativa para esta conta.
+                    </Text>
+                  ) : (
+                    rooms.map((room) => (
+                      <View key={room.id} style={styles.roomItem}>
+                        <Text style={styles.roomName}>{room.name}</Text>
+
+                        <Text style={styles.roomDescription}>
+                          {room.description || "Sem descrição"}
+                        </Text>
+
+                        <Text style={styles.roomMeta}>
+                          {room.participants.length} participante(s) ·{" "}
+                          {room.status}
+                        </Text>
+                      </View>
+                    ))
+                  )}
+
+                  {ticketExpiresAt && (
+                    <Text style={styles.ticketInfo}>
+                      Ticket emitido. Expira às{" "}
+                      {new Date(ticketExpiresAt).toLocaleTimeString("pt-BR")}.
+                    </Text>
+                  )}
+                </View>
+              )}
+            </>
           )}
 
           {error && (
@@ -256,6 +354,47 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  backendResult: {
+    marginTop: 22,
+    gap: 12,
+  },
+  backendSuccess: {
+    color: "#86EFAC",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  roomListTitle: {
+    marginTop: 8,
+    color: "#F8FAFC",
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  roomItem: {
+    padding: 14,
+    borderRadius: 12,
+    backgroundColor: "#0B1220",
+    borderWidth: 1,
+    borderColor: "#334155",
+  },
+  roomName: {
+    color: "#F8FAFC",
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  roomDescription: {
+    marginTop: 5,
+    color: "#94A3B8",
+    fontSize: 12,
+  },
+  roomMeta: {
+    marginTop: 8,
+    color: "#64748B",
+    fontSize: 11,
+  },
+  ticketInfo: {
+    color: "#94A3B8",
+    fontSize: 11,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: "#0B1220",
